@@ -62,7 +62,7 @@ from .errors import InstallerError
 from .firmware import detect_firmware, detect_supported_firmware_best_effort
 from .fs_atomic import atomic_delete, atomic_write_text, fsync_directory
 from .host_reboot import HostRebootError, clear_host_reboot_marker, read_host_reboot_marker, recommend_reboot, write_host_reboot_marker
-from .interaction import confirm_yes, prompt_yes
+from .interaction import confirm_yes
 from .models import (
     InstalledState,
     Manifest,
@@ -85,10 +85,6 @@ SYSTEM_JOURNAL = ".vo_system_journal.json"
 LEGACY_MIGRATION_JOURNAL = ".vo_system_ledger_migration.json"
 LEGACY_MIGRATION_PREFIX = ".ledger-migration-"
 LEGACY_MIGRATION_OWNER = ".migration-owner.json"
-AI_TOUCHSCREEN_WARNING = (
-    "Turn off Settings -> Printing Options -> Spaghetti Detection and Foreign Object "
-    "Detection on the touchscreen if you want the screen to match the disabled backend state."
-)
 QIDICLIENT_ARCHIVE_ROOTS = frozenset(
     {
         "account",
@@ -177,7 +173,8 @@ STEP_LABELS = {
     ZRAM_SWAP_OPERATION: "Installing zram swap",
     KLIPPER_TREE_OPERATION: "Installing Valve Oil's Klipper",
 }
-SERVICE_STEP_NAMES = {"algo_app.service": "QIDI AI detection"}
+AI_DETECTION_SERVICE = "algo_app.service"
+SERVICE_STEP_NAMES = {AI_DETECTION_SERVICE: "QIDI AI detection"}
 # Swap comes up before the services that use memory. nginx goes next so it never serves a removed Fluidd build while
 # Moonraker comes back. The touchscreen app goes last so it reconnects to the restarted Moonraker; the Box monitor starts
 # after it is patched, and waits for the install to end anyway. Valve Oil's agent follows the patched app, which no
@@ -688,14 +685,7 @@ def maybe_apply_system_optimizations(
     spec = manifest.system_optimizations
     if spec is None:
         return state
-    policy = resolve_policy(
-        prior_ledger=state.system_ledger,
-        reporter=reporter,
-        input_stream=input_stream,
-        cli_options=cli_options,
-        ai_detection_running=lambda: _ai_detection_running(spec, paths=paths, environ=environ, run=run),
-    )
-    ledger = _ledger_with_policy(state.system_ledger, policy)
+    ledger = _ledger_with_policy(state.system_ledger, _policy())
     if not _system_root_allowed(paths=paths, environ=environ):
         reporter.debug(event="system_optimizations.skipped", reason="non-default-system-root")
         updated = _replace_system_ledger(state, ledger)
@@ -810,10 +800,7 @@ def maybe_reconcile_system_optimizations(
         state = load_installed_state(state_path)
     except StateValidationError:
         return
-    ledger = _ledger_with_policy(
-        state.system_ledger,
-        _noninteractive_policy(state.system_ledger, SystemOptimizationCliOptions()),
-    )
+    ledger = _ledger_with_policy(state.system_ledger, _policy())
     if not _system_root_allowed(paths=paths, environ=environ):
         return
     try:
@@ -859,7 +846,7 @@ def maybe_emit_system_dry_run(
     if manifest.system_optimizations is None:
         return
     prior_ledger = prior_state.system_ledger if prior_state is not None else None
-    policy = _noninteractive_policy(prior_ledger, cli_options)
+    policy = _policy()
     reporter.line("System optimizations dry-run:")
     for operation_id in _selected_operation_ids(manifest.system_optimizations, policy):
         if operation_id in FLUIDD_BUNDLE_OPERATIONS and _system_root_allowed(paths=paths, environ=environ):
@@ -2036,48 +2023,14 @@ def restore_system_optimizations(
         reporter.line(messages.SYSTEM_RESTORE_COMPLETE)
 
 
-def resolve_policy(
-    *,
-    prior_ledger: dict[str, Any] | None,
-    reporter,
-    input_stream,
-    cli_options: SystemOptimizationCliOptions,
-    ai_detection_running: Callable[[], bool],
-) -> dict[str, str]:
-    """Every install and update applies the OS optimizations; only whether AI detection stays on is the operator's."""
-    policy = _noninteractive_policy(prior_ledger, cli_options)
-    if cli_options.disable_ai_detection or cli_options.keep_ai_detection or input_stream is None:
-        return policy
-    # The operator is asked only while AI detection is on; otherwise their earlier choice stands.
-    if not ai_detection_running():
-        return policy
-    if prompt_yes(
-        reporter=reporter,
-        input_stream=input_stream,
-        question=messages.AI_DETECTION_PROMPT,
-        instruction=messages.AI_DETECTION_PROMPT_INSTRUCTION,
-    ):
-        return {"system_optimizations": "enabled", "ai_detection": "disable"}
-    return {"system_optimizations": "enabled", "ai_detection": "keep_enabled"}
-
-
 def ai_detection_running(manifest: Manifest, *, paths: RuntimePaths, environ: dict[str, str],
                          run=subprocess.run) -> bool:
-    """Whether QIDI's AI detection service runs now, so the operator is asked about it (install_flow.py)."""
-    if manifest.system_optimizations is None:
+    """Whether QIDI's AI detection service runs now, which the install turns off; its summary says so (install_flow.py)."""
+    spec = manifest.system_optimizations
+    if spec is None or AI_DETECTION_SERVICE not in spec.services.disable or not _system_root_allowed(paths=paths, environ=environ):
         return False
-    return _ai_detection_running(manifest.system_optimizations, paths=paths, environ=environ, run=run)
-
-
-def _ai_detection_running(spec: SystemOptimizationsSpec, *, paths: RuntimePaths, environ: dict[str, str], run) -> bool:
-    if not _system_root_allowed(paths=paths, environ=environ):
-        return True
-    root = _system_root(environ)
-    for item in spec.services.optional_disable:
-        state = _service_state(item.service, root=root, run=run)
-        if state["exists"] and not _service_state_is_disabled(state):
-            return True
-    return False
+    state = _service_state(AI_DETECTION_SERVICE, root=_system_root(environ), run=run)
+    return bool(state["exists"]) and not _service_state_is_disabled(state)
 
 
 def apply_system_optimizations(
@@ -2871,27 +2824,6 @@ def apply_system_optimizations(
             restore_preimages.setdefault(operation_id, preimage)
             _settle_host_journal(paths, rockchip_journal)
             applied_any = True
-        for operation_id in _policy_skipped_optional_service_operation_ids(spec, policy, selected_ids):
-            started_at = _now()
-            preimage = _capture_operation_preimage(
-                operation_id,
-                paths=paths,
-                spec=spec,
-                root=root,
-                run=run,
-            )
-            actions.append(
-                _action_record(
-                    operation_id=operation_id,
-                    status="missing" if not preimage.get("exists", True) else "skipped_by_policy",
-                    started_at=started_at,
-                    preimage=preimage,
-                    desired={"enabled": "unchanged", "active": "unchanged"},
-                    postflight={"service": preimage.get("service"), "exists": preimage.get("exists", True)},
-                    source=source,
-                    reconciled=False,
-                )
-            )
         restarts.flush()
         applied_any = _retire_services(
             restore_preimages, actions, spec=spec, root=root, sudo_password=sudo_password, run=run, reporter=reporter,
@@ -2974,13 +2906,6 @@ def apply_system_optimizations(
     ):
         with suppress(HostRebootError, OSError):
             recommend_reboot(paths)
-    optional_services = {f"service_{item.service}" for item in spec.services.optional_disable}
-    if source not in {"auto_update_child", "auto_update_reconcile"} and any(
-        action.get("id") in optional_services and action.get("status") == "applied"
-        for action in actions[prior_action_count:]
-    ):
-        # Last, so the touchscreen app has already restarted when the operator turns its settings off.
-        reporter.line(AI_TOUCHSCREEN_WARNING)
     if source in {"auto_update_child", "auto_update_reconcile"}:
         reporter.line(
             "System optimizations reconciled."
@@ -4509,8 +4434,6 @@ def _selected_operation_ids(spec: SystemOptimizationsSpec, policy: dict[str, Any
     if enabled:
         ids.extend(["dns", "apt_sources", "qidiclient_static_gifs", adb_usb_only.OPERATION])
         ids.extend(f"service_{service}" for service in spec.services.disable)
-        if policy.get("ai_detection") == "disable":
-            ids.extend(f"service_{item.service}" for item in spec.services.optional_disable)
         # The unit goes after the modules it loads, so restoration stops it first.
         ids.extend([ZRAM_SWAP_OPERATION, zram_swap.UNIT_OPERATION, cpu_governor.OPERATION])
     # QIDI's bundle goes last: restoring it after nginx serves the build is outside transaction rollback.
@@ -4518,25 +4441,9 @@ def _selected_operation_ids(spec: SystemOptimizationsSpec, policy: dict[str, Any
     return tuple(ids)
 
 
-def _policy_skipped_optional_service_operation_ids(
-    spec: SystemOptimizationsSpec,
-    policy: dict[str, Any],
-    selected_ids: tuple[str, ...],
-) -> tuple[str, ...]:
-    if policy.get("ai_detection") == "disable":
-        return ()
-    selected = set(selected_ids)
-    return tuple(
-        operation_id
-        for operation_id in (f"service_{item.service}" for item in spec.services.optional_disable)
-        if operation_id not in selected
-    )
-
-
 def _service_for_operation(operation_id: str, spec: SystemOptimizationsSpec) -> str:
     service = operation_id.removeprefix("service_")
     services = set(spec.services.disable)
-    services.update(item.service for item in spec.services.optional_disable)
     # Kept valid so ledgers from earlier package versions can still be restored and retired.
     services.update(operation.removeprefix("service_") for operation in adb_usb_only.RETIRED_SERVICE_OPERATIONS)
     if service not in services:
@@ -4681,18 +4588,10 @@ def _validate_archive_members(members: list[tarfile.TarInfo]) -> None:
             raise SystemOptimizationError("qidiclient static GIF archive contains an unsafe entry type.")
 
 
-def _noninteractive_policy(
-    prior_ledger: dict[str, Any] | None,
-    cli_options: SystemOptimizationCliOptions,
-) -> dict[str, str]:
-    """Enable the OS optimizations whatever an earlier install chose, keeping its AI detection choice unless a flag overrides it."""
-    if cli_options.disable_ai_detection:
-        return {"system_optimizations": "enabled", "ai_detection": "disable"}
-    if cli_options.keep_ai_detection:
-        return {"system_optimizations": "enabled", "ai_detection": "keep_enabled"}
-    prior_policy = prior_ledger.get("policy") if isinstance(prior_ledger, dict) else None
-    disable = isinstance(prior_policy, dict) and prior_policy.get("ai_detection") == "disable"
-    return {"system_optimizations": "enabled", "ai_detection": "disable" if disable else "keep_enabled"}
+def _policy() -> dict[str, str]:
+    """Every install and update applies the OS optimizations, turning QIDI's AI detection off among them. The ledger
+    keeps the policy's ai_detection field, always "disable" now, for the earlier package versions that read it."""
+    return {"system_optimizations": "enabled", "ai_detection": "disable"}
 
 
 def system_ledger_needs_migration(ledger: dict[str, Any] | None) -> bool:
@@ -5089,7 +4988,6 @@ def _host_operation_ids(spec: SystemOptimizationsSpec) -> frozenset[str]:
             remote_screen.NGINX_OPERATION,
             ROCKCHIP_ROOT_SYNC_OPERATION,
             *(f"service_{service}" for service in spec.services.disable),
-            *(f"service_{item.service}" for item in spec.services.optional_disable),
             *adb_usb_only.RETIRED_SERVICE_OPERATIONS,
         }
     )
