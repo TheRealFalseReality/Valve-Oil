@@ -30,11 +30,11 @@ When reporting a slip, a stall, or a homing timeout, include the `vo_klipper_hea
 
 QIDI runs Klipper, Moonraker, and the touchscreen app at the same priority, so a busy touchscreen or Moonraker could delay Klipper. Klipper now gets the CPU first, then Moonraker, then the touchscreen app. Each service also starts on the CPUs QIDI meant for it and stays there, instead of QIDI's script moving them back every 35 seconds.
 
-## Moonraker freezing while it connects to QIDI's cloud
+## Moonraker freezing and MQTT errors from QIDI's cloud
 
-On a printer linked to a QIDI account, Moonraker could freeze for 60 seconds at a time when QIDI's cloud server accepted a connection and then didn't answer. Fluidd and the touchscreen got no answers, and `moonraker.log` said `EVENT LOOP BLOCKED: 62 seconds` after `The handshake operation timed out`. At power-on this could show on the touchscreen as **Printer service failed to start** (`QDC_400_005_015_001`) while Klipper ran normally.
+QIDI's Moonraker kept its own connection open to QIDI's cloud, and it went wrong in several ways. While it waited for QIDI's server to answer, Moonraker stopped for up to 60 seconds at a time, so Fluidd and the touchscreen got no answers, and at power-on the touchscreen could show **Printer service failed to start** (`QDC_400_005_015_001`) while Klipper was running normally. At power-on it connected before the touchscreen app had started and was refused, so Fluidd showed **Moonraker has failed plugins** with `mqtt` and `MQTT Connection Failed: Not authorized`. With a slicer connected first, it couldn't read the printer's QIDI account at all. On a printer with no QIDI account it kept retrying after LAN only mode was turned on, and the touchscreen kept an MQTT error until Moonraker restarted.
 
-Moonraker now waits for the server in the background and keeps answering while it waits. This doesn't change whether QIDI's cloud accepts your printer. For the `MQTT Connection Failed: Not authorized` warning, see the next section.
+Valve Oil [keeps the printer off QIDI's servers](settings.md#qidis-cloud), and Moonraker runs [its own MQTT](settings.md#mqtt-and-home-assistant) in place of QIDI's, which connects only to a broker you set up. None of this happens.
 
 ## Moonraker not starting after a restart
 
@@ -46,16 +46,6 @@ With a large G-code library or a USB drive in the printer, every file list reque
 
 Moonraker now reads the folder in the background, shares one read between requests, and spaces the reads out. New files still show up as before. If Moonraker still doesn't answer, installing, updating, and uninstalling Valve Oil ask Klipper directly whether the printer is printing or heating.
 
-## `Not authorized` from QIDI's cloud after the printer starts
-
-At power-on, QIDI's Moonraker connected to QIDI's cloud before the touchscreen app had started, so it connected without the printer's account and was refused. Fluidd showed **Moonraker has failed plugins** with `mqtt`, and `MQTT Connection Failed: Not authorized`, even when the printer connected seconds later. OrcaSlicer connecting before the touchscreen could also stop the account being read at all.
-
-Now Moonraker waits up to two minutes for the touchscreen app before it first connects, and always reads the account through it. Fluidd clears the warning within 10 seconds of the printer connecting. The warning still appears when QIDI's server refuses the account or answers too late.
-
-## MQTT errors after turning LAN only mode on
-
-On a printer with no QIDI account, turning LAN only mode off and on again left QIDI's connection attempts running. The touchscreen kept showing an MQTT connection error, and Fluidd showed **Moonraker has failed plugins** with `mqtt` and `MQTT Connection Failed: Bad user name or password`, until Moonraker restarted. Turning LAN only mode on, on the touchscreen or in [Valve Oil UI](settings.md#qidis-cloud), now stops those attempts and clears the warning.
-
 ## Touchscreen offering firmware you already have
 
 With this project's [toolhead board](firmware.md#toolhead-accelerometer-fix) or [mainboard](firmware.md#mainboard-closed-loop-reply-fix) firmware, QIDI's touchscreen showed **New MCU or THR firmware has been detected. Please go to the firmware page to update.** and the firmware page then had nothing to update. The pop-up now accepts Valve Oil's board versions. It still appears when QIDI ships a newer version than the board has.
@@ -64,9 +54,7 @@ This and the next three fixes change QIDI's touchscreen app on Max 4 firmware `0
 
 ## QIDI app connections disabled for security
 
-On a printer linked to a QIDI account, QIDI's touchscreen app runs the peer-to-peer (P2P) remote access that QIDI's phone app uses for the camera and files. Some of its connections are disabled due to security concerns. The printer no longer relays other people's sessions or sends its own through other people's devices, and it ignores QIDI's P2P server about them.
-
-QIDI's phone app still reaches the printer on the same network. Away from it, for example over a phone's cellular connection, the session goes through QIDI's relay server, and the camera may show a black picture there.
+QIDI's touchscreen app ran the peer-to-peer (P2P) remote access that QIDI's phone app uses for the camera and files, on a printer linked to a QIDI account. Some of its connections raised security concerns. Valve Oil keeps the printer off QIDI's servers, and the touchscreen app no longer starts P2P at all. Its P2P code also no longer relays other people's sessions or sends its own through other people's devices.
 
 ## Touchscreen greying out filament of the right type
 
