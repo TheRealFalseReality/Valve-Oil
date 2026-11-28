@@ -1607,6 +1607,7 @@ Valve Oil's configuration SHALL provide an operator-run bed soak test that sets 
 #### Scenario: Operator stops the test
 - **WHEN** an operator stops the test
 - **THEN** the heaters the test turned on turn off at once, unless the operator asked to keep heating, and the test ends no later than the end of the mesh being measured
+- **AND** when it is stopped through Klipper's API, as Valve Oil UI's and Fluidd's **Stop** do, the probing in progress ends before its next probe sample, with the test reported as stopped
 - **AND** the results so far are reported and saved
 
 #### Scenario: Something else takes over the printer

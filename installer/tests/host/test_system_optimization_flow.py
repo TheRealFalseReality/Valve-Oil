@@ -1701,7 +1701,8 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                 self.assertFalse(tree.exists() or launcher.exists() or dropin.exists())
 
             with self.subTest("install"):
-                ledger = apply({"policy": {"system_optimizations": "disabled", "ai_detection": "unset"}})
+                output = io.StringIO()
+                ledger = apply({"policy": {"system_optimizations": "disabled", "ai_detection": "unset"}}, output=output)
                 # The tree is the source's klippy with the Plus 5's files over it, Valve Oil's modules where QIDI's
                 # tree has them, and QIDI's compiled modules; its C helper library is the package's, newer than its
                 # sources, so Klipper never rebuilds it.
@@ -1723,8 +1724,11 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                     "printer": "plus5", "firmware": "01.01.02.01",
                     "soc": {"version": "01.01.02.01", "file": "QD_PLUS5_SOC_01.01.02.01_Release_NA"}})
                 self.assertEqual(snapshot_tree(qidi), qidi_before)
-                # Klipper starts through the launcher, which runs QIDI's command until the operator chooses otherwise,
-                # so nothing restarts Klipper for it.
+                # Klipper starts through the launcher. With no choice made, Valve Oil's Klipper is chosen, and runs
+                # from the restart that ends the install.
+                choice = paths.printer_data_root / klipper_tree.CHOICE_FILE
+                self.assertEqual(json.loads(choice.read_text(encoding="utf-8")), {"use": "valve_oil", "source": "default"})
+                self.assertIn(messages.VALVE_OIL_KLIPPER_DEFAULT, output.getvalue())
                 self.assertEqual(launcher.read_bytes(), klipper_tree.LAUNCHER_PAYLOAD.read_bytes())
                 self.assertEqual(dropin.read_text(encoding="utf-8"), klipper_tree.DROPIN_CONTENT)
                 self.assertEqual([ledger["outcomes"][operation]["status"] for operation in operations], ["applied"] * 3)
@@ -1733,6 +1737,17 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                 installed = marker()
                 self.assertEqual(apply(ledger)["restore_preimages"], ledger["restore_preimages"])
                 self.assertEqual(marker(), installed)
+                # A choice made, QIDI's included, or one that can't be read, is left as it is.
+                for chosen in ('{"use": "qidi", "source": "ui"}\n', "not json"):
+                    choice.write_text(chosen, encoding="utf-8")
+                    output = io.StringIO()
+                    apply(ledger, output=output)
+                    self.assertEqual(choice.read_text(encoding="utf-8"), chosen)
+                    self.assertNotIn(messages.VALVE_OIL_KLIPPER_DEFAULT, output.getvalue())
+                # An update to a package that chooses it by default chooses it where no choice was made.
+                choice.unlink()
+                apply(ledger)
+                self.assertEqual(klipper_tree.choice(paths.printer_data_root), "valve_oil")
 
             with self.subTest("a later package replaces the tree; a failure puts the earlier one back"):
                 (source / "klippy/klippy.py").write_text("# a later klippy.py\n", encoding="utf-8")

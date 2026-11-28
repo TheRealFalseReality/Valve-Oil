@@ -16,7 +16,10 @@
 # other commands run between meshes. Its meshes skip bed_mesh's profile save
 # so they leave no config save pending, and the mesh loaded before the test
 # is loaded again at the end. The vo_bed_soak/stop endpoint stops the test
-# and turns its heaters off without waiting for the mesh in progress.
+# and turns its heaters off at once, and the probing in progress ends before
+# its next probe sample: every probe sample, on QIDI's Klipper and Valve
+# Oil's, is a homing module probing_move, which raises while a stop is
+# pending.
 #
 # Problem points: points the probe retried (from vo_probe_report), points
 # whose change since the previous mesh is out of line with the points around
@@ -57,6 +60,7 @@ SAMPLE_PERIOD = 1.
 RECORD_PERIOD = 5.
 MIN_PROBE_COUNT = 3
 MAX_PROBE_COUNT = 11
+STOPPED = "Stopped by the operator"
 
 
 class _End(Exception):
@@ -243,6 +247,17 @@ class BedSoak:
         self.report = self.printer.lookup_object("vo_probe_report", None)
         if self.report is not None:
             self.report.add_listener(self._mesh_report)
+        homing = self.printer.lookup_object("homing", None)
+        if homing is not None and hasattr(homing, "probing_move"):
+            probing_move = homing.probing_move
+
+            def stoppable_probing_move(*args, **kwargs):
+                # Probing only runs during the test from its own steps.
+                if self.state == "running" and self.stop_requested:
+                    raise self.printer.command_error(
+                        "Bed soak test stopped")
+                return probing_move(*args, **kwargs)
+            homing.probing_move = stoppable_probing_move
         handlers = getattr(self.gcode, "ready_gcode_handlers", None) or \
             getattr(self.gcode, "base_gcode_handlers", {})
         if "_BED_MESH_CALIBRATE" in handlers or \
@@ -394,7 +409,7 @@ class BedSoak:
             return
         self.stop_requested = True
         if self.end is None:
-            self.end = _End("stopped", "Stopped by the operator")
+            self.end = _End("stopped", STOPPED)
         if not self.settings["keep_heating"]:
             self._heaters_off(("bed", "chamber"))
         self._publish()
@@ -524,7 +539,9 @@ class BedSoak:
         except _End as e:
             end = e
         except self.printer.command_error as e:
-            end = _End("failed", str(e))
+            # A stop, or a takeover, ends the probing in progress with an
+            # error; the test ends for that reason.
+            end = self.end or _End("failed", str(e))
         except Exception as e:
             logging.exception("vo_bed_soak: test failed")
             end = _End("failed", "Internal error: %s" % (e,))

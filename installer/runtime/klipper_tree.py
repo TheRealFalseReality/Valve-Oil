@@ -22,6 +22,7 @@ import hashlib
 import json
 import os
 import shutil
+from contextlib import suppress
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
@@ -92,7 +93,8 @@ DROPIN_INACTIVE = DROPIN_MARKER + """\
 UNIT_UNRECOGNIZED = ("QIDI's klipper.service is not the unit Valve Oil's Klipper launcher was made for; "
                      "Klipper stays QIDI's.")
 
-# printer_data files: the operator's choice (written by the status service), what the launcher started last, and
+# printer_data files: the operator's choice (written by the status service, or by the installer choosing Valve Oil's
+# Klipper by default where it installs it and no choice was made), what the launcher started last, and
 # the acknowledgement Valve Oil's Klipper writes once it is ready (VO_KLIPPER_LAUNCH_ID).
 CHOICE_FILE = ".vo_klipper.json"
 STATUS_FILE = ".vo_klipper_status.json"
@@ -409,6 +411,26 @@ def choice(printer_data_root: Path) -> str:
     except (OSError, ValueError):
         return "qidi"
     return "valve_oil" if isinstance(value, dict) and value.get("use") == "valve_oil" else "qidi"
+
+
+def choose_by_default(printer_data_root: Path) -> bool:
+    """Choose Valve Oil's Klipper where it is installed and no choice was made; True when this wrote the choice.
+
+    A choice already made, QIDI's included, and a file that can't be read are left as they are."""
+    path = printer_data_root / CHOICE_FILE
+    if os.path.lexists(path):
+        return False
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        with open(tmp, "x", encoding="utf-8") as handle:
+            handle.write(json.dumps({"use": "valve_oil", "source": "default"}, sort_keys=True) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    finally:
+        with suppress(FileNotFoundError):
+            tmp.unlink()
+    return True
 
 
 def running_tree(printer_data_root: Path) -> str | None:

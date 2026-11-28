@@ -2,9 +2,9 @@
 
 [← Back to the documentation](README.md)
 
-Valve Oil installs its own Klipper beside QIDI's. It is upstream Klipper v0.14 with QIDI's changes for these printers and Valve Oil's fixes, and it is off until you choose it. QIDI's Klipper stays installed and unchanged, and you can go back to it at any time.
+Valve Oil installs its own Klipper beside QIDI's. It is upstream Klipper v0.14 with QIDI's changes for these printers and Valve Oil's fixes, and it is the Klipper that runs on the printers and firmware below. QIDI's Klipper stays installed and unchanged, and you can go back to it at any time.
 
-It is new and hasn't been tested on every printer yet, so it stays off by default until it has.
+An install or update chooses Valve Oil's Klipper when it installs it and no Klipper has been chosen yet, and says so. It runs from the restart that ends the install. If you chose QIDI's Klipper, it stays chosen.
 
 ## What changes
 
@@ -52,10 +52,10 @@ Every time Klipper starts, QIDI's Klipper runs instead of Valve Oil's when:
 
 Valve Oil's Klipper stays chosen, and a printer warning says why QIDI's is running. Updating or reinstalling Valve Oil installs Valve Oil's Klipper for the new firmware when it is supported. To try again, choose Valve Oil's Klipper again; to stop trying, choose QIDI's.
 
-Over SSH, deleting `~/printer_data/.vo_klipper.json` and restarting Klipper goes back to QIDI's Klipper:
+Over SSH, choosing QIDI's Klipper in `~/printer_data/.vo_klipper.json` and restarting Klipper goes back to QIDI's Klipper, and later updates keep it:
 
 ```bash
-rm ~/printer_data/.vo_klipper.json
+echo '{"use": "qidi"}' > ~/printer_data/.vo_klipper.json
 curl -X POST "http://127.0.0.1:7125/machine/services/restart?service=klipper"
 ```
 
