@@ -165,6 +165,59 @@ class CancelTests(checks.FlowTestCase):
                     self.assertEqual(printer.status("print_stats")["state"], "cancelled")
                     self.assert_parked(printer, stopped, drop=drop, chute=chute)
 
+    def test_stop_during_the_print_start_mesh_ends_it_before_its_next_probe_touch(self):
+        """A cancel from Fluidd or Valve Oil UI during print start's bed mesh waited for the mesh's last point, minutes
+        on a large mesh, before CANCEL_PRINT ran (operator report, 2026-11-28). Moonraker's cancel calls Klipper's
+        pause_resume/cancel, which ends the file print with virtual_sdcard's do_cancel and then runs CANCEL_PRINT once
+        the command running ends. The mesh now ends before its next touch, the print is cancelled, not failed, and
+        the error that ends the mesh doesn't run the failed-print cancel after CANCEL_PRINT. The endpoint's
+        CANCEL_PRINT waits for the G-code lock ahead of virtual_sdcard's on_error_gcode, so it runs while the print
+        loop is still active, between the error and on_error_gcode."""
+        for printer_id in FIRMWARE:
+            with self.subTest(printer=printer_id):
+                printer = FlowPrinter(printer_id, box=BoxSetup())
+                printer.set_filament_detected(True)
+                homing = printer.lookup_object("homing")
+                cancelled_at = {}
+
+                def cancel(touch):
+                    if touch == 3:
+                        cancelled_at["trace"] = len(printer.trace)
+                        printer.lookup_object("virtual_sdcard").do_cancel()
+                homing.on_probing_move = cancel
+                sd = printer.lookup_object("virtual_sdcard")
+                on_error = sd.on_error_gcode
+
+                class QueuedCancel:
+                    def render(self, *args, **kwargs):
+                        printer.gcode.run_script("CANCEL_PRINT")
+                        return on_error.render(*args, **kwargs)
+                sd.on_error_gcode = QueuedCancel()
+                job = slicer.print_from_start("orca", printer_id, filaments=[slicer.Filament()] * 8, tool=0)
+                printer.print_file(job.text)
+
+                # The touch under way when the cancel came finishes; the next one is refused.
+                self.assertEqual(homing.probing_moves, 3)
+                # Klipper reports the error again at each macro it passes through.
+                self.assertEqual(set(printer.responses.errors), {"!! Probing stopped because the print was cancelled"})
+                self.assertEqual(printer.status("print_stats")["state"], "cancelled")
+                self.assertFalse(any("Print error" in line for line in printer.responses.lines))
+                names = [command.name.upper() for command in printer.trace[cancelled_at["trace"]:]]
+                self.assertNotIn("VO_CANCEL_PRINT_ON_ERROR", names)
+                self.assertIn("_VO_CANCEL_PARK", names)
+                self.assertEqual(printer.status("extruder")["target"], 0.)
+                self.assertEqual(printer.status("heater_bed")["target"], 0.)
+
+                # The next print meshes every point.
+                homing.on_probing_move = None
+                sd.on_error_gcode = on_error
+                printer.responses.lines.clear()
+                touches = homing.probing_moves
+                printer.print_file(job.text)
+                checks.assert_no_errors(self, printer)
+                self.assertEqual(printer.status("print_stats")["state"], "complete")
+                self.assertGreater(homing.probing_moves - touches, 3)
+
     def test_a_cold_nozzle_and_a_new_print_keep_their_fan(self):
         """The cooldown is for a hot nozzle only, and must never turn the fan off during the next print or after the
         operator set it."""

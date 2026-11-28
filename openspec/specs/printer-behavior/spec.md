@@ -379,6 +379,12 @@ Valve Oil's cut, purge, cooldown, cleaning, calibration, and cancel helpers MUST
 - **AND** an axis that isn't homed isn't moved, so without Z homed the toolhead goes to the chute at its height, and without X and Y homed it stays where it is
 - **AND** the park never homes, cuts, wipes, purges, or extrudes
 
+#### Scenario: Operator cancellation ends probing in progress
+- **WHEN** the operator cancels a print through Klipper's `pause_resume/cancel` endpoint, as Fluidd and Valve Oil UI do, while print start probes the bed, on QIDI's Klipper or Valve Oil's
+- **THEN** the probing ends before its next probe touch, with an error, and `CANCEL_PRINT` runs
+- **AND** the print stays recorded as cancelled, and the error that ended the probing does not run the error cancellation
+- **AND** scripts started after the cancel, `CANCEL_PRINT` and the next print's mesh included, probe as before
+
 #### Scenario: Error cancellation is motion-free
 - **WHEN** Valve Oil error cancellation executes
 - **THEN** heaters, fans, optional Box heat, pause state, and print state are cleaned up before base cancellation
