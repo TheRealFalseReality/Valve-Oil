@@ -32,6 +32,7 @@
     "klipper_state": "Klipper: {{state}}",
     "printing": "Печать · {{pct}}%",
     "paused": "Пауза",
+    "resuming": "Продолжение",
     "box_busy": "Box занят",
     "busy": "Занят"
   },

@@ -53,6 +53,20 @@ export function isActive(state: JobState) {
   return state === 'printing' || state === 'paused'
 }
 
+/**
+ * A paused print's RESUME while it runs, or null. Klipper reports the print paused until RESUME's
+ * last step, after it heats the nozzle, purges, and wipes; Valve Oil's vo_pause_timeout reports
+ * the RESUME however it was sent. `heating` while the nozzle is still short of its target.
+ */
+export function useResuming() {
+  return usePrinter((s) => {
+    if (s.status.print_stats?.state !== 'paused' || s.status.vo_pause_timeout?.resuming !== true) return null
+    const target = (s.status.extruder?.target ?? 0) as number
+    const temp = (s.status.extruder?.temperature ?? 0) as number
+    return { heating: target > 0 && temp < target - 2, target: Math.round(target) }
+  })
+}
+
 /** True while a print is running (not paused): what Fluidd locks moves and some controls on. */
 export function usePrinting() {
   return usePrinter((s) => s.status.print_stats?.state === 'printing')

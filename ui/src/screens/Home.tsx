@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Camera, ChevronRight, Folder, Layers, Pause, Play, RotateCcw, SlidersHorizontal, X } from 'lucide-react'
+import { Camera, ChevronRight, Folder, Layers, Loader2, Pause, Play, RotateCcw, SlidersHorizontal, X } from 'lucide-react'
 import { HoldButton, confirm } from '../components/ui'
 import { SpoolmanCard } from '../components/spoolman/SpoolmanCard'
 import { FileRow } from '../components/FileCard'
@@ -20,7 +20,7 @@ import { TempsCard } from '../components/home-deck/TempsCard'
 import { attempt } from '../components/toast'
 import { client, onKlippyReady, runGcode, useConnected } from '../state/printer'
 import { useBoxPresent } from '../state/box'
-import { jobProgress, remainingSeconds, useJob } from '../state/job'
+import { jobProgress, remainingSeconds, useJob, useResuming } from '../state/job'
 import { fileHistory, thumbnailUrl, useFileMeta, useFiles, useGcodesFile, useHistory, type HistoryJob } from '../state/files'
 import { discardPowerLoss, resumeAllowedNow, resumePowerLoss, usePowerLossOffer, type PowerLossOffer } from '../state/power-loss'
 import { displayName, fmtAgo, fmtDuration, fmtEta } from '../lib/format'
@@ -109,6 +109,19 @@ export function JobCard() {
   const file = useGcodesFile(job.filename)
   const meta = useFileMeta(file)
   const [tune, setTune] = useState(false)
+  // From the click until Klipper reports the RESUME, so the button doesn't wait on the next status.
+  const [resumeSent, setResumeSent] = useState(false)
+  const reported = useResuming()
+  const resuming = job.state === 'paused' ? (reported ?? (resumeSent ? { heating: false, target: 0 } : null)) : null
+  const resume = async () => {
+    if (resuming) return
+    setResumeSent(true)
+    try {
+      await attempt(() => client.print('resume'))
+    } finally {
+      setResumeSent(false)
+    }
+  }
   const p = jobProgress(job)
   const remaining = remainingSeconds(job, meta)
   const thumb = file ? thumbnailUrl(file, meta, 200) : null
@@ -117,7 +130,8 @@ export function JobCard() {
   const finished = job.state === 'complete' || job.state === 'cancelled' || job.state === 'error'
   const statusText = {
     printing: t('home.job.now_printing'),
-    paused: t('home.job.paused'),
+    // In the status line, not a row of its own, so the card doesn't grow when Resume is pressed.
+    paused: resuming ? (resuming.heating ? t('home.job.resuming_heating', { target: resuming.target }) : t('home.job.resuming_purging')) : t('home.job.paused'),
     complete: t('home.job.finished'),
     cancelled: t('home.job.cancelled'),
     error: t('home.job.error'),
@@ -140,7 +154,9 @@ export function JobCard() {
           )}
         </div>
         <div className="grid min-w-0 content-start gap-1">
-          <div className={`lbl ${job.state === 'paused' ? 'text-warn!' : job.state === 'error' ? 'text-bad!' : ''}`}>{statusText}</div>
+          <div className={`lbl ${resuming ? 'shimmer truncate' : job.state === 'paused' ? 'text-warn!' : job.state === 'error' ? 'text-bad!' : ''}`} title={resuming ? statusText : undefined}>
+            {statusText}
+          </div>
           <div className="line-clamp-2 text-[15px] leading-snug font-semibold break-all" title={job.filename}>
             {displayName(job.filename)}
           </div>
@@ -156,7 +172,7 @@ export function JobCard() {
           </div>
         </div>
       </div>
-      {job.message && job.state !== 'printing' && <div className={`rounded-lg px-3 py-2 text-ink ${job.state === 'error' ? 'tone-bad' : 'tone-warn'}`}>{job.message}</div>}
+      {job.message && job.state !== 'printing' && !resuming && <div className={`rounded-lg px-3 py-2 text-ink ${job.state === 'error' ? 'tone-bad' : 'tone-warn'}`}>{job.message}</div>}
       {!finished ? (
         <>
           <div className="flex items-end justify-between gap-3">
@@ -171,7 +187,7 @@ export function JobCard() {
               </div>
             )}
           </div>
-          <div className={`bar -mt-1.5 ${job.state === 'printing' ? 'live' : ''}`}>
+          <div className={`bar -mt-1.5 ${job.state === 'printing' || resuming ? 'live' : ''}`}>
             <i style={{ width: `${p * 100}%` }} />
           </div>
           <div className="grid grid-cols-3 gap-2">
@@ -180,8 +196,12 @@ export function JobCard() {
             <Stat label={t('home.job.elapsed')} value={fmtDuration(job.totalDuration)} />
           </div>
           <div className="grid grid-cols-3 gap-2">
-            {job.state === 'paused' ? (
-              <button className="btn btn-primary btn-lg px-2!" onClick={() => attempt(() => client.print('resume'))}>
+            {resuming ? (
+              <button className="btn btn-primary btn-lg px-2!" disabled>
+                <Loader2 size={14} className="spin" /> {t('home.job.resuming_button')}
+              </button>
+            ) : job.state === 'paused' ? (
+              <button className="btn btn-primary btn-lg px-2!" onClick={resume}>
                 <Play size={14} /> {t('home.job.resume')}
               </button>
             ) : (

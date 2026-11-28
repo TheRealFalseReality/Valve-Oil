@@ -406,6 +406,18 @@ A paused print's idle timeout SHALL be the hours in the `vo_pause_timeout_hours`
 - **WHEN** the idle timeout runs out with no paused print
 - **THEN** only QIDI's idle G-code runs
 
+### Requirement: A print resuming is shown
+Klipper's status SHALL report a `RESUME` as resuming for as long as it runs, however it was sent, and no longer once it ends, also when it ends with an error. While a paused print resumes, Valve Oil UI SHALL show it resuming, with the nozzle heating to its target until it reaches it and the purge and wipe after, and SHALL NOT offer **Resume** again.
+
+#### Scenario: Resume heats, purges, and prints
+- **WHEN** `RESUME` runs on a paused print, from Valve Oil UI, Fluidd, or the touchscreen
+- **THEN** Valve Oil UI's top bar says **Resuming** and the print card names the nozzle heating, then the purge and wipe, without the card changing size
+- **AND** once Klipper reports the print printing, the print card shows it printing
+
+#### Scenario: Resume that stops with an error
+- **WHEN** `RESUME` stops with an error and the print stays paused
+- **THEN** Valve Oil UI shows the print paused, with **Resume**
+
 ### Requirement: Firmware and vendor compatibility surfaces
 Valve Oil's configuration SHALL preserve firmware-scoped peripheral ownership, stock integration names, and fan-failure safety while applying guarded hardware optimizations.
 

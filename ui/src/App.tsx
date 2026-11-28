@@ -19,7 +19,7 @@ import {
 } from 'lucide-react'
 import { href, useRoute, type Route } from './lib/router'
 import { client, usePrinter } from './state/printer'
-import { useJob, useJobActive, jobProgress } from './state/job'
+import { useJob, useJobActive, useResuming, jobProgress } from './state/job'
 import { useBoxBusy, useBoxPresent } from './state/box'
 import { useWarnings } from './state/warnings'
 import { Toasts, attempt } from './components/toast'
@@ -249,6 +249,7 @@ function UpdateBanner() {
 
 function StatusPill() {
   const job = useJob()
+  const resuming = useResuming()
   const conn = usePrinter((s) => s.conn)
   const klippy = usePrinter((s) => s.klippy)
   const busy = useBoxBusy()
@@ -259,6 +260,7 @@ function StatusPill() {
   if (conn !== 'open') return <span className="pill tone-bad">{t('app.status.offline')}</span>
   if (klippy !== 'ready') return <span className="pill tone-bad">{klippyPill(klippy)}</span>
   if (job.state === 'printing') return <span className="pill tone-accent">{t('app.status.printing', { pct: Math.floor(jobProgress(job) * 100) })}</span>
+  if (resuming) return <span className="pill tone-accent">{t('app.status.resuming')}</span>
   if (job.state === 'paused') return <span className="pill tone-warn">{t('app.status.paused')}</span>
   if (busy) return <span className="pill tone-warn">{t('app.status.box_busy')}</span>
   if (idle === 'Printing') return <span className="pill tone-accent">{t('app.status.busy')}</span>

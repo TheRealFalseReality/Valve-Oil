@@ -9,6 +9,10 @@
 # This module sets the idle timeout PAUSE leaves to vo_pause_timeout_hours
 # (72 by default, as QIDI's), and when the idle timeout runs out on a paused
 # print, cancels the print as Fluidd's cancel does.
+#
+# Klipper reports a print as paused until RESUME's last step, after it heats
+# the nozzle, purges, and wipes, which can take minutes. This module also
+# reports `resuming` while RESUME runs, so Valve Oil UI can show it.
 
 import logging
 
@@ -22,7 +26,8 @@ class PauseTimeout:
         self.reactor = self.printer.get_reactor()
         self.gcode = self.printer.lookup_object("gcode")
         self.pause_resume = self.sdcard = self.idle_timeout = None
-        self.variables = self.vendor_pause = None
+        self.variables = self.vendor_pause = self.vendor_resume = None
+        self.resuming = False
         self.printer.register_event_handler("klippy:ready", self._ready)
         self.printer.register_event_handler("idle_timeout:idle", self._idle)
 
@@ -32,6 +37,14 @@ class PauseTimeout:
         self.sdcard = lookup("virtual_sdcard", None)
         self.idle_timeout = lookup("idle_timeout", None)
         self.variables = lookup("save_variables", None)
+        # QIDI's and Valve Oil's RESUME macros take the RESUME name at
+        # klippy:connect too.
+        resume = self.gcode.register_command("RESUME", None)
+        if resume is not None:
+            self.vendor_resume = resume
+            self.gcode.register_command(
+                "RESUME", self.cmd_RESUME,
+                desc=self.gcode.gcode_help.get("RESUME"))
         # QIDI's PAUSE macro takes the PAUSE name at klippy:connect.
         pause = self.gcode.register_command("PAUSE", None)
         if self.pause_resume is None or pause is None:
@@ -68,6 +81,18 @@ class PauseTimeout:
                 self.gcode.run_script_from_command(
                     "SET_IDLE_TIMEOUT TIMEOUT=%.0f"
                     % max(1., self._hours() * 3600.))
+
+    def cmd_RESUME(self, gcmd):
+        # Cleared however RESUME ends, so a resume that stops with an error
+        # doesn't stay shown as resuming.
+        self.resuming = True
+        try:
+            self.vendor_resume(gcmd)
+        finally:
+            self.resuming = False
+
+    def get_status(self, eventtime):
+        return {"resuming": self.resuming}
 
     def _idle(self, print_time):
         if self.pause_resume is not None and self.pause_resume.is_paused:

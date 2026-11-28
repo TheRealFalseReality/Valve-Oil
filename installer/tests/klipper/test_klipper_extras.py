@@ -555,6 +555,8 @@ class PauseTimeoutTest(unittest.TestCase):
             handlers = {}
             callbacks = []
             timeout = 43200.
+            resuming_seen = []
+            resume_fails = False
 
         sim = Sim()
 
@@ -586,7 +588,13 @@ class PauseTimeoutTest(unittest.TestCase):
             elif script == "VO_CANCEL_PRINT_ON_ERROR":
                 pause_resume.is_paused = False
 
-        commands = {"PAUSE": vendor_pause}
+        def vendor_resume(gcmd):
+            sim.resuming_seen.append(module.get_status(0.)["resuming"])
+            if sim.resume_fails:
+                raise RuntimeError("Extrude below minimum temp")
+            pause_resume.is_paused = False
+
+        commands = {"PAUSE": vendor_pause, "RESUME": vendor_resume}
 
         class Gcode:
             gcode_help = {}
@@ -626,7 +634,7 @@ class PauseTimeoutTest(unittest.TestCase):
             def register_event_handler(self, event, handler):
                 sim.handlers[event] = handler
 
-        pause_timeout.load_config(types.SimpleNamespace(get_printer=Printer))
+        module = pause_timeout.load_config(types.SimpleNamespace(get_printer=Printer))
         sim.handlers["klippy:ready"]()
 
         def idle():
@@ -635,9 +643,12 @@ class PauseTimeoutTest(unittest.TestCase):
                 sim.callbacks.pop(0)(0.)
 
         sim.pause = lambda: commands["PAUSE"](None)
+        sim.resume = lambda: commands["RESUME"](None)
+        sim.status = lambda: module.get_status(0.)
         sim.idle = idle
         sim.pause_resume = pause_resume
         self.assertIsNot(commands["PAUSE"], vendor_pause)
+        self.assertIsNot(commands["RESUME"], vendor_resume)
         return sim
 
     def test_pause_keeps_qidis_72_hours_by_default(self) -> None:
@@ -671,6 +682,25 @@ class PauseTimeoutTest(unittest.TestCase):
             sim.idle()
         self.assertEqual(sim.ran[-1], "VO_CANCEL_PRINT_ON_ERROR")
         self.assertFalse(sim.pause_resume.is_paused)
+
+    def test_resuming_is_reported_while_resume_runs(self) -> None:
+        sim = self.printer()
+        sim.pause()
+        self.assertEqual(sim.status(), {"resuming": False})
+        sim.resume()
+        self.assertEqual(sim.resuming_seen, [True])
+        self.assertEqual(sim.status(), {"resuming": False})
+        self.assertFalse(sim.pause_resume.is_paused)
+
+    def test_a_resume_that_fails_is_no_longer_reported_as_resuming(self) -> None:
+        sim = self.printer()
+        sim.pause()
+        sim.resume_fails = True
+        with self.assertRaises(RuntimeError):
+            sim.resume()
+        self.assertEqual(sim.resuming_seen, [True])
+        self.assertEqual(sim.status(), {"resuming": False})
+        self.assertTrue(sim.pause_resume.is_paused)
 
     def test_idle_timeout_without_a_paused_print_cancels_nothing(self) -> None:
         sim = self.printer()
