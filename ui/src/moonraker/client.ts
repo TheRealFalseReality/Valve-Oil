@@ -4,6 +4,9 @@ import { readLocal, saveLocal } from '../lib/browser'
 
 export type ConnectionState = 'connecting' | 'open' | 'closed'
 
+// For requests that end when Klipper finishes, however long that takes; a lost connection still rejects them.
+const UNTIL_DONE_MS = 24 * 3600 * 1000
+
 type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }
 
 export class RpcError extends Error {
@@ -72,7 +75,13 @@ export class MoonrakerClient {
 
   /** Runs G-code. Resolves when Klipper finishes it; no timeout, as homing or heating can take minutes. */
   gcode(script: string) {
-    return this.call<string>('printer.gcode.script', { script }, 24 * 3600 * 1000)
+    return this.call<string>('printer.gcode.script', { script }, UNTIL_DONE_MS)
+  }
+
+  /** Starts, pauses, resumes, or cancels the print. Moonraker answers when Klipper finishes the macro, and a resume
+   * that reheats the nozzle and purges, or a pause that parks and cuts, takes minutes; so no timeout, as G-code. */
+  print(action: 'start' | 'pause' | 'resume' | 'cancel' | 'power_off_print', params?: Record<string, unknown>) {
+    return this.call<string>(`printer.print.${action}`, params, UNTIL_DONE_MS)
   }
 
   on(method: string, fn: NotificationHandler) {

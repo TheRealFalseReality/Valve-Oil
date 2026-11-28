@@ -967,6 +967,17 @@ The X/Y step-loss monitor SHALL be on unless its saved variable turns it off, an
 - **WHEN** the saved variable is false, X or Y is not homed, or the printer has no QIDI closed-loop X/Y drivers
 - **THEN** the monitor sends nothing to the drivers
 
+### Requirement: X/Y homes keep the bed mesh
+Valve Oil's homing SHALL clear the active bed mesh only for a home that includes Z, on every printer, so a paused print whose X and Y are homed resumes on the mesh it started with.
+
+#### Scenario: X and Y homed without Z
+- **WHEN** X, Y, or both are homed without Z
+- **THEN** the active bed mesh stays loaded
+
+#### Scenario: A home that includes Z
+- **WHEN** a home includes Z
+- **THEN** the active bed mesh is cleared before homing
+
 ### Requirement: X/Y homing guard
 On printers with QIDI's closed-loop X/Y drivers, the X/Y homing guard SHALL stop an X or Y homing touch whose motor falls behind before its driver reports the end of the axis, and QIDI's closed-loop homing SHALL back off and touch again, homing X first when Y is stopped twice. The guard SHALL be on unless its saved variable turns it off, and during a homing move SHALL send only the position-error query, and only to the other X/Y motor's driver.
 

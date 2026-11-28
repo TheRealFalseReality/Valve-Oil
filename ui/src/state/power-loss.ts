@@ -81,7 +81,7 @@ export function resumeAllowedNow() {
 
 /** Resumes the print, as the touchscreen's Confirm does. Klipper heats up and carries on from the recorded layer. */
 export async function resumePowerLoss(offer: PowerLossOffer) {
-  await client.call('printer.print.power_off_print')
+  await client.print('power_off_print')
   handled.set((h) => [...h, offer.jobId])
 }
 
