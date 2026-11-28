@@ -15,7 +15,7 @@ npm run dev                            # http://localhost:5173/?moonraker=localh
 
 `?moonraker=<host:port>` points the dev server at any Moonraker, the fake or a printer, and is remembered in development builds. Production builds always use the page's own origin.
 
-The fake Moonraker (`dev/fake-moonraker.mjs`) models a Max 4 on firmware 01.01.07.01 with two Boxes. It simulates printing, temperatures, Box loads and unloads, and the commands the UI sends. Pick a starting state with `--scenario`:
+The fake Moonraker (`dev/fake-moonraker.mjs`) models a Max 4 on firmware 01.01.07.01 with two Boxes. It simulates printing, temperatures, Box loads and unloads, and the commands the UI sends. Pause turns the nozzle off, as QIDI's does, and Resume heats it back up and purges for 8 seconds before printing, reporting `vo_pause_timeout.resuming` meanwhile. Pick a starting state with `--scenario`:
 
 | Scenario | State |
 |---|---|
