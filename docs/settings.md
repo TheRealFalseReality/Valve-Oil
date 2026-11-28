@@ -2,7 +2,7 @@
 
 [← Back to the README](../README.md)
 
-Every setting this project adds, in one place. Run these from Fluidd's console.
+Every setting this project adds, in one place. Run these from Fluidd's console. Valve Oil UI's [Settings → Printer](valve-oil-ui.md#printer-settings) sets the saved settings too.
 
 ## Saved settings
 

@@ -27,6 +27,10 @@
       "label": "General",
       "sub": "Nombre de la impresora, tema, avisos"
     },
+    "printer": {
+      "label": "Impresora",
+      "sub": "Inicio de impresión, comprobaciones, QIDI Box"
+    },
     "toolhead": {
       "label": "Cabezal",
       "sub": "Distancias de movimiento, velocidades, ejes"
@@ -481,5 +485,58 @@
       }
     },
     "footer": "Cambiar reinicia Klipper y no es posible durante una impresión. En la consola, {{status}} dice qué Klipper se ejecuta, y {{valve_oil}} o {{qidi}} lo cambia."
+  },
+  "printer": {
+    "intro": "Los ajustes de Valve Oil, guardados en la impresora. Valen para todos los navegadores y para la pantalla táctil, y se aplican al instante salvo que digan otra cosa.",
+    "groups": {
+      "print": "Inicio y fin de la impresión",
+      "motion": "Seguridad del movimiento",
+      "box": "QIDI Box",
+      "calibration": "Calibración",
+      "diagnostics": "Diagnóstico"
+    },
+    "more": "Qué hace esto",
+    "more_named": "Qué hace {{name}}",
+    "reset": "Restablecer a {{value}}",
+    "restart": "Se aplica la próxima vez que Klipper se reinicie.",
+    "on": "encendido",
+    "off": "apagado",
+    "unit_s": "s",
+    "unit_h": "h",
+    "mesh_fresh": "Medir una malla nueva",
+    "mesh_load": "Cargar {{name}}",
+    "mesh_missing": "Cargar {{name}} (no guardada)",
+    "vo_start_bed_mesh_profile": "Malla de la cama al iniciar",
+    "vo_start_bed_mesh_profile_sub": "Mide una malla del área de la impresión en cada inicio, o carga en su lugar una malla guardada.",
+    "vo_staggered_start_heating": "Calentamiento escalonado",
+    "vo_staggered_start_heating_sub": "Calienta la cama, luego el recinto y luego la boquilla, uno tras otro, en lugar de todo a la vez. Necesita el G-code de inicio actual.",
+    "vo_staggered_start_heating_dwell_seconds": "Pausa entre etapas",
+    "vo_staggered_start_heating_dwell_seconds_sub": "Cuánto espera el calentamiento escalonado antes de encender el siguiente calentador.",
+    "vo_pause_timeout_hours": "Pausa más larga",
+    "vo_pause_timeout_hours_sub": "Una impresión en pausa durante este tiempo se cancela.",
+    "vo_keep_loaded_between_prints": "Dejar cargado el filamento del Box al terminar",
+    "vo_keep_loaded_between_prints_sub": "Apagado, corta y descarga el filamento al terminar una impresión.",
+    "vo_homing_guard": "Protección del homing X/Y",
+    "vo_homing_guard_sub": "Comprueba que cada toque de homing en X e Y esté armado antes de moverse, y detiene uno que choca contra el marco.",
+    "vo_step_loss_monitor": "Monitor de pérdida de pasos",
+    "vo_step_loss_monitor_sub": "Pausa la impresión cuando un motor X o Y se salta pasos, y la cancela durante el inicio.",
+    "vo_step_loss_recovery": "Corregir la posición tras un salto",
+    "vo_step_loss_recovery_sub": "En lugar de pausar, mueve la posición de Klipper según el salto y sigue imprimiendo, una vez por impresión. Necesita el monitor de pérdida de pasos.",
+    "vo_box_spool_roll": "Girar las bobinas al calentar",
+    "vo_box_spool_roll_sub": "Gira las bobinas de las ranuras vacías cada 5 minutos mientras el calentador del Box está encendido.",
+    "vo_box_humidity_warning": "Aviso de humedad",
+    "vo_box_humidity_warning_sub": "Avisa cuando una impresión toma filamento que absorbe humedad, como PETG o nailon, de un Box húmedo.",
+    "vo_box_humidity_threshold": "Avisar a partir de",
+    "vo_box_humidity_threshold_sub": "La humedad del Box a la que empieza el aviso.",
+    "vo_box_fan_threshold": "Ventiladores de circulación por encima de",
+    "vo_box_fan_threshold_sub": "Temperatura del aire del Box por encima de la cual funcionan sus ventiladores de circulación.",
+    "vo_box_fan_hysteresis": "Margen de los ventiladores",
+    "vo_box_fan_hysteresis_sub": "Cuánto baja el aire del Box por debajo de esa temperatura antes de que los ventiladores empiecen su minuto extra.",
+    "vo_box_heater_pwm_cycle_time": "Ciclo de conmutación del calentador",
+    "vo_box_heater_pwm_cycle_time_sub": "Segundos de cada ciclo de encendido y apagado de cada calentador del Box. Más corto puede evitar que las luces parpadeen.",
+    "vo_resonance_sweep": "Prueba de resonancia por barrido",
+    "vo_resonance_sweep_sub": "La calibración del input shaper usa la prueba de barrido más reciente. Apagado usa la prueba de QIDI.",
+    "vo_box_link_monitor": "Monitor de conexión del Box",
+    "vo_box_link_monitor_sub": "Registra en vo_box_link.log por qué se desconecta un Box, para un informe de error."
   }
 }
