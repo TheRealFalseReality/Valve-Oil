@@ -24,9 +24,8 @@
 # report, so the print carries on where it was. A second slip, or a failed
 # correction, pauses.
 #
-# The module is inert until the saved variable `vo_step_loss_monitor` exists
-# and is truthy. On printers without QIDI's closed-loop drivers it does
-# nothing.
+# The monitor is on unless the saved variable `vo_step_loss_monitor` is set
+# false. On printers without QIDI's closed-loop drivers it does nothing.
 
 import logging
 
@@ -165,19 +164,21 @@ class StepLossMonitor:
         return None
 
     # ----------------------------------------------------------------- state
-    def _variable(self, name):
+    def _variable(self, name, default=False):
         if self.variables is None:
-            return False
+            return default
         try:
             variables = self.variables.get_status(0.).get("variables")
         except Exception:
             variables = None
         if not isinstance(variables, dict):
             variables = getattr(self.variables, "allVariables", {}) or {}
-        return _is_true(variables.get(name, False))
+        if name not in variables:
+            return default
+        return _is_true(variables[name])
 
     def _enabled(self):
-        return self._variable(ENABLE_VARIABLE)
+        return self._variable(ENABLE_VARIABLE, default=True)
 
     def _recovery_enabled(self):
         return self.corexy and self._variable(RECOVERY_VARIABLE)

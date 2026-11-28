@@ -57,13 +57,13 @@ The console shows when the toolhead sensor trips and whether it will pause.
 
 On the Max 4, X and Y are driven by QIDI's closed-loop motors. Each has an encoder and knows how far it is behind where it was told to be, but nothing in QIDI's software asks. When a motor slips, for example when the toolhead hits a curled part or the belt binds, the motor stays behind, and the rest of the print is shifted. The motor doesn't move back, and the printer doesn't notice.
 
-The step-loss monitor asks both motors how far behind they are several times a second and pauses the print when one slips. It's **off by default**; turn it on from Fluidd's console:
+The step-loss monitor asks both motors how far behind they are several times a second and pauses the print when one slips. It's **on by default**. To turn it off, run this in Fluidd's console:
 
 ```gcode
-SAVE_VARIABLE VARIABLE=vo_step_loss_monitor VALUE=1
+SAVE_VARIABLE VARIABLE=vo_step_loss_monitor VALUE=0
 ```
 
-Set it back to `0` to turn it off. Both take effect without a restart.
+Set it back to `1` to turn it on again. Both take effect without a restart.
 
 **What it does:**
 
