@@ -96,7 +96,7 @@ export function HomeScreen() {
 // ---- the current or last job ----
 const CHIP = 'chip cursor-pointer border-0 hover:bg-hover'
 
-const cancelPrint = () => attempt(() => client.call('printer.print.cancel'))
+const cancelPrint = () => attempt(() => client.print('cancel'))
 
 // Holding Cancel cancels at once; a tap asks first, so a press that doesn't know about holding isn't ignored.
 async function confirmCancel() {
@@ -181,11 +181,11 @@ export function JobCard() {
           </div>
           <div className="grid grid-cols-3 gap-2">
             {job.state === 'paused' ? (
-              <button className="btn btn-primary btn-lg px-2!" onClick={() => attempt(() => client.call('printer.print.resume'))}>
+              <button className="btn btn-primary btn-lg px-2!" onClick={() => attempt(() => client.print('resume'))}>
                 <Play size={14} /> {t('home.job.resume')}
               </button>
             ) : (
-              <button className="btn btn-lg px-2!" onClick={() => attempt(() => client.call('printer.print.pause'))}>
+              <button className="btn btn-lg px-2!" onClick={() => attempt(() => client.print('pause'))}>
                 <Pause size={14} /> {t('home.job.pause')}
               </button>
             )}

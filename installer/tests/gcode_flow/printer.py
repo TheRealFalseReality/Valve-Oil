@@ -87,7 +87,7 @@ VO_NOT_LOADED = {
     "vo_resonance_sweep": "input shaper calibration",
     "vo_bed_soak": "bed soak calibration runs",
     "vo_homing_guard": "watches the closed-loop drivers while homing",
-    "vo_step_loss_monitor": "watches the closed-loop drivers; off unless turned on",
+    "vo_step_loss_monitor": "watches the closed-loop drivers; on unless turned off",
     "vo_box_slot_jog": "moves Box slot motors itself through Klipper's C step queue; jogs and RFID spool turns",
     "vo_box_spool_roll": "turns spools on their rollers through Klipper's C step queue; off by default",
 }

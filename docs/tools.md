@@ -57,13 +57,13 @@ The console shows when the toolhead sensor trips and whether it will pause.
 
 On the Max 4, X and Y are driven by QIDI's closed-loop motors. Each has an encoder and knows how far it is behind where it was told to be, but nothing in QIDI's software asks. When a motor slips, for example when the toolhead hits a curled part or the belt binds, the motor stays behind, and the rest of the print is shifted. The motor doesn't move back, and the printer doesn't notice.
 
-The step-loss monitor asks both motors how far behind they are several times a second and pauses the print when one slips. It's **off by default**; turn it on from Fluidd's console:
+The step-loss monitor asks both motors how far behind they are several times a second and pauses the print when one slips. It's **on by default**. To turn it off, run this in Fluidd's console:
 
 ```gcode
-SAVE_VARIABLE VARIABLE=vo_step_loss_monitor VALUE=1
+SAVE_VARIABLE VARIABLE=vo_step_loss_monitor VALUE=0
 ```
 
-Set it back to `0` to turn it off. Both take effect without a restart.
+Set it back to `1` to turn it on again. Both take effect without a restart.
 
 **What it does:**
 
@@ -71,7 +71,7 @@ Set it back to `0` to turn it off. Both take effect without a restart.
 - When a motor slips during a print, the print pauses. The console shows `!! The stepper_x motor slipped 14 step cycles (10.9 mm of belt): the toolhead is no longer where Klipper thinks it is. Home X and Y before moving it again. The print is paused.`, and Fluidd's red warning banner shows how far each motor has slipped in total since X and Y were homed.
 - When a motor slips during print start, before the first layer, the print is cancelled at once and the message ends `The print is cancelled.` Print start runs as one long command, heating, leveling, and meshing included, and a pause would wait for all of it, with the toolhead out of place for the rest of the leveling and the mesh. The cancel stops the bed or chamber wait at once, as Fluidd's **Cancel** does.
 - A slip with no print running shows the same message without pausing.
-- The warning stays until X and Y are homed again. Klipper's position is wrong after a slip, so don't resume a paused print unless a shifted layer doesn't matter; cancel it and home instead, or run `VO_STEP_LOSS_CORRECT` first (below).
+- The warning stays until X and Y are homed again. Homing X and Y keeps the print's bed mesh, so a print resumed after the home follows the bed as before. Klipper's position is wrong after a slip, so don't resume a paused print unless a shifted layer doesn't matter; cancel it and home instead, or run `VO_STEP_LOSS_CORRECT` first (below).
 
 **How it tells a slip from normal motion:** a motor that slips falls behind by whole steps of 4 motor steps, 0.78 mm of belt each, and stays there. Normal printing moves leave a motor at most about 0.1 mm behind, and it catches up once the move ends. The monitor reports a slip once a motor is three quarters of a step cycle (0.59 mm of belt) away from where it stood after homing, on two checks in a row. A slip of less than one step cycle isn't detected.
 

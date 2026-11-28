@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from 'react'
-import { Camera, ChevronLeft, ChevronRight, Cpu, Film, Folder, Info, Layers, Move, Puzzle, RefreshCw, SlidersHorizontal, Thermometer } from 'lucide-react'
+import { Camera, ChevronLeft, ChevronRight, Cpu, Film, Folder, Info, Layers, Move, Printer, Puzzle, RefreshCw, SlidersHorizontal, Thermometer } from 'lucide-react'
 import { PageHeader, Spinner } from '../components/ui'
 import { href, useSubPath } from '../lib/router'
 import { useConnected, usePrinter } from '../state/printer'
@@ -14,6 +14,7 @@ import { GcodePreviewSettings } from '../components/settings/GcodePreviewSetting
 import { TimelapseSettingsSection } from '../components/settings/Timelapse'
 import { AddonsSettings } from '../components/settings/Addons'
 import { KlipperSettings } from '../components/settings/Klipper'
+import { PrinterSettings } from '../components/settings/PrinterSettings'
 import { AboutSettings } from '../components/settings/About'
 
 // Settings, one section per sub-route (#/settings/cameras). Wide screens show the list of sections beside the open one;
@@ -26,6 +27,7 @@ type Section = { id: string; key: string; icon: ReactNode; body: () => ReactNode
 const I = 17
 const SECTIONS: Section[] = [
   { id: 'general', key: 'general', icon: <SlidersHorizontal size={I} />, body: () => <GeneralSettings /> },
+  { id: 'printer', key: 'printer', icon: <Printer size={I} />, body: () => <PrinterSettings /> },
   { id: 'toolhead', key: 'toolhead', icon: <Move size={I} />, body: () => <ToolheadSettings /> },
   { id: 'cameras', key: 'cameras', icon: <Camera size={I} />, body: () => <CameraSettings /> },
   { id: 'presets', key: 'presets', icon: <Thermometer size={I} />, body: () => <PresetSettings /> },

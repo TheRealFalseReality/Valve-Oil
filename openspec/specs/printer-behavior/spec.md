@@ -931,16 +931,16 @@ On the Max 4, the toolhead top speed SHALL keep every CoreXY motor at or below 8
 - **THEN** the limit becomes the configured `max_velocity` and the console says so
 - **AND** a request at or below it, and requests that set only acceleration or corner velocity, are applied unchanged
 
-### Requirement: Optional X/Y step-loss monitor
-The optional X/Y step-loss monitor SHALL stay inert until its saved variable enables it, and on printers without QIDI's closed-loop X/Y drivers. While enabled, it SHALL report an X or Y motor slip from the drivers' position error, measured against a baseline taken after each home, and SHALL send the drivers nothing but the position-error query. Correcting Klipper's position for a slip SHALL stay off until its own saved variable enables it.
+### Requirement: X/Y step-loss monitor
+The X/Y step-loss monitor SHALL be on unless its saved variable turns it off, and SHALL stay inert on printers without QIDI's closed-loop X/Y drivers. While on, it SHALL report an X or Y motor slip from the drivers' position error, measured against a baseline taken after each home, and SHALL send the drivers nothing but the position-error query. Correcting Klipper's position for a slip SHALL stay off until its own saved variable enables it.
 
 #### Scenario: Only position-error queries, one at a time
-- **WHEN** the monitor is enabled and X and Y are homed with their motors on, outside homing and driver firmware upgrades
+- **WHEN** the monitor is on and X and Y are homed with their motors on, outside homing and driver firmware upgrades
 - **THEN** it sends each driver only the position-error query, through QIDI's closed-loop interface queue, with at most one of its requests outstanding
 - **AND** it takes each motor's baseline from a read at rest after every X/Y home and after `RESET_MOTOR_POSITION_ERROR`
 
 #### Scenario: Slip during a print
-- **WHEN** the monitor is enabled during a print, after print start, with recovery off, and a motor's position error is at least three quarters of an electrical cycle (768 of 1024 counts) from its baseline on two consecutive reads
+- **WHEN** the monitor is on during a print, after print start, with recovery off, and a motor's position error is at least three quarters of an electrical cycle (768 of 1024 counts) from its baseline on two consecutive reads
 - **THEN** the print pauses
 - **AND** the console and Fluidd's warning banner name the motor and the slip in whole electrical cycles and millimeters of belt
 - **AND** the warning stays until X and Y have both been homed since the slip
@@ -964,8 +964,19 @@ The optional X/Y step-loss monitor SHALL stay inert until its saved variable ena
 - **THEN** no slip is reported and the print continues
 
 #### Scenario: Disabled or unsupported monitor sends nothing
-- **WHEN** the saved variable is absent or false, X or Y is not homed, or the printer has no QIDI closed-loop X/Y drivers
+- **WHEN** the saved variable is false, X or Y is not homed, or the printer has no QIDI closed-loop X/Y drivers
 - **THEN** the monitor sends nothing to the drivers
+
+### Requirement: X/Y homes keep the bed mesh
+Valve Oil's homing SHALL clear the active bed mesh only for a home that includes Z, on every printer, so a paused print whose X and Y are homed resumes on the mesh it started with.
+
+#### Scenario: X and Y homed without Z
+- **WHEN** X, Y, or both are homed without Z
+- **THEN** the active bed mesh stays loaded
+
+#### Scenario: A home that includes Z
+- **WHEN** a home includes Z
+- **THEN** the active bed mesh is cleared before homing
 
 ### Requirement: X/Y homing guard
 On printers with QIDI's closed-loop X/Y drivers, the X/Y homing guard SHALL stop an X or Y homing touch whose motor falls behind before its driver reports the end of the axis, and QIDI's closed-loop homing SHALL back off and touch again, homing X first when Y is stopped twice. The guard SHALL be on unless its saved variable turns it off, and during a homing move SHALL send only the position-error query, and only to the other X/Y motor's driver.

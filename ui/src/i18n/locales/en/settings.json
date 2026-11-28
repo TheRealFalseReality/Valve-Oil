@@ -27,6 +27,10 @@
       "label": "General",
       "sub": "Printer name, theme, warnings"
     },
+    "printer": {
+      "label": "Printer",
+      "sub": "Print start, safety checks, QIDI Box"
+    },
     "toolhead": {
       "label": "Toolhead",
       "sub": "Jog distances, speeds, axes"
@@ -481,5 +485,58 @@
       }
     },
     "footer": "Switching restarts Klipper and isn't possible during a print. In the console, {{status}} says which Klipper runs, and {{valve_oil}} or {{qidi}} switches."
+  },
+  "printer": {
+    "intro": "Valve Oil's settings, saved on the printer. They apply to every browser and to the touchscreen, and take effect at once unless they say otherwise.",
+    "groups": {
+      "print": "Print start and end",
+      "motion": "Motion safety",
+      "box": "QIDI Box",
+      "calibration": "Calibration",
+      "diagnostics": "Diagnostics"
+    },
+    "more": "What this does",
+    "reset": "Reset to {{value}}",
+    "restart": "Takes effect when Klipper next restarts.",
+    "on": "on",
+    "off": "off",
+    "mesh_fresh": "Measure a fresh mesh",
+    "mesh_load": "Load {{name}}",
+    "mesh_missing": "Load {{name}} (not saved)",
+    "vo_start_bed_mesh_profile": "Bed mesh at print start",
+    "vo_start_bed_mesh_profile_sub": "Measure a mesh of the print's area at each print start, or load a saved mesh instead.",
+    "vo_staggered_start_heating": "Staggered heating",
+    "vo_staggered_start_heating_sub": "Heat the bed, then the chamber, then the nozzle, one after another, instead of all at once. Needs current start G-code.",
+    "vo_staggered_start_heating_dwell_seconds": "Pause between heating stages",
+    "vo_staggered_start_heating_dwell_seconds_sub": "How long staggered heating waits before it starts the next heater.",
+    "vo_pause_timeout_hours": "Longest pause",
+    "vo_pause_timeout_hours_sub": "A print paused this long is cancelled.",
+    "vo_keep_loaded_between_prints": "Keep Box filament loaded after a print",
+    "vo_keep_loaded_between_prints_sub": "Off cuts and unloads the filament when a print ends.",
+    "vo_homing_guard": "X/Y homing guard",
+    "vo_homing_guard_sub": "Checks each X and Y homing touch is armed before it moves, and stops one that grinds into the frame.",
+    "vo_step_loss_monitor": "Step-loss monitor",
+    "vo_step_loss_monitor_sub": "Pauses the print when an X or Y motor slips, and cancels it during print start.",
+    "vo_step_loss_recovery": "Correct the position after a slip",
+    "vo_step_loss_recovery_sub": "Instead of pausing, moves Klipper's position by the slip and keeps printing, once per print. Needs the step-loss monitor.",
+    "vo_box_spool_roll": "Turn spools while the Box heats",
+    "vo_box_spool_roll_sub": "Turns the spools of empty slots every 5 minutes while the Box heater is on.",
+    "vo_box_humidity_warning": "Humidity warning",
+    "vo_box_humidity_warning_sub": "Warns when a print takes filament that takes up moisture, such as PETG or nylon, from a humid Box.",
+    "vo_box_humidity_threshold": "Warn at",
+    "vo_box_humidity_threshold_sub": "The Box humidity the warning starts at.",
+    "vo_box_fan_threshold": "Circulation fans start above",
+    "vo_box_fan_threshold_sub": "Box air temperature above which its circulation fans run.",
+    "vo_box_fan_hysteresis": "Fan margin",
+    "vo_box_fan_hysteresis_sub": "How far the Box air falls below that temperature before the fans start their minute's run-on.",
+    "vo_box_heater_pwm_cycle_time": "Heater switching cycle",
+    "vo_box_heater_pwm_cycle_time_sub": "Seconds per on-off cycle of each Box heater. Shorter can stop lights flickering.",
+    "vo_resonance_sweep": "Sweeping resonance test",
+    "vo_resonance_sweep_sub": "Input shaper calibration uses the newer sweeping test. Off runs QIDI's test.",
+    "vo_box_link_monitor": "Box link monitor",
+    "vo_box_link_monitor_sub": "Records why a Box disconnects to vo_box_link.log, for a bug report.",
+    "more_named": "What {{name}} does",
+    "unit_s": "s",
+    "unit_h": "h"
   }
 }

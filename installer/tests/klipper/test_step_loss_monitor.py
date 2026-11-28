@@ -166,9 +166,13 @@ class Printer:
             "print_stats_manager": self.status_manager,
             "virtual_sdcard": self.sdcard,
             "save_variables": Status(variables={
-                "vo_step_loss_monitor": 1 if enabled else 0,
                 "vo_step_loss_recovery": 1 if recovery else 0}),
         }
+        # enabled=None leaves the monitor's variable unset, as on a printer
+        # where nobody has saved it.
+        if enabled is not None:
+            self.objects["save_variables"].status["variables"][
+                "vo_step_loss_monitor"] = 1 if enabled else 0
         if closed_loop:
             self.objects["cl_interface"] = self.cl
         for obj in self.objects["motion_report"], self.objects["mcu"]:
@@ -358,6 +362,13 @@ class StepLossMonitorTest(unittest.TestCase):
             self.assertEqual(printer.gcode.scripts[-1], "CANCEL_PRINT")
             self.assertNotIn("_VO_STEP_LOSS_RECOVER", printer.gcode.scripts)
             self.assertIn("cancelled", printer.gcode.console[0])
+
+    def test_on_when_its_saved_variable_is_unset(self) -> None:
+        printer = Printer(enabled=None)
+        printer.reads({"x": 0, "y": 0}, 4)
+        self.assert_only_position_error_queries(printer)
+        printer.reads({"x": 14 * 1024, "y": 0}, 4)
+        self.assertEqual(printer.gcode.scripts, ["PAUSE"])
 
     def test_inert_when_disabled_unhomed_or_without_closed_loop(self) -> None:
         disabled = Printer(enabled=False)
