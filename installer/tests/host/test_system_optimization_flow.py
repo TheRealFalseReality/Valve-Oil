@@ -1560,7 +1560,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             with contextlib.ExitStack() as stack:
                 stack.enter_context(mock.patch("installer.runtime.runner.utc_now", return_value=clock[0]))
                 if earlier_release:
-                    # A release before 26.11.26.1, which neither kept a copy of the ledger nor recovered what it lost.
+                    # A release before 26.11.28.1, which neither kept a copy of the ledger nor recovered what it lost.
                     stack.enter_context(mock.patch("installer.runtime.runner.recovered_system_ledger",
                                                    side_effect=lambda ledger, **_: ledger))
                     stack.enter_context(mock.patch.object(system_optimizations, "keep_system_ledger_copy"))
