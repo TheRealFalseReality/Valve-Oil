@@ -379,6 +379,12 @@ Valve Oil's cut, purge, cooldown, cleaning, calibration, and cancel helpers MUST
 - **AND** an axis that isn't homed isn't moved, so without Z homed the toolhead goes to the chute at its height, and without X and Y homed it stays where it is
 - **AND** the park never homes, cuts, wipes, purges, or extrudes
 
+#### Scenario: Operator cancellation ends probing in progress
+- **WHEN** the operator cancels a print through Klipper's `pause_resume/cancel` endpoint, as Fluidd and Valve Oil UI do, while print start probes the bed, on QIDI's Klipper or Valve Oil's
+- **THEN** the probing ends before its next probe touch, with an error, and `CANCEL_PRINT` runs
+- **AND** the print stays recorded as cancelled, and the error that ended the probing does not run the error cancellation
+- **AND** scripts started after the cancel, `CANCEL_PRINT` and the next print's mesh included, probe as before
+
 #### Scenario: Error cancellation is motion-free
 - **WHEN** Valve Oil error cancellation executes
 - **THEN** heaters, fans, optional Box heat, pause state, and print state are cleaned up before base cancellation
@@ -405,6 +411,18 @@ A paused print's idle timeout SHALL be the hours in the `vo_pause_timeout_hours`
 #### Scenario: Timeout without a paused print
 - **WHEN** the idle timeout runs out with no paused print
 - **THEN** only QIDI's idle G-code runs
+
+### Requirement: A print resuming is shown
+Klipper's status SHALL report a `RESUME` as resuming for as long as it runs, however it was sent, and no longer once it ends, also when it ends with an error. While a paused print resumes, Valve Oil UI SHALL show it resuming, with the nozzle heating to its target until it reaches it and the purge and wipe after, and SHALL NOT offer **Resume** again.
+
+#### Scenario: Resume heats, purges, and prints
+- **WHEN** `RESUME` runs on a paused print, from Valve Oil UI, Fluidd, or the touchscreen
+- **THEN** Valve Oil UI's top bar says **Resuming** and the print card names the nozzle heating, then the purge and wipe, without the card changing size
+- **AND** once Klipper reports the print printing, the print card shows it printing
+
+#### Scenario: Resume that stops with an error
+- **WHEN** `RESUME` stops with an error and the print stays paused
+- **THEN** Valve Oil UI shows the print paused, with **Resume**
 
 ### Requirement: Firmware and vendor compatibility surfaces
 Valve Oil's configuration SHALL preserve firmware-scoped peripheral ownership, stock integration names, and fan-failure safety while applying guarded hardware optimizations.
@@ -931,16 +949,16 @@ On the Max 4, the toolhead top speed SHALL keep every CoreXY motor at or below 8
 - **THEN** the limit becomes the configured `max_velocity` and the console says so
 - **AND** a request at or below it, and requests that set only acceleration or corner velocity, are applied unchanged
 
-### Requirement: Optional X/Y step-loss monitor
-The optional X/Y step-loss monitor SHALL stay inert until its saved variable enables it, and on printers without QIDI's closed-loop X/Y drivers. While enabled, it SHALL report an X or Y motor slip from the drivers' position error, measured against a baseline taken after each home, and SHALL send the drivers nothing but the position-error query. Correcting Klipper's position for a slip SHALL stay off until its own saved variable enables it.
+### Requirement: X/Y step-loss monitor
+The X/Y step-loss monitor SHALL be on unless its saved variable turns it off, and SHALL stay inert on printers without QIDI's closed-loop X/Y drivers. While on, it SHALL report an X or Y motor slip from the drivers' position error, measured against a baseline taken after each home, and SHALL send the drivers nothing but the position-error query. Correcting Klipper's position for a slip SHALL stay off until its own saved variable enables it.
 
 #### Scenario: Only position-error queries, one at a time
-- **WHEN** the monitor is enabled and X and Y are homed with their motors on, outside homing and driver firmware upgrades
+- **WHEN** the monitor is on and X and Y are homed with their motors on, outside homing and driver firmware upgrades
 - **THEN** it sends each driver only the position-error query, through QIDI's closed-loop interface queue, with at most one of its requests outstanding
 - **AND** it takes each motor's baseline from a read at rest after every X/Y home and after `RESET_MOTOR_POSITION_ERROR`
 
 #### Scenario: Slip during a print
-- **WHEN** the monitor is enabled during a print, after print start, with recovery off, and a motor's position error is at least three quarters of an electrical cycle (768 of 1024 counts) from its baseline on two consecutive reads
+- **WHEN** the monitor is on during a print, after print start, with recovery off, and a motor's position error is at least three quarters of an electrical cycle (768 of 1024 counts) from its baseline on two consecutive reads
 - **THEN** the print pauses
 - **AND** the console and Fluidd's warning banner name the motor and the slip in whole electrical cycles and millimeters of belt
 - **AND** the warning stays until X and Y have both been homed since the slip
@@ -964,8 +982,19 @@ The optional X/Y step-loss monitor SHALL stay inert until its saved variable ena
 - **THEN** no slip is reported and the print continues
 
 #### Scenario: Disabled or unsupported monitor sends nothing
-- **WHEN** the saved variable is absent or false, X or Y is not homed, or the printer has no QIDI closed-loop X/Y drivers
+- **WHEN** the saved variable is false, X or Y is not homed, or the printer has no QIDI closed-loop X/Y drivers
 - **THEN** the monitor sends nothing to the drivers
+
+### Requirement: X/Y homes keep the bed mesh
+Valve Oil's homing SHALL clear the active bed mesh only for a home that includes Z, on every printer, so a paused print whose X and Y are homed resumes on the mesh it started with.
+
+#### Scenario: X and Y homed without Z
+- **WHEN** X, Y, or both are homed without Z
+- **THEN** the active bed mesh stays loaded
+
+#### Scenario: A home that includes Z
+- **WHEN** a home includes Z
+- **THEN** the active bed mesh is cleared before homing
 
 ### Requirement: X/Y homing guard
 On printers with QIDI's closed-loop X/Y drivers, the X/Y homing guard SHALL stop an X or Y homing touch whose motor falls behind before its driver reports the end of the axis, and QIDI's closed-loop homing SHALL back off and touch again, homing X first when Y is stopped twice. The guard SHALL be on unless its saved variable turns it off, and during a homing move SHALL send only the position-error query, and only to the other X/Y motor's driver.
@@ -1584,6 +1613,7 @@ Valve Oil's configuration SHALL provide an operator-run bed soak test that sets 
 #### Scenario: Operator stops the test
 - **WHEN** an operator stops the test
 - **THEN** the heaters the test turned on turn off at once, unless the operator asked to keep heating, and the test ends no later than the end of the mesh being measured
+- **AND** when it is stopped through Klipper's API, as Valve Oil UI's and Fluidd's **Stop** do, the probing in progress ends before its next probe sample, with the test reported as stopped
 - **AND** the results so far are reported and saved
 
 #### Scenario: Something else takes over the printer

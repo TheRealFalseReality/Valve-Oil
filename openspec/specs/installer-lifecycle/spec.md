@@ -319,6 +319,13 @@ Every install and update SHALL apply the host OS optimizations, leaving only whe
 - **AND** declined restoration or explicit keep policy leaves optional OS optimizations unchanged
 - **AND** before its idle check and pending Klipper restart, uninstall, like install, waits a bounded time for Moonraker to report printer state again, since restoring Moonraker source restarts it
 
+#### Scenario: Host restore records outlive a QIDI update outside Valve Oil
+- **WHEN** a QIDI update from a USB drive, the touchscreen, or a firmware zip deletes the installed state with the config folder and leaves host changes in place, and the install command runs again
+- **THEN** the install recovers, for each host change it has no restore preimage for, the newest earlier record of it, from the copy kept in printer_data outside the config folder or from the configuration backups newer than the newest uninstall's, read before the install prunes them, while the host is still as that earlier install left it, as the install after a Valve Oil firmware update does
+- **AND** a file under one of Valve Oil's own names that no earlier record accounts for is recorded as created by Valve Oil
+- **AND** a recovery that fails leaves the record as it was and never stops the install or uninstall
+- **AND** uninstall recovers the same way before it restores host state, so an installation recorded before this rule existed is also returned to its preimages, and uninstall removes the kept copy
+
 #### Scenario: Changed services restart once
 - **WHEN** an install, update, uninstall, or host recovery changes files that a running service loads
 - **THEN** every change in the operation is in place before any service restarts, and each changed service restarts once
@@ -955,13 +962,19 @@ Normal install and update SHALL replace a reviewed build of QIDI's Klipper C hel
 - **THEN** the unpatched build is QIDI's library byte for byte and the patched build is the package's
 
 ### Requirement: Valve Oil's Klipper beside QIDI's
-Normal install and update SHALL install the package's Klipper tree (`klipper/`, upstream Klipper v0.14 with QIDI's changes) as its own directory beside QIDI's untouched `~/klipper`, for printer firmware whose QIDI compiled modules are listed in the manifest, and SHALL start it in place of QIDI's Klipper only when the operator has chosen it and every launch check passes. It is off by default, independently of optional OS optimization policy.
+Normal install and update SHALL install the package's Klipper tree (`klipper/`, upstream Klipper v0.14 with QIDI's changes) as its own directory beside QIDI's untouched `~/klipper`, for printer firmware whose QIDI compiled modules are listed in the manifest, and SHALL start it in place of QIDI's Klipper only when it is chosen and every launch check passes. Install and update SHALL choose it where they install it and no choice was made, independently of optional OS optimization policy.
 
 #### Scenario: The tree is installed for supported firmware
 - **WHEN** install or update runs on firmware listed under `system_optimizations.klipper_tree.qidi_modules` and QIDI's live compiled modules match that list
 - **THEN** it stages the tree with the printer's overlay, every package extra module, copies of QIDI's compiled modules, and the prebuilt C helper library as the newest file in its directory, writes the tree's marker last, and moves it into place, keeping the replaced tree until the host transaction ends
 - **AND** it installs the launcher and the `klipper.service` drop-in that starts Klipper through it
 - **AND** QIDI's `~/klipper` is left unchanged
+
+#### Scenario: Valve Oil's Klipper is chosen by default
+- **WHEN** install or update finds the tree installed and current for the printer's firmware, and `~/printer_data/.vo_klipper.json` doesn't exist
+- **THEN** it writes the choice `{"use": "valve_oil", "source": "default"}` and says so in its output, and Valve Oil's Klipper runs from the next Klipper start
+- **AND** an existing choice file, QIDI's choice or one that can't be read included, is left unchanged
+- **AND** where the tree isn't installed, no choice is written and QIDI's Klipper runs with no warning
 
 #### Scenario: Compiled copies of the tree's own modules are passed over
 - **WHEN** QIDI's `~/klipper/klippy` also holds an unlisted compiled module whose import name the tree has its own Python module for, such as `extras/heater_feng.cpython-39-aarch64-linux-gnu.so` beside the tree's `extras/heater_feng.py`
@@ -980,7 +993,7 @@ Normal install and update SHALL install the package's Klipper tree (`klipper/`, 
 
 #### Scenario: Each Klipper start picks a tree
 - **WHEN** Klipper starts through the launcher
-- **THEN** it runs the package tree only when the operator's choice is Valve Oil's Klipper, no QIDI firmware update is pending, and the firmware, QIDI's compiled modules, and the tree's files still match the tree's marker, and fewer than three starts in a row on it went without a ready acknowledgement
+- **THEN** it runs the package tree only when the choice is Valve Oil's Klipper, no QIDI firmware update is pending, and the firmware, QIDI's compiled modules, and the tree's files still match the tree's marker, and fewer than three starts in a row on it went without a ready acknowledgement
 - **AND** otherwise, or on any error in the launcher, it runs QIDI's original command unchanged and records why in a status file the operator sees
 
 #### Scenario: The operator switches both ways

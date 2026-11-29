@@ -11,7 +11,7 @@ Contract: `openspec/contracts/gcode-paths/homing.path.json`
 
 Condition: `X, Y, and Z are homed, or Z alone before X and Y are`
 
-Source: `installer/klipper/printers/max4/homing.cfg:128-135`
+Source: `installer/klipper/printers/max4/homing.cfg:132-139`
 
 Direct visible macro calls in branch slice:
 
@@ -41,7 +41,7 @@ Forbidden patterns:
 
 Condition: `X and Y are homed without Z`
 
-Source: `installer/klipper/printers/max4/homing.cfg:136-142`
+Source: `installer/klipper/printers/max4/homing.cfg:140-146`
 
 Direct visible macro calls in branch slice:
 
@@ -68,7 +68,7 @@ Forbidden patterns:
 
 Condition: `Z alone with X and Y already homed`
 
-Source: `installer/klipper/printers/max4/homing.cfg:155-158`
+Source: `installer/klipper/printers/max4/homing.cfg:159-162`
 
 Direct visible macro calls in branch slice:
 
@@ -90,7 +90,7 @@ Forbidden patterns:
 
 Condition: `the end of every homing request; nothing after it can raise and leave homing acceleration set`
 
-Source: `installer/klipper/printers/max4/homing.cfg:162-163`
+Source: `installer/klipper/printers/max4/homing.cfg:166-167`
 
 Direct visible macro calls in branch slice:
 

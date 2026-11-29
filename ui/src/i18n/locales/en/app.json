@@ -32,6 +32,7 @@
     "klipper_state": "Klipper {{state}}",
     "printing": "Printing · {{pct}}%",
     "paused": "Paused",
+    "resuming": "Resuming",
     "box_busy": "Box busy",
     "busy": "Busy"
   },

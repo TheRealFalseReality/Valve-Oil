@@ -69,7 +69,7 @@ switch: {to, allowed, blocked_by: [{code, message}]}}}.
   form.
 - support.issue_url: this project's bug report form, with the printer, its details (printer_details), and how Valve
   Oil was installed filled in, for the support bundle to be attached to.
-- klipper: which Klipper runs, QIDI's (~/klipper) or Valve Oil's (~/vo-klipper, opt-in). selected is the operator's
+- klipper: which Klipper runs, QIDI's (~/klipper) or Valve Oil's (~/vo-klipper, chosen by default where installed). selected is the operator's
   choice (KLIPPER_CHOICE_FILE; "qidi" when there is none); running is the tree of the Klipper Moonraker is connected
   to, or the launcher's record of its last start, or null while Klipper starts. available and unavailable_reason come
   from the launcher's --check (cached); version is Valve Oil's Klipper's. fallback_reason says why QIDI's runs although

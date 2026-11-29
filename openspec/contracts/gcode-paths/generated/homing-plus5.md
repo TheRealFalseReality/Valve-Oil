@@ -11,7 +11,7 @@ Contract: `openspec/contracts/gcode-paths/homing-plus5.path.json`
 
 Condition: `X, Y, and Z are homed, or Z alone before X and Y are`
 
-Source: `installer/klipper/printers/plus5/homing.cfg:95-104`
+Source: `installer/klipper/printers/plus5/homing.cfg:99-108`
 
 Direct visible macro calls in branch slice:
 
@@ -41,7 +41,7 @@ Forbidden patterns:
 
 Condition: `X and Y are homed without Z`
 
-Source: `installer/klipper/printers/plus5/homing.cfg:105-110`
+Source: `installer/klipper/printers/plus5/homing.cfg:109-114`
 
 Direct visible macro calls in branch slice:
 
@@ -66,7 +66,7 @@ Forbidden patterns:
 
 Condition: `Z alone with X and Y already homed`
 
-Source: `installer/klipper/printers/plus5/homing.cfg:121-124`
+Source: `installer/klipper/printers/plus5/homing.cfg:125-128`
 
 Direct visible macro calls in branch slice:
 
@@ -88,7 +88,7 @@ Forbidden patterns:
 
 Condition: `the end of every homing request; nothing after it can raise and leave homing acceleration set`
 
-Source: `installer/klipper/printers/plus5/homing.cfg:128-129`
+Source: `installer/klipper/printers/plus5/homing.cfg:132-133`
 
 Direct visible macro calls in branch slice:
 

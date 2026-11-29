@@ -74,7 +74,7 @@ export function PrintDialog({ filename, onClose }: { filename: string; onClose: 
         const lines = fileTools.tools.filter((t) => mapping[t.tool] != null).map((t) => boxCommands.mapTool(t.tool, mapping[t.tool]!))
         if (lines.length) await runGcode(lines.join('\n'))
       }
-      await client.call('printer.print.start', { filename })
+      await client.print('start', { filename })
       toast(t('app.print.started', { name: displayName(filename) }))
       location.hash = '#/home'
       onClose()
