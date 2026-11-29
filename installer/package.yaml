@@ -7,7 +7,7 @@ package:
   # moves to this id (earlier_names).
   id: valve-oil
   display_name: Valve Oil
-  version: "26.11.25.1"
+  version: "26.11.28.1"
 # Each firmware version belongs to exactly one printer; patch variants are keyed by firmware version.
 # target_firmware is the QIDI firmware this release brings the printer to: its newest listed firmware, downloaded only
 # from this project's mirror release and checked against the archive's size and SHA-256. Every other listed firmware
@@ -243,6 +243,7 @@ install:
       - "box_loaded_slot.cfg"
       - "box_slot_jog.cfg"
       - "box_spool_roll.cfg"
+      - "box_humidity.cfg"
       - "box_dry_guard.cfg"
       - "print_guard.cfg"
       - "box_circulation.cfg"
@@ -259,6 +260,7 @@ install:
       - "resonance_sweep.cfg"
       - "bed_soak.cfg"
       - "update_lights.cfg"
+      - "lights.cfg"
       - "renamed_commands.cfg"
       - "klipper.cfg"
 
@@ -314,6 +316,9 @@ install:
     - id: box_spool_roll
       source: "klipper/extras/box_spool_roll.py"
       destination: "klippy/extras/vo_box_spool_roll.py"
+    - id: box_humidity
+      source: "klipper/extras/box_humidity.py"
+      destination: "klippy/extras/vo_box_humidity.py"
     - id: box_dry_guard
       source: "klipper/extras/box_dry_guard.py"
       destination: "klippy/extras/vo_box_dry_guard.py"
@@ -362,6 +367,9 @@ install:
     - id: pause_timeout
       source: "klipper/extras/pause_timeout.py"
       destination: "klippy/extras/vo_pause_timeout.py"
+    - id: cancel_probing
+      source: "klipper/extras/cancel_probing.py"
+      destination: "klippy/extras/vo_cancel_probing.py"
     - id: update_lights
       source: "klipper/extras/update_lights.py"
       destination: "klippy/extras/vo_update_lights.py"
@@ -906,10 +914,10 @@ system_optimizations:
     service_worker: /home/qidi/fluidd/sw.js
   # The project's Fluidd fork release; the bundle builder downloads and verifies it.
   fluidd_build:
-    version: v1.37.7-vo-c7b33a4
-    url: https://github.com/thelegendtubaguy/fluidd/releases/download/v1.37.7-vo-c7b33a4/fluidd.zip
+    version: v1.37.7-vo-be0bd96
+    url: https://github.com/thelegendtubaguy/fluidd/releases/download/v1.37.7-vo-be0bd96/fluidd.zip
     archive: system/fluidd.zip
-    sha256: 1c5e259887234e5330373abae5869c9b988b4555bd1f9ef3f3eefd41c082a916
+    sha256: 19adf69b165d7fee68d37b8520a73730b23a26fcb1d1048dbf43de12cda8f78f
   # Valve Oil UI; the bundle builder builds it from source and adds the archive's sha256 to the bundled manifest.
   valve_oil_ui:
     source: ui

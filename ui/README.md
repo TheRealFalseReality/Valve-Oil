@@ -15,7 +15,7 @@ npm run dev                            # http://localhost:5173/?moonraker=localh
 
 `?moonraker=<host:port>` points the dev server at any Moonraker, the fake or a printer, and is remembered in development builds. Production builds always use the page's own origin.
 
-The fake Moonraker (`dev/fake-moonraker.mjs`) models a Max 4 on firmware 01.01.07.01 with two Boxes. It simulates printing, temperatures, Box loads and unloads, and the commands the UI sends. Pick a starting state with `--scenario`:
+The fake Moonraker (`dev/fake-moonraker.mjs`) models a Max 4 on firmware 01.01.07.01 with two Boxes. It simulates printing, temperatures, Box loads and unloads, and the commands the UI sends. Pause turns the nozzle off, as QIDI's does, and Resume heats it back up and purges for 8 seconds before printing, reporting `vo_pause_timeout.resuming` meanwhile. Pick a starting state with `--scenario`:
 
 | Scenario | State |
 |---|---|
@@ -59,11 +59,13 @@ The fake is split by feature: `dev/fake-moonraker.mjs` is the core (printer stat
 |---|---|
 | `--scenario bed-soak` | Starts with a bed soak test running, 20 times faster than on a printer |
 | `--gcode-kbps <n>` | Slows G-code downloads so the preview's progress shows |
+| `--resumed` | Runs the `printing` scenario as QIDI's power-loss resume leaves it, printing QIDI's copy of the file in `~/printer_data/.cache/`, which Moonraker has no metadata for and won't serve, after the interrupted job of the original |
 | `--addons <state>`, `VO_ADDONS NAME=<state>` | The add-ons service: `none`, `installed`, `linking`, `busy`, `foreign`, `failed`, `absent` |
 | `--diagnostics <scenario>`, `VO_DIAGNOSTICS NAME=<scenario>` | System → Diagnostics' fault check (`/vo-status/api/diagnostics`): `found` (the default: a Box step clock the installed release fixes and a QIDI error code), `clean`, `partial` (only the newest part of a large log read), `failed`, `idle` (no check run yet), `absent` (404, an older Valve Oil). A check runs for about 3 seconds |
 | `--lan-mode 0\|1\|none` | QIDI's LAN only mode off, on, or missing |
 | `--klipper <state>`, `VO_KLIPPER_STATE NAME=<state>` | Which Klipper runs, for **Settings → Klipper**: `off` (QIDI's, the default), `on` (Valve Oil's), `fallback` (Valve Oil's chosen, QIDI's running with the printer warning; trying again fails again), `not-installed`, `absent` (a status service without it). Switching, from the screen or with `VO_KLIPPER USE=VALVE_OIL\|QIDI`, restarts Klipper for 4 seconds and is refused during a print |
 | `--spoolman` | Loads Moonraker's `spoolman` component with made-up spools |
+| `--power-loss [layer]`, `VO_POWER_LOSS [LAYER=32] [FILE=<path>]` | A print cut off by a power cut, for Home's **Print interrupted**: the printer starts idle with an interrupted job on top of history and QIDI's recorded layer (32 unless given). The command cuts the power at any time, stopping a running print and restarting Klipper. **Resume print** (`printer.print.power_off_print`) prints the file from that layer, and **Discard** (`server.history.update.one_job_id`) marks the job cancelled |
 | `VO_KLIPPY_SHUTDOWN [SECONDS=30]` | Shuts Klipper down for a while, for the stop screen |
 | `--install ssh\|usb\|automatic`, `VO_INSTALL ORIGIN=<origin>` | Runs an install's steps, as the installer publishes them, for the Updates screen's steps, the banner, and the installer logs |
 | `--install-fail <step>`, `--install-interrupt <step>`, `VO_INSTALL FAIL=<step>` or `INTERRUPT=<step>` | Stops that install at that step (1-based), failed or interrupted |

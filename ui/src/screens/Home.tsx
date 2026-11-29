@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Camera, ChevronRight, Folder, Layers, Pause, Play, RotateCcw, SlidersHorizontal, X } from 'lucide-react'
+import { Camera, ChevronRight, Folder, Layers, Loader2, Pause, Play, RotateCcw, SlidersHorizontal, X } from 'lucide-react'
 import { HoldButton, confirm } from '../components/ui'
 import { SpoolmanCard } from '../components/spoolman/SpoolmanCard'
 import { FileRow } from '../components/FileCard'
@@ -11,7 +11,8 @@ import { TuneDialog } from '../components/printing/TunePanel'
 import { ExcludeObjectsButton } from '../components/printing/ExcludeObjects'
 import { PauseAtLayerButton } from '../components/printing/PauseAtLayer'
 import { CameraDeck } from '../components/home-deck/CameraDeck'
-import { MacrosDeck, OutputsDeck } from '../components/home-deck/Deck'
+import { MacrosDeck } from '../components/home-deck/Deck'
+import { OutputsDeck } from '../components/home-deck/OutputsCard'
 import { BoxDeck } from '../components/home-deck/BoxDeck'
 import { ExternalSpoolDeck } from '../components/home-deck/ExternalSpoolDeck'
 import { ToolheadCard } from '../components/home-deck/ToolheadCard'
@@ -19,8 +20,9 @@ import { TempsCard } from '../components/home-deck/TempsCard'
 import { attempt } from '../components/toast'
 import { client, onKlippyReady, runGcode, useConnected } from '../state/printer'
 import { useBoxPresent } from '../state/box'
-import { jobProgress, remainingSeconds, useJob } from '../state/job'
-import { fileHistory, thumbnailUrl, useFileMeta, useFiles, useHistory, type HistoryJob } from '../state/files'
+import { jobProgress, remainingSeconds, useJob, useResuming } from '../state/job'
+import { fileHistory, thumbnailUrl, useFileMeta, useFiles, useGcodesFile, useHistory, type HistoryJob } from '../state/files'
+import { discardPowerLoss, resumeAllowedNow, resumePowerLoss, usePowerLossOffer, type PowerLossOffer } from '../state/power-loss'
 import { displayName, fmtAgo, fmtDuration, fmtEta } from '../lib/format'
 import { normalizeQidiColor } from '../qidi/qidi-box'
 import { readLocal, saveLocal, useMedia } from '../lib/browser'
@@ -94,7 +96,7 @@ export function HomeScreen() {
 // ---- the current or last job ----
 const CHIP = 'chip cursor-pointer border-0 hover:bg-hover'
 
-const cancelPrint = () => attempt(() => client.call('printer.print.cancel'))
+const cancelPrint = () => attempt(() => client.print('cancel'))
 
 // Holding Cancel cancels at once; a tap asks first, so a press that doesn't know about holding isn't ignored.
 async function confirmCancel() {
@@ -103,17 +105,33 @@ async function confirmCancel() {
 
 export function JobCard() {
   const job = useJob()
-  const meta = useFileMeta(job.filename)
+  // The file in the gcodes root, also for a print QIDI's power-loss resume restarted from its copy outside it.
+  const file = useGcodesFile(job.filename)
+  const meta = useFileMeta(file)
   const [tune, setTune] = useState(false)
+  // From the click until Klipper reports the RESUME, so the button doesn't wait on the next status.
+  const [resumeSent, setResumeSent] = useState(false)
+  const reported = useResuming()
+  const resuming = job.state === 'paused' ? (reported ?? (resumeSent ? { heating: false, target: 0 } : null)) : null
+  const resume = async () => {
+    if (resuming) return
+    setResumeSent(true)
+    try {
+      await attempt(() => client.print('resume'))
+    } finally {
+      setResumeSent(false)
+    }
+  }
   const p = jobProgress(job)
   const remaining = remainingSeconds(job, meta)
-  const thumb = thumbnailUrl(job.filename, meta, 200)
+  const thumb = file ? thumbnailUrl(file, meta, 200) : null
   const colors = (meta?.filament_colors ?? []).map(normalizeQidiColor)
   const types = (meta?.filament_type ?? '').split(';').map((t) => t.trim())
   const finished = job.state === 'complete' || job.state === 'cancelled' || job.state === 'error'
   const statusText = {
     printing: t('home.job.now_printing'),
-    paused: t('home.job.paused'),
+    // In the status line, not a row of its own, so the card doesn't grow when Resume is pressed.
+    paused: resuming ? (resuming.heating ? t('home.job.resuming_heating', { target: resuming.target }) : t('home.job.resuming_purging')) : t('home.job.paused'),
     complete: t('home.job.finished'),
     cancelled: t('home.job.cancelled'),
     error: t('home.job.error'),
@@ -136,7 +154,9 @@ export function JobCard() {
           )}
         </div>
         <div className="grid min-w-0 content-start gap-1">
-          <div className={`lbl ${job.state === 'paused' ? 'text-warn!' : job.state === 'error' ? 'text-bad!' : ''}`}>{statusText}</div>
+          <div className={`lbl ${resuming ? 'shimmer truncate' : job.state === 'paused' ? 'text-warn!' : job.state === 'error' ? 'text-bad!' : ''}`} title={resuming ? statusText : undefined}>
+            {statusText}
+          </div>
           <div className="line-clamp-2 text-[15px] leading-snug font-semibold break-all" title={job.filename}>
             {displayName(job.filename)}
           </div>
@@ -152,7 +172,7 @@ export function JobCard() {
           </div>
         </div>
       </div>
-      {job.message && job.state !== 'printing' && <div className={`rounded-lg px-3 py-2 text-ink ${job.state === 'error' ? 'tone-bad' : 'tone-warn'}`}>{job.message}</div>}
+      {job.message && job.state !== 'printing' && !resuming && <div className={`rounded-lg px-3 py-2 text-ink ${job.state === 'error' ? 'tone-bad' : 'tone-warn'}`}>{job.message}</div>}
       {!finished ? (
         <>
           <div className="flex items-end justify-between gap-3">
@@ -167,7 +187,7 @@ export function JobCard() {
               </div>
             )}
           </div>
-          <div className={`bar -mt-1.5 ${job.state === 'printing' ? 'live' : ''}`}>
+          <div className={`bar -mt-1.5 ${job.state === 'printing' || resuming ? 'live' : ''}`}>
             <i style={{ width: `${p * 100}%` }} />
           </div>
           <div className="grid grid-cols-3 gap-2">
@@ -176,12 +196,16 @@ export function JobCard() {
             <Stat label={t('home.job.elapsed')} value={fmtDuration(job.totalDuration)} />
           </div>
           <div className="grid grid-cols-3 gap-2">
-            {job.state === 'paused' ? (
-              <button className="btn btn-primary btn-lg px-2!" onClick={() => attempt(() => client.call('printer.print.resume'))}>
+            {resuming ? (
+              <button className="btn btn-primary btn-lg px-2!" disabled>
+                <Loader2 size={14} className="spin" /> {t('home.job.resuming_button')}
+              </button>
+            ) : job.state === 'paused' ? (
+              <button className="btn btn-primary btn-lg px-2!" onClick={resume}>
                 <Play size={14} /> {t('home.job.resume')}
               </button>
             ) : (
-              <button className="btn btn-lg px-2!" onClick={() => attempt(() => client.call('printer.print.pause'))}>
+              <button className="btn btn-lg px-2!" onClick={() => attempt(() => client.print('pause'))}>
                 <Pause size={14} /> {t('home.job.pause')}
               </button>
             )}
@@ -230,11 +254,14 @@ export function JobCard() {
 // ---- between prints ----
 export function ReadyCard({ jobs }: { jobs: HistoryJob[] | null }) {
   const last = jobs?.[0]
+  const offer = usePowerLossOffer(last)
   return (
     <section className="card grid grid-cols-1 content-start gap-3">
       <div>
-        <div className="lbl">{t('home.ready.title')}</div>
-        {last ? (
+        <div className={`lbl ${offer ? 'text-warn!' : ''}`}>{offer ? t('home.power_loss.title') : t('home.ready.title')}</div>
+        {offer ? (
+          <PowerLossResume offer={offer} />
+        ) : last ? (
           <div className="mt-1 flex items-center gap-2">
             <div className="min-w-0 flex-1">
               <div className="truncate font-semibold" title={last.filename}>
@@ -255,6 +282,56 @@ export function ReadyCard({ jobs }: { jobs: HistoryJob[] | null }) {
       </div>
       <DropZone className="py-3!" />
     </section>
+  )
+}
+
+// A print a power cut stopped, offered for resuming as QIDI's touchscreen offers it.
+function PowerLossResume({ offer }: { offer: PowerLossOffer }) {
+  const [busy, setBusy] = useState(false)
+  // Busy from the first click until the call ends, so a double click can't send two resumes.
+  const run = async (ask: () => Promise<boolean>, action: () => Promise<unknown>) => {
+    if (busy) return
+    setBusy(true)
+    try {
+      if (await ask()) await attempt(action)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const resume = () =>
+    run(
+      () =>
+        confirm({
+          title: t('home.power_loss.resume_title'),
+          body: t('home.power_loss.resume_body', { layer: offer.layer }),
+          confirm: t('home.power_loss.resume'),
+          validate: () => (resumeAllowedNow() ? null : t('home.power_loss.busy')),
+        }),
+      () => resumePowerLoss(offer),
+    )
+  const discard = () =>
+    run(
+      () => confirm({ title: t('home.power_loss.discard_title'), body: t('home.power_loss.discard_body'), confirm: t('home.power_loss.discard'), danger: true }),
+      () => discardPowerLoss(offer),
+    )
+  return (
+    <div className="mt-1 grid gap-2.5">
+      <div className="min-w-0">
+        <div className="truncate font-semibold" title={offer.filename}>
+          {displayName(offer.filename)}
+        </div>
+        <div className="text-[12.5px] text-ink-3">{t('home.power_loss.stopped', { layer: offer.layer })}</div>
+      </div>
+      {/* Side by side, each on its own line when the language's labels don't fit. */}
+      <div className="flex flex-wrap gap-2">
+        <button className="btn btn-primary flex-auto" disabled={busy} onClick={resume}>
+          <Play size={14} /> {t('home.power_loss.resume')}
+        </button>
+        <button className="btn flex-auto" disabled={busy} onClick={discard}>
+          <X size={14} /> {t('home.power_loss.discard')}
+        </button>
+      </div>
+    </div>
   )
 }
 
@@ -307,12 +384,15 @@ function Stat({ label, value }: { label: string; value: string }) {
 
 function ReprintButton({ filename, small }: { filename: string; small?: boolean }) {
   const [open, setOpen] = useState(false)
+  // QIDI's power-loss resume names its own copy of the file, which starting a print of would delete; print the original.
+  const file = useGcodesFile(filename)
+  if (!file) return null
   return (
     <>
       <button className={`btn ${small ? 'btn-sm' : 'btn-primary'}`} onClick={() => setOpen(true)}>
         <RotateCcw size={small ? 13 : 14} /> {t('home.job.print_again')}
       </button>
-      {open && <PrintDialog filename={filename} onClose={() => setOpen(false)} />}
+      {open && <PrintDialog filename={file} onClose={() => setOpen(false)} />}
     </>
   )
 }

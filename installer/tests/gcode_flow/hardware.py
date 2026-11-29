@@ -576,6 +576,9 @@ class Homing:
     def __init__(self, printer, second_homing_command=False):
         self.printer = printer
         self.second_homing = True
+        # Probe touches, and what a test runs at each one before it touches.
+        self.probing_moves = 0
+        self.on_probing_move = None
         gcode = printer.lookup_object("gcode")
         gcode.register_command("G28", self.cmd_G28)
         gcode.register_command("G99", lambda gcmd: None)
@@ -585,6 +588,13 @@ class Homing:
 
     def cmd_SET_SECOND_HOMING(self, gcmd):
         self.second_homing = bool(gcmd.get_int("ENABLE", 1))
+
+    def probing_move(self, mcu_probe, pos, speed, check_movement=True):
+        """One probe touch, which every probe sample is on QIDI's Klipper and Valve Oil's; the bed is at Z 0."""
+        self.probing_moves += 1
+        if self.on_probing_move is not None:
+            self.on_probing_move(self.probing_moves)
+        return [pos[0], pos[1], 0.]
 
     def cmd_G28(self, gcmd):
         toolhead = self.printer.lookup_object("toolhead")
@@ -673,10 +683,15 @@ class OutputPin:
 
 
 class Led:
+    """A neopixel. QIDI's module (klipper/klippy/extras/neopixel.py) adds NEOPIXEL_MODE and NEOPIXEL_ENABLE for the
+    effects the main board runs; both are recorded on the printer's trace and do nothing else here."""
+
     def __init__(self, config):
         self.color = [[0., 0., 0., 0.]]
-        config.get_printer().lookup_object("gcode").register_mux_command(
-            "SET_LED", "LED", config.get_name().split()[-1], lambda gcmd: None)
+        gcode = config.get_printer().lookup_object("gcode")
+        gcode.register_mux_command("SET_LED", "LED", config.get_name().split()[-1], lambda gcmd: None)
+        for command in ("NEOPIXEL_MODE", "NEOPIXEL_ENABLE"):
+            gcode.register_command(command, lambda gcmd: None)
 
     def get_status(self, eventtime):
         return {"color_data": self.color}
@@ -719,13 +734,15 @@ class IdleTimeout:
 
 def probe_points(printer, points, speed, move_z):
     """QIDI's ProbePointsHelper (probe.py): before each point, up to horizontal_move_z, at the travel speed for the
-    first and the probe's lift speed after; to the point; and up once more at the end. The probe's touches aren't
-    moves here, and probe_air has no X/Y offset on these printers."""
+    first and the probe's lift speed after; to the point; one touch, through homing's probing_move; and up once more
+    at the end. The probe's touches aren't moves here, and probe_air has no X/Y offset on these printers."""
     toolhead = printer.lookup_object("toolhead")
     lift_speed = printer.lookup_object("probe_air").lift_speed
+    homing = printer.lookup_object("homing")
     for number, (x, y) in enumerate(points):
         toolhead.manual_move([None, None, move_z], speed if not number else lift_speed)
         toolhead.manual_move([x, y], speed)
+        homing.probing_move(None, [x, y, 0.], lift_speed)
     toolhead.manual_move([None, None, move_z], lift_speed)
 
 

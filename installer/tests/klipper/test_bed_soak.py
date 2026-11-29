@@ -108,12 +108,17 @@ class Printer:
             get_mesh=lambda: printer.mesh,
             set_mesh=self._set_mesh,
             save_profile=self.saved_profiles.append)
+        self.probing_moves = 0
+        self.on_probing_move = None
+        self.errors = []
+        self.homing = types.SimpleNamespace(probing_move=self._probing_move)
         self.probe = types.SimpleNamespace(
             last_z=0., get_offsets=lambda: (0., 0., 0.),
             get_status=lambda e: {"last_z_result": printer.probe.last_z})
         self.objects = {
             "gcode": self.gcode, "webhooks": self.webhooks, "heaters": self.pheaters,
             "bed_mesh": self.bed_mesh, "probe": self.probe, "z_tilt": types.SimpleNamespace(),
+            "homing": self.homing,
             "print_stats": types.SimpleNamespace(get_status=lambda e: {"state": printer.state}),
             "virtual_sdcard": types.SimpleNamespace(is_active=lambda: False),
             "gcode_macro _km_globals": types.SimpleNamespace(
@@ -201,17 +206,31 @@ class Printer:
                     self._respond("probe at %.3f,%.3f is z=%.6f" % (x, y, z))
                     self._respond("probe at %.3f,%.3f is z=%.6f" % (x, y, z + .03))
                     self._respond("Probe samples exceed tolerance. Retrying...")
-                self._respond("probe at %.3f,%.3f is z=%.6f" % (x, y, z))
-                self._respond("probe at %.3f,%.3f is z=%.6f" % (x, y, z))
+                for _sample in range(2):
+                    self.homing.probing_move(None, [x, y, -5.], 5.)
+                    self._respond("probe at %.3f,%.3f is z=%.6f" % (x, y, z))
                 values.append(z)
             matrix.append(values)
         self.mesh = ZMesh(matrix, "vo_bed_soak")
         self.bed_mesh.save_profile("vo_bed_soak")
 
+    def _probing_move(self, mcu_probe, pos, speed, check_movement=True):
+        self.probing_moves += 1
+        if self.on_probing_move is not None:
+            self.on_probing_move()
+        return pos
+
     def _set_mesh(self, mesh):
         self.mesh = mesh
 
     def _run_script(self, script):
+        try:
+            self._run_lines(script)
+        except CommandError as e:
+            self.errors.append(str(e))
+            raise
+
+    def _run_lines(self, script):
         for line in script.split("\n"):
             self.scripts.append(line)
             word = line.split(" ")[0]
@@ -226,6 +245,7 @@ class Printer:
             elif word == "M141" and "chamber" in self.heater:
                 self.heater["chamber"].set_temp(float(args["S"]))
             elif word == "PROBE":
+                self.homing.probing_move(None, [195., 195., -5.], 5.)
                 self.advance(5.)
                 self.probe.last_z = self.surface(195., 195.)
             elif word == "_BED_MESH_CALIBRATE":
@@ -363,6 +383,27 @@ class BedSoakTest(unittest.TestCase):
         self.assertEqual(stopped, [{"stopping": True}])
         self.assertEqual(status["state"], "stopped")
         self.assertEqual(printer.heater["extruder"].target, 0.)
+        self.assertEqual(printer.records()[-1]["state"], "stopped")
+
+    def test_stop_ends_the_mesh_in_progress_before_its_next_sample(self):
+        printer = self.printer()
+        printer.command("VO_BED_SOAK BED=100 CHAMBER=45 PROBE_COUNT=9")
+        stopped = []
+
+        def stop_during_cold_mesh():
+            if printer.scripts[-1].startswith("_BED_MESH_CALIBRATE") and \
+                    printer.probing_moves == 7:
+                printer.endpoints["vo_bed_soak/stop"](types.SimpleNamespace(send=stopped.append))
+        printer.on_probing_move = stop_during_cold_mesh
+        printer.run_test()
+
+        status = printer.soak.get_status()
+        self.assertEqual(stopped, [{"stopping": True}])
+        self.assertEqual(printer.probing_moves, 7)
+        self.assertIn("Bed soak test stopped", str(printer.errors))
+        self.assertEqual((status["state"], status["reason"]), ("stopped", "Stopped by the operator"))
+        self.assertIsNone(printer.heaters_on)
+        self.assertEqual([h.target for h in printer.heater.values()], [0., 0., 0.])
         self.assertEqual(printer.records()[-1]["state"], "stopped")
 
     def test_a_heater_changed_elsewhere_ends_the_test_and_is_left_alone(self):

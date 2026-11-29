@@ -32,6 +32,7 @@
     "klipper_state": "Klipper: {{state}}",
     "printing": "Печать · {{pct}}%",
     "paused": "Пауза",
+    "resuming": "Продолжение",
     "box_busy": "Box занят",
     "busy": "Занят"
   },
@@ -118,8 +119,7 @@
     "now": "сейчас",
     "minutes_back": "−{{m}} мин",
     "seconds_ago": "{{s}} с назад",
-    "aria": "История температур",
-    "window_short": "{{m}} мин"
+    "aria": "История температур"
   },
   "mini_console": {
     "title": "Консоль",

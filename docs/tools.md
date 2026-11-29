@@ -57,13 +57,13 @@ The console shows when the toolhead sensor trips and whether it will pause.
 
 On the Max 4, X and Y are driven by QIDI's closed-loop motors. Each has an encoder and knows how far it is behind where it was told to be, but nothing in QIDI's software asks. When a motor slips, for example when the toolhead hits a curled part or the belt binds, the motor stays behind, and the rest of the print is shifted. The motor doesn't move back, and the printer doesn't notice.
 
-The step-loss monitor asks both motors how far behind they are several times a second and pauses the print when one slips. It's **off by default**; turn it on from Fluidd's console:
+The step-loss monitor asks both motors how far behind they are several times a second and pauses the print when one slips. It's **on by default**. To turn it off, run this in Fluidd's console:
 
 ```gcode
-SAVE_VARIABLE VARIABLE=vo_step_loss_monitor VALUE=1
+SAVE_VARIABLE VARIABLE=vo_step_loss_monitor VALUE=0
 ```
 
-Set it back to `0` to turn it off. Both take effect without a restart.
+Set it back to `1` to turn it on again. Both take effect without a restart.
 
 **What it does:**
 
@@ -71,7 +71,7 @@ Set it back to `0` to turn it off. Both take effect without a restart.
 - When a motor slips during a print, the print pauses. The console shows `!! The stepper_x motor slipped 14 step cycles (10.9 mm of belt): the toolhead is no longer where Klipper thinks it is. Home X and Y before moving it again. The print is paused.`, and Fluidd's red warning banner shows how far each motor has slipped in total since X and Y were homed.
 - When a motor slips during print start, before the first layer, the print is cancelled at once and the message ends `The print is cancelled.` Print start runs as one long command, heating, leveling, and meshing included, and a pause would wait for all of it, with the toolhead out of place for the rest of the leveling and the mesh. The cancel stops the bed or chamber wait at once, as Fluidd's **Cancel** does.
 - A slip with no print running shows the same message without pausing.
-- The warning stays until X and Y are homed again. Klipper's position is wrong after a slip, so don't resume a paused print unless a shifted layer doesn't matter; cancel it and home instead, or run `VO_STEP_LOSS_CORRECT` first (below).
+- The warning stays until X and Y are homed again. Homing X and Y keeps the print's bed mesh, so a print resumed after the home follows the bed as before. Klipper's position is wrong after a slip, so don't resume a paused print unless a shifted layer doesn't matter; cancel it and home instead, or run `VO_STEP_LOSS_CORRECT` first (below).
 
 **How it tells a slip from normal motion:** a motor that slips falls behind by whole steps of 4 motor steps, 0.78 mm of belt each, and stays there. Normal printing moves leave a motor at most about 0.1 mm behind, and it catches up once the move ends. The monitor reports a slip once a motor is three quarters of a step cycle (0.59 mm of belt) away from where it stood after homing, on two checks in a row. A slip of less than one step cycle isn't detected.
 
@@ -168,7 +168,7 @@ Each mesh also shows how far the whole bed has moved up or down since the first 
 
 **Problem points.** A point the probe had to retry is marked and left out of that mesh's numbers. Once the bed is at temperature, so is a point whose change since the previous mesh is more than 15 µm out of line with the points around it. If every reading then suddenly shifts, which shows as the bed center moving more than 15 µm further during one mesh than during the meshes either side, that mesh isn't used and the meshes after it are corrected. While the bed heats it moves too much and too unevenly for these checks; on a Max 4 heating to 100 °C, its center rose about 150 µm in uneven steps over 10 minutes. A point marked in more than one mesh, or a shift, puts a warning at the top of the results. Check the build plate for debris and run the test again.
 
-Stop the test with **Stop** on the card, which turns the heaters off at once, or `VO_BED_SOAK_STOP`, which waits for the mesh in progress. The test also ends if a print starts, a heater's target is changed outside the test, or homing or probing fails. When it ends, the nozzle heater turns off, the bed and chamber turn off unless you asked to keep them heating, and the mesh you had loaded before is loaded again. The test saves no mesh profile and leaves no config save pending.
+Stop the test with **Stop** on the card, which turns the heaters off at once and ends the mesh or probe in progress before its next probe touch, or `VO_BED_SOAK_STOP`, which waits for the mesh in progress. The test also ends if a print starts, a heater's target is changed outside the test, or homing or probing fails. When it ends, the nozzle heater turns off, the bed and chamber turn off unless you asked to keep them heating, and the mesh you had loaded before is loaded again. The test saves no mesh profile and leaves no config save pending.
 
 Each run is saved in `vo_bed_soak/` in Fluidd's configuration files, named by start time and temperatures, for example `20261110-195948-bed100-chamber50.jsonl`. The card's **Past runs** tab lists, compares, and deletes them.
 

@@ -38,7 +38,7 @@ export function jobProgress(job: Job): number {
  * Remaining seconds. Early on the slicer's estimate is the better guide; later the file-based
  * extrapolation catches up with how this printer actually runs. Blend the two by progress.
  */
-export function remainingSeconds(job: Job, meta: FileMeta | null): number | null {
+export function remainingSeconds(job: Job, meta: FileMeta | null | undefined): number | null {
   const p = jobProgress(job)
   const t = job.printDuration
   const slicer = meta?.estimated_time ? Math.max(0, meta.estimated_time - t) : null
@@ -51,6 +51,20 @@ export function remainingSeconds(job: Job, meta: FileMeta | null): number | null
 
 export function isActive(state: JobState) {
   return state === 'printing' || state === 'paused'
+}
+
+/**
+ * A paused print's RESUME while it runs, or null. Klipper reports the print paused until RESUME's
+ * last step, after it heats the nozzle, purges, and wipes; Valve Oil's vo_pause_timeout reports
+ * the RESUME however it was sent. `heating` while the nozzle is still short of its target.
+ */
+export function useResuming() {
+  return usePrinter((s) => {
+    if (s.status.print_stats?.state !== 'paused' || s.status.vo_pause_timeout?.resuming !== true) return null
+    const target = (s.status.extruder?.target ?? 0) as number
+    const temp = (s.status.extruder?.temperature ?? 0) as number
+    return { heating: target > 0 && temp < target - 2, target: Math.round(target) }
+  })
 }
 
 /** True while a print is running (not paused): what Fluidd locks moves and some controls on. */

@@ -32,6 +32,7 @@
     "klipper_state": "Klipper: {{state}}",
     "printing": "Imprimiendo · {{pct}}%",
     "paused": "En pausa",
+    "resuming": "Reanudando",
     "box_busy": "Box ocupado",
     "busy": "Ocupada"
   },
@@ -118,8 +119,7 @@
     "now": "ahora",
     "minutes_back": "−{{m}} min",
     "seconds_ago": "hace {{s}} s",
-    "aria": "Historial de temperaturas",
-    "window_short": "{{m}} min"
+    "aria": "Historial de temperaturas"
   },
   "mini_console": {
     "title": "Consola",

@@ -17,9 +17,9 @@ export function SettingsCard({ title, icon, aside, children, footer }: { title: 
 }
 
 /** One setting. `wide` gives the control a fixed width beside the text, for fields and steppers. */
-export function Row({ title, sub, children, wide, id }: { title: ReactNode; sub?: ReactNode; children?: ReactNode; wide?: boolean; id?: string }) {
+export function Row({ title, sub, children, wide, id, className = '' }: { title: ReactNode; sub?: ReactNode; children?: ReactNode; wide?: boolean; id?: string; className?: string }) {
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3 first:pt-0 last:pb-0" id={id}>
+    <div className={`flex flex-wrap items-center gap-x-4 gap-y-2 py-3 first:pt-0 last:pb-0 ${className}`} id={id}>
       <div className="min-w-[min(220px,100%)] flex-1">
         <div className="font-medium">{title}</div>
         {sub && <div className="mt-0.5 text-[12.5px] text-ink-3">{sub}</div>}

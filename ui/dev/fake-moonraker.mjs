@@ -20,8 +20,8 @@ import { WebSocketServer } from 'ws'
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith('--') ? [...acc, [a.slice(2), all[i + 1]]] : acc), []))
 const PORT = Number(args.port ?? 7125)
 const DIST = fileURLToPath(new URL('../dist/', import.meta.url))
-// With only --updates given, the printer starts idle so Update now is available.
-let scenario = args.scenario ?? (args.updates ? 'idle' : 'printing')
+// With only --updates or --power-loss given, the printer starts idle, so Update now or the resume is available.
+let scenario = args.scenario ?? (args.updates || 'power-loss' in args ? 'idle' : 'printing')
 
 // ---------- printer model ----------
 const FILAMENTS = {
@@ -193,6 +193,7 @@ function baseStatus() {
       slots: {},
     },
     vo_printer_warnings: { warnings: [] },
+    vo_pause_timeout: { resuming: false },
     vo_klipper_health: { timers: 61, removed_timers: 0, main_thread_load: 0.22, timer_delay: 0.001 },
     vo_box_rfid: { readers: {}, last_tag: {}, catalog_added: {}, filaments_removed: {}, last_report: null, job: { run: 0, running: false } },
     mcu: { last_stats: { mcu_awake: 0.031, mcu_task_avg: 0.00002 } },
@@ -680,8 +681,29 @@ const handlers = {
     broadcast('notify_history_changed', [{ action: 'added' }])
     return 'ok'
   },
-  'printer.print.pause': () => (set('print_stats', { state: 'paused' }), set('pause_resume', { is_paused: true }), 'ok'),
-  'printer.print.resume': () => (set('print_stats', { state: 'printing' }), set('pause_resume', { is_paused: false }), 'ok'),
+  // As QIDI's PAUSE, the nozzle turns off; RESUME heats it back up, purges and wipes for 8 seconds, then prints.
+  // Like Klipper, both answer when the macro ends, and Valve Oil's vo_pause_timeout reports the RESUME meanwhile.
+  'printer.print.pause': () => {
+    if (state.status.print_stats.state !== 'printing') return 'ok'
+    pausedNozzleTarget = state.status.extruder.target || 220
+    set('extruder', { target: 0 })
+    set('print_stats', { state: 'paused' })
+    set('pause_resume', { is_paused: true })
+    return 'ok'
+  },
+  'printer.print.resume': async () => {
+    if (state.status.print_stats.state !== 'paused' || state.status.vo_pause_timeout.resuming) return 'ok'
+    set('vo_pause_timeout', { resuming: true })
+    const target = pausedNozzleTarget || 220
+    set('extruder', { target })
+    while (state.status.extruder.temperature < target - 2 && state.status.print_stats.state === 'paused') await sleep(500)
+    if (state.status.print_stats.state === 'paused') await sleep(8000)
+    set('vo_pause_timeout', { resuming: false })
+    if (state.status.print_stats.state !== 'paused') return 'ok'
+    set('print_stats', { state: 'printing' })
+    set('pause_resume', { is_paused: false })
+    return 'ok'
+  },
   'printer.print.cancel': () => (set('print_stats', { state: 'cancelled' }), set('virtual_sdcard', { is_active: false }), set('idle_timeout', { state: 'Ready' }), 'ok'),
   'printer.emergency_stop': () => {
     pushConsole('!! Shutdown due to M112 command')
@@ -692,6 +714,8 @@ const handlers = {
 }
 
 let uptime = 86400 * 3 + 5000
+let pausedNozzleTarget = 0
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 function procStats(initial) {
   const cpu = 18 + Math.random() * 14
   const mr = { time: now(), cpu_usage: 3 + Math.random() * 3, memory: 52000, mem_units: 'kB' }
