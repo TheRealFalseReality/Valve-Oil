@@ -1,5 +1,9 @@
 # Changelog
 
+## 26.11.29.1
+- Valve Oil UI's Updates screen now offers **Receive experimental updates**, off by default. It selects the existing `dev` prerelease for both hourly checks and **Update now**, independently of automatic installation. New dev builds are detected by checksum even when their package version is unchanged, and the screen shows installed and available build identities. Turning the setting off returns to the latest compatible stable release, including an older version. See [Experimental updates](docs/install.md#experimental-updates).
+- If a downloaded installer fails, the updater restores the previous installer bundle. Successful manual installations also record their build identity, so the update check can offer a return from dev to stable.
+
 ## 26.11.28.1
 - Valve Oil's Klipper is now the Klipper that runs. An install or update chooses it where it installs it, on the Max 4 with `01.01.07.01` or `01.01.07.02`, the Plus 5 with `01.01.02.01` or `01.01.02.02`, and the Smart 5 with `01.01.02.01`, unless you already chose a Klipper. It runs from the restart that ends the install, and the install says so. If you chose QIDI's Klipper, it stays chosen. **Settings**, then **Klipper**, in Valve Oil UI, or `VO_KLIPPER USE=QIDI`, goes back to QIDI's Klipper at any time. See [Valve Oil's Klipper](docs/klipper.md).
 - **Stop** on the bed soak test, in Valve Oil UI or Fluidd, now stops the printer probing too. It turned the heaters off but left the mesh in progress to finish, which on a 9×9 mesh took up to 6 minutes, with the nozzle still touching down on the bed. The mesh now ends before its next probe touch, within a few seconds. See [Bed soak test](docs/tools.md#bed-soak-test).
