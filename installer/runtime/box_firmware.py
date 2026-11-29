@@ -29,7 +29,9 @@ from .sudo import authenticate_sudo, run_sudo
 from .thr_firmware import ThrFirmwareError, wait_for_thr_printer_ready
 
 SUBJECT = "Box firmware"
-SERVICES = ("klipper.service", "qidi-client.service", "vo-auto-update.timer")
+# The board tools refuse to open a port while any of these runs, the update check's timer under its name before
+# 26.11.22.3 too (scripts/flash_box_firmware.py); a timer that isn't installed is skipped.
+SERVICES = ("klipper.service", "qidi-client.service", "vo-auto-update.timer", "tltg-optimized-auto-update.timer")
 BACKUP_DIRECTORY = ".vo_box_firmware_backups"
 # Every printer carries the same Box image, so one manifest pins it for all of them (board_images).
 MANIFEST = BOARD_MANIFESTS["box"][0]

@@ -15,7 +15,7 @@ from installer.runtime.reporter import PlainReporter
 from installer.runtime.runner import run_install
 from installer.runtime.state_file import load_installed_state
 from installer.runtime.uninstall import run_uninstall
-from installer.tests.helpers import REPO_ROOT, build_env, homing_fixture_bytes, moonraker_urlopen, stock_printer_data
+from installer.tests.helpers import EARLIER_AUTO_UPDATE_UNITS, REPO_ROOT, build_env, homing_fixture_bytes, moonraker_urlopen, stock_printer_data
 
 FIRMWARE = "01.01.06.03"
 # Modules releases before 26.11.22.3 already installed under vo_ names.
@@ -158,6 +158,29 @@ class EarlierNamesTests(unittest.TestCase):
         self.assertEqual(sorted(removed), ["/etc/systemd/system/tltg-status.service", "/home/qidi/tltg-fluidd"])
         self.assertTrue(foreign.exists())
         self.assertTrue(served.exists())
+
+    def test_the_update_check_s_units_from_before_26_11_15_1_go_without_a_marker(self) -> None:
+        # Issue #445: releases up to 26.11.12.2 wrote these without a marker, and a printer that skipped 26.11.15.1 to
+        # 26.11.22.2 ran them beside vo-auto-update.timer, with the board tools refusing every read while they ran.
+        host = self.root.parent / "host"
+        units = host / "etc/systemd/system"
+        units.mkdir(parents=True)
+        timer, service = units / "tltg-optimized-auto-update.timer", units / "tltg-optimized-auto-update.service"
+        for release, written in EARLIER_AUTO_UPDATE_UNITS.items():
+            with self.subTest(release=release):
+                timer.write_text(written[0], encoding="utf-8")
+                service.write_text(written[1], encoding="utf-8")
+                self.assertEqual(earlier_names.earlier_host_files(host),
+                                 ["/etc/systemd/system/tltg-optimized-auto-update.timer",
+                                  "/etc/systemd/system/tltg-optimized-auto-update.service"])
+                removed = earlier_names.retire_earlier_host_files(root=host, sudo_password=None, folders=False)
+                self.assertEqual(sorted(removed), ["/etc/systemd/system/tltg-optimized-auto-update.service",
+                                                   "/etc/systemd/system/tltg-optimized-auto-update.timer"])
+                self.assertFalse(timer.exists() or service.exists())
+        # A unit someone changed is theirs.
+        timer.write_text(EARLIER_AUTO_UPDATE_UNITS["26.06.13.1"][0].replace("1h", "15min"), encoding="utf-8")
+        self.assertEqual(earlier_names.retire_earlier_host_files(root=host, sudo_password=None, folders=False), [])
+        self.assertTrue(timer.exists())
 
     def test_an_active_earlier_auto_update_parent_is_removed_only_after_it_exits(self) -> None:
         host = self.root.parent / "host"

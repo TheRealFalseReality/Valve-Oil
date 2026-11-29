@@ -25,6 +25,29 @@ from installer.runtime.manifest import load_manifest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MOONRAKER_QUERY_URL = "http://moonraker.invalid/printer/objects/query?print_stats"
 _TEMP_ROOTS: list[Path] = []
+_EARLIER_UNSET = ("UnsetEnvironment=TLTG_AUTO_UPDATE_ARCHIVE_URL TLTG_AUTO_UPDATE_CHECKSUM_URL TLTG_INSTALLER_ARCHIVE_URL "
+                  "TLTG_INSTALLER_CHECKSUM_URL\n")
+
+
+def _earlier_auto_update_units(description: str, boot_minutes: int, unset: bool) -> tuple[str, str]:
+    service = ("[Unit]\nDescription=" + description + "\nWants=network-online.target\nAfter=network-online.target\n\n"
+               "[Service]\nType=oneshot\nUser=qidi\nWorkingDirectory=/home/qidi/tltg-optimized-macros\n"
+               + (_EARLIER_UNSET if unset else "") + "ExecStart=/home/qidi/tltg-optimized-macros/auto-update.sh --run\n")
+    timer = ("[Unit]\nDescription=Run " + description.replace("QIDI Max 4 ", "") + " hourly\n\n[Timer]\n"
+             f"OnBootSec={boot_minutes}min\nOnUnitActiveSec=1h\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n")
+    return timer, service
+
+
+# tltg-optimized-auto-update.timer and .service as each wording of releases up to 26.11.12.2 wrote them, without a
+# marker, when automatic updates were on: (timer, service) by the first release that wrote them so.
+EARLIER_AUTO_UPDATE_UNITS = {
+    "26.05.19.1": _earlier_auto_update_units("TLTG QIDI Max 4 optimized config auto-update", 10, False),
+    "26.05.20.1": _earlier_auto_update_units("TLTG QIDI Max 4 optimized config auto-update", 10, True),
+    "26.06.13.1": _earlier_auto_update_units("TLTG QIDI Max 4 optimized config auto-update", 5, True),
+    "26.11.05.1": _earlier_auto_update_units("Valve Oil auto-update", 5, True),
+}
+
+
 def homing_fixture_bytes(firmware: str) -> bytes:
     if firmware not in {"01.01.06.03", "01.01.06.04", "01.01.06.05", "01.01.07.01", "01.01.07.02"}:
         raise ValueError(f"Unsupported homing fixture firmware: {firmware}")

@@ -535,9 +535,20 @@ def _read_each(paths, reporter, boards, *, states, service_action, run, roots, t
         except (OSError, ValueError):
             report = None
         if not isinstance(report, dict):
-            reports[name] = (None, None, f"{label} could not be read; see {session}.")
+            reason = _tool_refusal(result.stderr or "")
+            reports[name] = (None, None, f"{label} could not be read{': ' + reason if reason else ''}; see {session}.")
         else:
             reports[name] = (before / "report.json", report, None)
+
+
+def _tool_refusal(stderr: str) -> str:
+    """The reason a board tool gave for not reading its board: the text after "<board> operation failed: " on its last
+    such line, without its final period, or "" when it gave none."""
+    for line in reversed(stderr.splitlines()):
+        _, found, reason = line.partition(" operation failed: ")
+        if found and reason.strip():
+            return reason.strip().rstrip(".")[:200]
+    return ""
 
 
 # ---- refusal, links, and warnings ----------------------------------------------------------------------------------

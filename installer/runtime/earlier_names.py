@@ -328,6 +328,25 @@ EARLIER_UNITS: tuple[tuple[str, bool], ...] = (
 EARLIER_PARENT_UNITS = frozenset(
     {"tltg-optimized-auto-update.service", "tltg-firmware-update.service"}
 )
+EARLIER_AUTO_UPDATE_TIMER = "tltg-optimized-auto-update.timer"
+EARLIER_AUTO_UPDATE_SERVICE = "tltg-optimized-auto-update.service"
+# The update check's units as releases up to 26.11.12.2 wrote them, without a marker, only when automatic updates were
+# turned on. 26.11.15.1 to 26.11.22.2 rewrote them with the marker, so a printer that skipped those releases still has
+# these. Installs since 26.11.15.1 recorded such a unit as the preimage of their own, so an uninstall can put one back
+# under the current name too (auto_update).
+UNMARKED_AUTO_UPDATE_SERVICE = re.compile(
+    r"\[Unit\]\nDescription=[^\n]*auto-update\nWants=network-online\.target\nAfter=network-online\.target\n\n"
+    r"\[Service\]\nType=oneshot\nUser=\S+\nWorkingDirectory=[^\n]+\n(?:UnsetEnvironment=[^\n]*\n)?"
+    r"ExecStart=[^\n]*/auto-update\.sh --run\n"
+)
+UNMARKED_AUTO_UPDATE_TIMER = re.compile(
+    r"\[Unit\]\nDescription=Run [^\n]*auto-update hourly\n\n\[Timer\]\nOnBootSec=\d+min\nOnUnitActiveSec=1h\n"
+    r"Persistent=true\n\n\[Install\]\nWantedBy=timers\.target\n"
+)
+UNMARKED_UNITS = {
+    EARLIER_AUTO_UPDATE_TIMER: UNMARKED_AUTO_UPDATE_TIMER,
+    EARLIER_AUTO_UPDATE_SERVICE: UNMARKED_AUTO_UPDATE_SERVICE,
+}
 SYSTEMD_DIR = "/etc/systemd/system"
 # Other package-created files under earlier names. Each carries a package marker, and nothing else is removed.
 EARLIER_FILES: tuple[str, ...] = (
@@ -418,11 +437,14 @@ def _owned(path: Path) -> bool:
         if path.is_symlink() or not path.is_file():
             return False
         with path.open("r", encoding="utf-8", errors="replace") as handle:
-            head = handle.read(256)
+            head = handle.read(4096)
     except OSError:
         return False
     # A .pth file and a module carry the marker on their first line too; a udev rule or drop-in as well.
-    return head.startswith(EARLIER_UNIT_MARKER_PREFIX) or has_marker(head, "# vo:")
+    if head.startswith(EARLIER_UNIT_MARKER_PREFIX) or has_marker(head, "# vo:"):
+        return True
+    unmarked = UNMARKED_UNITS.get(path.name) if path.parent.name == "system" else None
+    return unmarked is not None and unmarked.fullmatch(head) is not None
 
 
 def _owned_folder(path: Path, marker: str) -> bool:
