@@ -64,6 +64,7 @@ from installer.runtime.system_optimizations import (
 )
 from installer.runtime.uninstall import run_uninstall
 from installer.tests.helpers import (
+    EARLIER_AUTO_UPDATE_UNITS,
     FIXTURES_ROOT,
     REPO_ROOT,
     add_merged_usr,
@@ -1882,6 +1883,25 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                            "klippy/extras/heaters.cpython-39-aarch64-linux-gnu.so"}
                 self.assertEqual({name: data for name, data in snapshot_tree(qidi).items() if name not in changed},
                                  {name: data for name, data in qidi_before.items() if name not in changed})
+
+    def test_an_install_over_a_release_before_26_11_15_1_retires_its_update_check(self):
+        # Issue #445: a printer that went from 26.11.12.2 or earlier straight to 26.11.22.3 or later kept the earlier
+        # update check's unmarked units, which ran beside Valve Oil's and kept every board read refused.
+        for release, (timer, service) in EARLIER_AUTO_UPDATE_UNITS.items():
+            with self.subTest(release=release):
+                paths, manifest, env, root = self._host_context()
+                units = root / "etc/systemd/system"
+                units.mkdir(parents=True, exist_ok=True)
+                (units / "tltg-optimized-auto-update.timer").write_text(timer, encoding="utf-8")
+                (units / "tltg-optimized-auto-update.service").write_text(service, encoding="utf-8")
+                run_install(paths, manifest, PlainReporter(io.StringIO()), input_stream=io.StringIO("yes\nno\nno\n"),
+                            urlopen=moonraker_urlopen(saved_variables_path=paths.config_root / "saved_variables.cfg"),
+                            environ=env, run=fake_host_run(root))
+                self.assertFalse((units / "tltg-optimized-auto-update.timer").exists())
+                self.assertFalse((units / "tltg-optimized-auto-update.service").exists())
+                self.assertEqual((units / "vo-auto-update.timer").read_text(encoding="utf-8"), auto_update.TIMER_CONTENT)
+                # Those units meant automatic updates were on, and they stay on.
+                self.assertTrue(auto_update.auto_update_enrolled(paths))
 
     def _legacy_host_context(self):
         paths, manifest, env, root = self._installed_host_context()
