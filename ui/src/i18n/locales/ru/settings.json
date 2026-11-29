@@ -73,7 +73,7 @@
     "back": "Назад к настройкам",
     "sections": "Разделы настроек",
     "waiting": "Ожидание Moonraker…",
-    "valve_oil_sub": "Обновления, автообновления, режим только LAN",
+    "valve_oil_sub": "Обновления и автообновления",
     "summary_release": "Valve Oil {{release}}",
     "summary_release_auto_on": "Valve Oil {{release}}, автообновления включены",
     "summary_release_auto_off": "Valve Oil {{release}}, автообновления выключены",
