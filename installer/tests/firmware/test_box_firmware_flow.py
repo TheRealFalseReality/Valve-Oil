@@ -785,6 +785,23 @@ class BoardAdmissionTests(unittest.TestCase):
             self.preflight(paths, printer, reporter, input_stream=None)
         self.assertEqual((sorted(printer.snapshots), printer.states), (["mcu", "thr"], printer.original))
 
+    def test_the_update_timer_under_its_earlier_name_is_stopped_for_the_read_too(self):
+        # Issue #445: a printer from before 26.11.22.3 still ran tltg-optimized-auto-update.timer, which the board tools
+        # refuse to read past, and the read stopped only the current timer, so no board was ever read.
+        paths, printer, reporter = self.fixture({"thr": ("admitted", "stock"), "mcu": ("admitted", "stock")},
+                                                existing=True)
+        printer.states["tltg-optimized-auto-update.timer"] = "active"
+        printer.original = dict(printer.states)
+        self.preflight(paths, printer, reporter)
+        self.assertEqual((sorted(printer.snapshots), printer.states), (["mcu", "thr"], printer.original))
+        self.assertEqual(set(box_firmware.SERVICES), set(protocol.SERVICES))
+
+    def test_a_board_the_tool_would_not_read_says_why(self):
+        stderr = "warming up\nTHR operation failed: Stop tltg-optimized-auto-update.timer before UART access\n"
+        self.assertEqual(board_firmware._tool_refusal(stderr),
+                         "Stop tltg-optimized-auto-update.timer before UART access")
+        self.assertEqual(board_firmware._tool_refusal("Traceback (most recent call last):\n"), "")
+
     def test_an_install_after_uninstall_is_new_and_an_enrolled_printer_is_not(self):
         from installer.runtime.auto_update import enrollment_path
         from installer.runtime.backup import build_install_backup_label, create_config_backup, utc_now
