@@ -1173,6 +1173,11 @@ def _publish_klipper_modules_report(paths: RuntimePaths, spec: SystemOptimizatio
                   + url)
 
 
+def _choose_valve_oil_klipper_by_default(paths: RuntimePaths, reporter) -> None:
+    if klipper_tree.choose_by_default(paths.printer_data_root):
+        reporter.line(messages.VALVE_OIL_KLIPPER_DEFAULT)
+
+
 def _klipper_tree_plan(paths: RuntimePaths, spec: SystemOptimizationsSpec, root: Path,
                       manifest: Manifest) -> tuple[str, klipper_tree.Plan | None, str]:
     """The state of Valve Oil's Klipper for the detected printer and firmware, the tree to install, and, when it isn't
@@ -2376,6 +2381,8 @@ def apply_system_optimizations(
                 elif state == klipper_tree.FOREIGN:
                     reporter.line(f"{klipper_tree.TREE_ROOT} already exists and was preserved; Klipper stays QIDI's.")
                 _publish_klipper_modules_report(paths, spec, root, manifest, why, tree, reporter)
+                if state == klipper_tree.CURRENT:
+                    _choose_valve_oil_klipper_by_default(paths, reporter)
                 if state in {"missing", "unsupported", klipper_tree.FOREIGN, klipper_tree.CURRENT}:
                     if state == klipper_tree.CURRENT and operation_id in restore_preimages:
                         continue
@@ -2425,6 +2432,7 @@ def apply_system_optimizations(
                 staging.rename(destination)
                 if klipper_tree.state(destination, tree) != klipper_tree.CURRENT:
                     raise SystemOptimizationError("Valve Oil's Klipper failed postflight.")
+                _choose_valve_oil_klipper_by_default(paths, reporter)
                 # An install restarts Klipper when it ends; a reconcile starts the new tree now, if it is the one chosen.
                 if source == "auto_update_reconcile" and klipper_tree.choice(paths.printer_data_root) == "valve_oil":
                     restarts.request(KLIPPER_SERVICE)

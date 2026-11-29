@@ -109,6 +109,8 @@ A cancel never homes. It moves only the axes Klipper has homed, so if X and Y ar
 
 If a new print starts while the nozzle cools, or you turn the part fan off or change its speed, the fan is left as the print or you set it.
 
+Cancelling from Fluidd or Valve Oil UI while print start meshes the bed ends the mesh before its next probe touch, within a few seconds, and the cancel then parks as above. The mesh used to run to its last point first, minutes on a large mesh, with the nozzle still touching down on the bed. Heating in print start already stopped at once. `CANCEL_PRINT` typed in the console still waits for the command running to finish.
+
 ## Long pauses
 
 A print left paused for 72 hours is cancelled, as Fluidd's **Cancel** does, and the console says why. QIDI's pause turns the heaters off at 72 hours, and before this the print stayed paused after that. Moving the toolhead during the pause starts the count again.

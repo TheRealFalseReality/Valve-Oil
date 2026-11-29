@@ -438,8 +438,8 @@
       "valve_oil": "Klipper от Valve Oil"
     },
     "sub": {
-      "qidi": "Klipper, который QIDI поставляет с принтером. По умолчанию.",
-      "valve_oil": "Оригинальный Klipper с изменениями QIDI, от Valve Oil. Выключен, пока вы его не выберете."
+      "qidi": "Klipper, который QIDI поставляет с принтером.",
+      "valve_oil": "Оригинальный Klipper с изменениями QIDI, от Valve Oil. По умолчанию."
     },
     "state": {
       "off": "Выключено: запущен Klipper от QIDI.",

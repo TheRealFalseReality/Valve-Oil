@@ -438,8 +438,8 @@
       "valve_oil": "Valve Oil's Klipper"
     },
     "sub": {
-      "qidi": "The Klipper QIDI ships with the printer. The default.",
-      "valve_oil": "Upstream Klipper with QIDI's changes, from Valve Oil. Off unless you choose it."
+      "qidi": "The Klipper QIDI ships with the printer.",
+      "valve_oil": "Upstream Klipper with QIDI's changes, from Valve Oil. The default."
     },
     "state": {
       "off": "Off: QIDI's Klipper is running.",

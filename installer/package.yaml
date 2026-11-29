@@ -367,6 +367,9 @@ install:
     - id: pause_timeout
       source: "klipper/extras/pause_timeout.py"
       destination: "klippy/extras/vo_pause_timeout.py"
+    - id: cancel_probing
+      source: "klipper/extras/cancel_probing.py"
+      destination: "klippy/extras/vo_cancel_probing.py"
     - id: update_lights
       source: "klipper/extras/update_lights.py"
       destination: "klippy/extras/vo_update_lights.py"

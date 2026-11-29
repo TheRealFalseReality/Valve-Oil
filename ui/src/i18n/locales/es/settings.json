@@ -438,8 +438,8 @@
       "valve_oil": "Klipper de Valve Oil"
     },
     "sub": {
-      "qidi": "El Klipper que QIDI incluye con la impresora. El predeterminado.",
-      "valve_oil": "Klipper original con los cambios de QIDI, de Valve Oil. Desactivado a menos que lo elijas."
+      "qidi": "El Klipper que QIDI incluye con la impresora.",
+      "valve_oil": "Klipper original con los cambios de QIDI, de Valve Oil. El predeterminado."
     },
     "state": {
       "off": "Desactivado: se está ejecutando el Klipper de QIDI.",

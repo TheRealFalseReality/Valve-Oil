@@ -182,7 +182,7 @@ export interface VoStatusUpdateNow {
   blocked_by: VoStatusBlocker[];
 }
 
-/** A Klipper tree: Valve Oil's (upstream Klipper with QIDI's changes, opt-in) or QIDI's. */
+/** A Klipper tree: Valve Oil's (upstream Klipper with QIDI's changes, chosen by default where installed) or QIDI's. */
 export type VoKlipperTree = 'valve_oil' | 'qidi'
 
 export interface VoKlipperSwitch {
