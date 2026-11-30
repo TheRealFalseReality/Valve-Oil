@@ -24,6 +24,15 @@
 # report, so the print carries on where it was. A second slip, or a failed
 # correction, pauses.
 #
+# A cutter strike (vo_cold_cut) pushes the toolhead against the cutter's
+# lever, which can leave a motor's position error a whole number of cycles
+# off while the toolhead stays where Klipper has it. On the Max 4 in issue
+# #450, stepper_x took -2048 counts at every cut, and the X/Y homes after two
+# of those cuts found the toolhead within 0.1 mm of where it was before. The
+# monitor stops reading from the strike's start until its last move has
+# ended, then takes a new baseline at rest, as after a home. A slip during
+# the strike itself isn't reported.
+#
 # The monitor is on unless the saved variable `vo_step_loss_monitor` is set
 # false. On printers without QIDI's closed-loop drivers it does nothing.
 
@@ -47,6 +56,10 @@ IDLE_INTERVAL = 1.0
 # CONFIRM_READS fresh reads of each motor.
 SETTLE_TIMEOUT = 5.0
 SETTLE_POLL = 0.05
+STRIKE_BEGIN_EVENT = "vo_cold_cut:strike_begin"
+STRIKE_END_EVENT = "vo_cold_cut:strike_end"
+# How long after a strike's last move ends before the motors are read again.
+STRIKE_SETTLE = 0.25
 TRUE_WORDS = ("1", "true", "yes", "on", "enable", "enabled")
 
 
@@ -87,6 +100,9 @@ class StepLossMonitor:
         self.addrs = {}
         self.rotation_distance = {}
         self.homing = False
+        # A cutter strike in progress, and the print time its moves end.
+        self.striking = False
+        self.strike_end = None
         self.next_stepper = 0
         # (stepper, send time) of the request in flight.
         self.waiting = None
@@ -111,6 +127,10 @@ class StepLossMonitor:
             "homing:home_rails_begin", self._homing_begin)
         self.printer.register_event_handler(
             "homing:home_rails_end", self._homing_end)
+        self.printer.register_event_handler(
+            STRIKE_BEGIN_EVENT, self._strike_begin)
+        self.printer.register_event_handler(
+            STRIKE_END_EVENT, self._strike_end)
         self.printer.register_event_handler("klippy:ready", self._ready)
 
     # ----------------------------------------------------------------- setup
@@ -204,6 +224,17 @@ class StepLossMonitor:
         upgrading = getattr(self.cl, "is_any_upgrading", None)
         return callable(upgrading) and bool(upgrading())
 
+    def _in_strike(self, eventtime):
+        if self.striking:
+            return True
+        if self.strike_end is None:
+            return False
+        if self.mcu.estimated_print_time(eventtime) \
+                < self.strike_end + STRIKE_SETTLE:
+            return True
+        self.strike_end = None
+        return False
+
     def _at_rest(self, start, end):
         if self.motion_report is None:
             return False
@@ -259,6 +290,15 @@ class StepLossMonitor:
         if self.slipped and {"x", "y"} <= self.rehomed:
             self._clear_slips()
 
+    def _strike_begin(self):
+        self.striking = True
+        self._clear_baseline()
+
+    def _strike_end(self, end_print_time=None):
+        self.striking = False
+        self.strike_end = end_print_time
+        self._clear_baseline()
+
     def _reset_position_error(self, original, gcmd):
         try:
             return original(gcmd)
@@ -283,7 +323,7 @@ class StepLossMonitor:
             self.waiting = None
             self._clear_baseline()
             return eventtime + IDLE_INTERVAL
-        if self._busy():
+        if self._busy() or self._in_strike(eventtime):
             self.waiting = None
             return eventtime + POLL_INTERVAL
         if self.waiting is not None \

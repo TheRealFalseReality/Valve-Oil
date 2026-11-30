@@ -22,6 +22,13 @@
 # pull-back refused below min_extrude_temp, ended the macro with the toolhead
 # held against the cutter, where homing Y after a restart could catch on it.
 #
+# A strike sends vo_cold_cut:strike_begin before its moves and
+# vo_cold_cut:strike_end, with the print time its last move ends, after
+# them. Pressing the cutter pushes the toolhead against the cutter's lever,
+# which on the Max 4 can leave a closed-loop X/Y motor's position error a
+# whole number of cycles off without the toolhead moving. The step-loss
+# monitor stops reading the motors until then and takes a new baseline.
+#
 # VO_CUT_FILAMENT cuts while no print is running or paused and no QIDI Box
 # flow is running or paused, at any nozzle temperature and without changing
 # the heater: it homes X and Y if either isn't homed, runs Valve Oil's cut,
@@ -34,6 +41,8 @@ import logging
 CUT_STATE = "vo_cut_filament"
 CUT_MACRO = "_VO_CUT_FILAMENT_MOTION"
 STRIKE_MACRO = "_VO_CUTTER_STRIKE_MOTION"
+STRIKE_BEGIN_EVENT = "vo_cold_cut:strike_begin"
+STRIKE_END_EVENT = "vo_cold_cut:strike_end"
 
 
 class ColdCut:
@@ -127,18 +136,33 @@ class ColdCut:
     def cmd_VO_CUTTER_STRIKE(self, gcmd):
         leave = "G1 X%.3f F%.3f" % (gcmd.get_float("EXIT_X"),
                                     gcmd.get_float("EXIT_F", above=0.))
+        self.printer.send_event(STRIKE_BEGIN_EVENT)
         try:
-            with self.cold_retracts():
-                self.gcode.run_script_from_command(STRIKE_MACRO)
+            try:
+                with self.cold_retracts():
+                    self.gcode.run_script_from_command(STRIKE_MACRO)
+            except Exception:
+                if not self.printer.is_shutdown():
+                    try:
+                        self.gcode.run_script_from_command(leave)
+                    except Exception:
+                        logging.exception("vo_cold_cut: leaving the cutter "
+                                          "after a failed strike failed")
+                raise
+            self.gcode.run_script_from_command(leave)
+        finally:
+            self.printer.send_event(STRIKE_END_EVENT, self._strike_end_time())
+
+    def _strike_end_time(self):
+        """The print time the strike's queued moves end, or None."""
+        if self.printer.is_shutdown():
+            return None
+        try:
+            return self.printer.lookup_object(
+                "toolhead").get_last_move_time()
         except Exception:
-            if not self.printer.is_shutdown():
-                try:
-                    self.gcode.run_script_from_command(leave)
-                except Exception:
-                    logging.exception("vo_cold_cut: leaving the cutter "
-                                      "after a failed strike failed")
-            raise
-        self.gcode.run_script_from_command(leave)
+            logging.exception("vo_cold_cut: the strike's end time is unknown")
+            return None
 
     def cmd_VO_CUT_FILAMENT(self, gcmd):
         blocker = self.blocker()

@@ -295,6 +295,38 @@ class StepLossMonitorTest(unittest.TestCase):
         printer.reads({"x": -2, "y": 11}, 6)
         self.assertEqual((printer.gcode.scripts, printer.gcode.console), ([], []))
 
+    def test_cutter_strike_offset_is_not_a_slip(self) -> None:
+        # Issue #450: every strike left stepper_x 2 cycles off, with the
+        # toolhead where Klipper had it.
+        printer = Printer()
+        printer.reads({"x": 3, "y": 1030}, 4)
+        printer.send_event("vo_cold_cut:strike_begin")
+        sent = len(printer.cl.sent)
+        # The strike's moves are queued to end 2 s from now.
+        end = printer.reactor.now + 2.
+        printer.send_event("vo_cold_cut:strike_end", end)
+        # Before they end, and just after, nothing is read; reads at rest
+        # afterwards take the new offset as the baseline.
+        printer.reads({"x": 3 - 2048, "y": 1030}, 4)
+        self.assertEqual(len(printer.cl.sent), sent)
+        printer.reactor.now = end + 0.3
+        printer.reads({"x": 3 - 2048, "y": 1030}, 8)
+        self.assertGreater(len(printer.cl.sent), sent)
+        self.assertEqual((printer.gcode.scripts, printer.gcode.console), ([], []))
+
+        # A slip after the strike is still reported against the new baseline.
+        printer.reads({"x": 3 - 2048 + 3 * 1024, "y": 1030}, 4)
+        self.assertEqual(printer.gcode.scripts, ["PAUSE"])
+        self.assertIn("3 step cycles", printer.gcode.console[0])
+
+    def test_strike_with_an_unknown_end_rebaselines_at_rest(self) -> None:
+        printer = Printer()
+        printer.reads({"x": 0, "y": 0}, 4)
+        printer.send_event("vo_cold_cut:strike_begin")
+        printer.send_event("vo_cold_cut:strike_end", None)
+        printer.reads({"x": -2048, "y": 0}, 8)
+        self.assertEqual((printer.gcode.scripts, printer.gcode.console), ([], []))
+
     def test_slip_outside_a_print_warns_without_pausing(self) -> None:
         printer = Printer()
         printer.print_stats.status["state"] = "standby"
