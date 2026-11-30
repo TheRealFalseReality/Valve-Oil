@@ -87,11 +87,15 @@ class Printer:
         self.handlers = {}
         self.cut_error = cut_error
         self.shutdown = False
+        # Events sent, with the queued moves' end when each was sent.
+        self.events = []
+        self.last_move_time = 0.
         printer = self
         toolhead = types.SimpleNamespace(
             get_extruder=lambda: self.extruder,
             get_status=lambda e: {"max_accel": 20000.},
             get_position=lambda: [0., 0., 0., sum(self.moves)],
+            get_last_move_time=lambda: self.last_move_time,
         )
         statuses = {
             "toolhead": toolhead,
@@ -123,6 +127,10 @@ class Printer:
     def move(self, e):
         self.extruder.check_move(types.SimpleNamespace(axes_d=[0., 0., 0., e]))
         self.moves.append(e)
+        self.last_move_time += 1.
+
+    def send_event(self, event, *params):
+        self.events.append((event,) + params)
 
     def lookup_object(self, name, default=None):
         return self.objects.get(name, default)
@@ -219,12 +227,27 @@ class CutterStrikeTest(unittest.TestCase):
         with self.assertRaises(CommandError):
             printer.move(-4.)
 
+    def test_strike_is_announced_to_the_step_loss_monitor(self) -> None:
+        # The end event carries the print time the strike's last queued move
+        # ends, the pull-back here, so the monitor waits for the strike to
+        # happen, not only to be queued; also after a failed strike.
+        for cut_error in (None, "Move out of range"):
+            with self.subTest(cut_error=cut_error):
+                printer = Printer(25., cut_error=cut_error)
+                try:
+                    self.strike(printer)
+                except CommandError:
+                    pass
+                self.assertEqual(printer.events, [(cold_cut.STRIKE_BEGIN_EVENT,),
+                                                  (cold_cut.STRIKE_END_EVENT, 1.)])
+
     def test_no_move_after_a_shutdown(self) -> None:
         printer = Printer(25., cut_error="MCU shutdown")
         printer.shutdown = True
         with self.assertRaises(CommandError):
             self.strike(printer)
         self.assertNotIn(self.LEAVE, printer.scripts)
+        self.assertEqual(printer.events[-1], (cold_cut.STRIKE_END_EVENT, None))
 
 
 class ColdCutCommandTest(unittest.TestCase):

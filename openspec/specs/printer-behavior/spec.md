@@ -955,7 +955,7 @@ The X/Y step-loss monitor SHALL be on unless its saved variable turns it off, an
 #### Scenario: Only position-error queries, one at a time
 - **WHEN** the monitor is on and X and Y are homed with their motors on, outside homing and driver firmware upgrades
 - **THEN** it sends each driver only the position-error query, through QIDI's closed-loop interface queue, with at most one of its requests outstanding
-- **AND** it takes each motor's baseline from a read at rest after every X/Y home and after `RESET_MOTOR_POSITION_ERROR`
+- **AND** it takes each motor's baseline from a read at rest after every X/Y home, after `RESET_MOTOR_POSITION_ERROR`, and after every cutter strike
 
 #### Scenario: Slip during a print
 - **WHEN** the monitor is on during a print, after print start, with recovery off, and a motor's position error is at least three quarters of an electrical cycle (768 of 1024 counts) from its baseline on two consecutive reads
@@ -980,6 +980,11 @@ The X/Y step-loss monitor SHALL be on unless its saved variable turns it off, an
 #### Scenario: Motion, single spikes, and homing offsets are not slips
 - **WHEN** a motor's position error swings during motion and returns, exceeds the threshold on a single read, or takes a new whole-cycle offset from an X/Y home or `RESET_MOTOR_POSITION_ERROR`
 - **THEN** no slip is reported and the print continues
+
+#### Scenario: A cutter strike is not a slip
+- **WHEN** `_VO_CUTTER_STRIKE` presses the cutter, by hand, in a filament change, or in a QIDI Box flow
+- **THEN** the monitor sends no query from the strike's start until 0.25 s after the print time its last queued move ends, including the move off the cutter, also when the strike fails
+- **AND** it drops each motor's baseline and takes a new one from a read at rest afterwards, so a whole-cycle offset the strike leaves is not reported as a slip
 
 #### Scenario: Disabled or unsupported monitor sends nothing
 - **WHEN** the saved variable is false, X or Y is not homed, or the printer has no QIDI closed-loop X/Y drivers
