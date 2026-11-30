@@ -14,6 +14,7 @@ from .auto_update import (
     enrollment_path,
     remove_auto_update_units,
     remove_state as remove_auto_update_state,
+    set_experimental_updates,
 )
 from . import update_check, update_window
 from .box_enablement import saved_variable_verify_marker_path
@@ -617,6 +618,10 @@ def _remove_update_check(*, paths: RuntimePaths, reporter, input_stream, environ
     remove_auto_update_state(paths)
     update_check.remove_files(paths)
     update_window.remove_settings(paths)
+    try:
+        set_experimental_updates(paths, False)
+    except OSError:
+        pass
     if not auto_updates_configured(environ):
         return
     password = None

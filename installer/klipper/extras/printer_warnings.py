@@ -98,9 +98,12 @@ def _version_key(version):
 def _release_installed(item, installed):
     # A release no newer than the one Klipper runs is installed, unless the
     # check found it needs installing again (its installed state is missing
-    # or has drifted). An install that went past it, or the last check
+    # or has drifted), or it comes from the other update feed than the
+    # installed build, as a stable release of an installed dev build's
+    # version does. An install that went past it, or the last check
     # written before an install, can still list it.
-    if item.get("reinstall") is True or not installed:
+    if item.get("reinstall") is True or item.get("source_change") is True \
+            or not installed:
         return False
     version = item.get("version")
     if version == installed:

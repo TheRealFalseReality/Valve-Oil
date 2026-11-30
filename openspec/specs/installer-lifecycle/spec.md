@@ -607,6 +607,23 @@ The update check SHALL be scheduled on every installation. Installing a release,
 - **THEN** the printer warnings, Fluidd, and Valve Oil UI stop listing every waiting release no newer than the installed one, without waiting for the next check
 - **AND** a newer waiting release stays listed
 
+#### Scenario: Experimental updates follow the dev prerelease
+- **WHEN** the operator turns on experimental updates in Valve Oil UI
+- **THEN** the update check and Update now fetch the dev prerelease instead of the latest release, and the check finds a new prerelease by its archive checksum even when its package version is unchanged
+- **AND** the setting is recorded outside firmware-cleaned configuration, kept by updates and reinstalls, and removed by uninstall
+- **AND** a manual install, which records no archive checksum, is not taken for a new release by the next check when the latest release is its version
+
+#### Scenario: Leaving experimental updates installs nothing older
+- **WHEN** the operator turns experimental updates off on a printer running a dev build
+- **THEN** no stable release older than the installed version is listed as waiting or installed
+- **AND** the first stable release at least as new is listed as waiting, although its version can be the installed one, until a build from the stable feed is installed
+
+#### Scenario: An older release is refused before it replaces the installed bundle
+- **WHEN** an update check or Update now downloads a release whose version is older than the installed one
+- **THEN** it is refused before it replaces the installed bundle, and nothing is installed
+- **AND** the same archive is not downloaded again until the feed publishes another or the installed release changes
+- **AND** a child installer that fails before it changes the installed state gets the previous bundle back, and one that fails after leaves its own bundle in place
+
 #### Scenario: Automatic updates are switched on or off
 - **WHEN** the operator switches automatic updates in Fluidd, in Valve Oil UI, or with `auto-update.sh`
 - **THEN** only the enrollment changes, without a password, and it takes effect at the next check

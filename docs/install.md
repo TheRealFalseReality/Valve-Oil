@@ -241,6 +241,14 @@ Every install schedules Valve Oil's update check, 5 minutes after the printer st
 
 A board the update check tried and couldn't bring to Valve Oil's firmware isn't tried again by later checks until it reports another firmware version; the next install tries again.
 
+#### Experimental updates
+
+On Valve Oil UI's **Updates** screen, **Receive experimental updates** switches the update check and **Update now** from releases to the development builds published from the `dev` branch. It's off by default, saved on the printer, and separate from **Automatic updates**, which still decides whether the check installs anything. A development build often keeps the version of the release before it, so the check finds a new one by its archive's checksum. The screen shows the installed build and the one available.
+
+Turning it on doesn't install anything by itself. **Update now** installs the latest development build at once, and with automatic updates on the check installs it in the update window. Turning it off installs nothing older. The development build stays until a stable release at least as new is out, and that release then installs as any release does. Until then the screen says the development build stays installed.
+
+An update never installs a Valve Oil older than the one installed. It reads the downloaded installer's version before it puts it in `~/valve-oil`, refuses an older one, and doesn't download that build again. An installer that fails before it changes anything puts the previous one back in `~/valve-oil`. Uninstall turns experimental updates off.
+
 #### Update window
 
 Set an **Update window** to choose the hours automatic updates start in, such as 02:00 to 05:00. Outside it, the hourly check still looks and shows what's waiting, but installs, restarts, and flashes nothing, and the printer warning says `Automatic updates are on, so it will be installed during the update window, 02:00–05:00 America/Chicago, while the printer is idle.` Hours are whole hours, up to but not including the end hour, and a window can run past midnight, such as 22:00 to 04:00. The check runs once an hour, so an update starts within the window's first hour and may run past the window's end. Without a window, automatic updates start at any hour, as before. Each check does one step: installing a release, starting the QIDI firmware update, or flashing boards. When a release, QIDI firmware, and board firmware are all waiting, a window shorter than three hours can spread them over several nights. **Update now** and `./install.sh` ignore the window.

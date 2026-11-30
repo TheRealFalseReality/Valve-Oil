@@ -10,7 +10,7 @@ Moonraker before it reaches this loopback-only server.
 
 API, under nginx's /vo-status/ prefix (schema 1; see STATUS_SCHEMA):
   GET  api/status       the status
-  POST api/auto-update  any of {"enabled": true|false, "window": {"start": <hour>, "end": <hour>} | null,
+  POST api/auto-update  any of {"enabled": true|false, "experimental": true|false, "window": {"start": <hour>, "end": <hour>} | null,
                         "timezone": "<IANA name>"}; answers with the status. A timezone posted here is the browser's.
   POST api/update-now   {}; answers 202 with {"job": ...}, or 409 with {"error", "blocked_by"} when update_now.allowed
                         is false
@@ -29,17 +29,21 @@ API, under nginx's /vo-status/ prefix (schema 1; see STATUS_SCHEMA):
 POSTs need the X-Valve-Oil: status header and a JSON body, and a same-origin Origin when a browser sends one.
 
 The status: {schema, updated_at, release: {installed, channel, commit}, printer: {id, name, firmware, target_firmware},
-auto_update: {enabled, scheduled, window: {start, end} | null, timezone, timezone_source, in_window}, check: {at, result, message, next_at}, pending: [{kind, version, current, board,
-reinstall, blocked_by: [{code, message}]}], boards: [{id, state, name, firmware, build, pinned, bootloader, report,
+auto_update: {enabled, experimental, installed_build, available_build, source_checked, scheduled, window: {start, end} | null, timezone, timezone_source, in_window}, check: {at, result, message, next_at}, pending: [{kind, version, current, board,
+reinstall, source_change, blocked_by: [{code, message}]}], boards: [{id, state, name, firmware, build, pinned, bootloader, report,
 detail, checked_at, issue_url, waiting_for_firmware_update}], run: {id, kind, state, step, step_label, started_at,
 finished_at, message, resumed, firmware_update, can_continue} | null, job: {id, kind, state, started_at, finished_at,
 log, message, run_id} | null, busy, printer_busy, update_now: {allowed, blocked_by: [{code, message}]},
 uninstall: {allowed, blocked_by: [{code, message}]},
 support: {issue_url}, klipper: {available, unavailable_reason, selected, running, fallback_reason, version, restart_error,
 switch: {to, allowed, blocked_by: [{code, message}]}}}.
-- release.channel and release.commit: "release" or "dev", and the commit, of the bundle that installed the installed
-  release (its RELEASE_METADATA.yaml); null when the bundle in ~/valve-oil is for another version or doesn't say. A
-  dev build's update check fails until a release publishes the archive it looks for, so the UIs don't report that.
+- release.channel and release.commit: "release" or "dev", and the commit, recorded after the installed release's
+  successful install, or else from the bundle in ~/valve-oil when it is for the installed version; null when neither
+  says.
+- auto_update.experimental: whether the update check follows the dev prerelease instead of releases. installed_build:
+  the installed build's archive checksum, or its build id after a manual install. available_build: the selected
+  feed's archive checksum at the last check. source_checked: whether that check read the selected feed; false just
+  after experimental updates are turned on or off, null before any check.
 - auto_update.window: the whole hours an enrolled check installs in, from start up to end, wrapping past midnight when
   end is earlier; null for any time. timezone: the IANA zone it is read in (null: UTC), and timezone_source how it was
   set ("lookup" at install from the printer's internet address, "browser", or "operator" over SSH). in_window: whether
@@ -48,6 +52,9 @@ switch: {to, allowed, blocked_by: [{code, message}]}}}.
 - pending[].reinstall: true for a release item that installs the installed release again, because its installed state
   is missing or has drifted (as after QIDI's firmware package emptied the config folder); version is then the
   installed release. A release item no newer than the installed release is otherwise left out, as it is installed.
+- pending[].source_change: true for a release item from the other feed than the installed build's, as after
+  experimental updates were turned on or off. It stays listed at the installed version, and goes once the installed
+  build is from the selected feed.
 - pending[].blocked_by: why an enrolled printer's update hasn't run; empty while automatic updates are off. The
   printer's state (printing, heaters_on, printer_state_unknown) is read live when Moonraker answers, and
   outside_window from the saved window and the clock; the rest is what the last check found.
@@ -117,6 +124,8 @@ ENROLLMENT_FILE = PRINTER_DATA / ".vo_auto_update_enrolled"
 AUTO_UPDATE_TIMER = Path("/etc/systemd/system/vo-auto-update.timer")
 # installer/runtime/update_window.py: the update window and the timezone it is read in.
 UPDATE_SETTINGS_FILE = PRINTER_DATA / ".vo_auto_update_settings.json"
+AUTO_UPDATE_STATE_FILE = PRINTER_DATA / "config/vo_auto_update_state.json"
+EXPERIMENTAL_FILE = PRINTER_DATA / ".vo_experimental_updates"
 TIMEZONE_SOURCES = ("lookup", "browser", "operator")
 ZONE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_+\-]*(/[A-Za-z0-9_+\-]+){0,2}$")
 MACRO_GLOBALS = PRINTER_DATA / "config/vo-macros/globals.cfg"
@@ -480,6 +489,31 @@ def set_auto_update(enabled: bool) -> None:
         ENROLLMENT_FILE.unlink(missing_ok=True)
 
 
+def experimental_updates() -> bool:
+    return EXPERIMENTAL_FILE.is_file()
+
+
+def _update_builds(version: str | None) -> tuple[str | None, str | None, bool | None]:
+    """The installed build, the selected feed's build at the last check, and whether that check read the selected feed."""
+    data = _read_json(AUTO_UPDATE_STATE_FILE, limit=MAX_STATUS_BYTES)
+    if not isinstance(data, dict):
+        return None, None, None
+    installed = (_text(data.get("installed_checksum")) or _text(data.get("installed_build_id"))
+                 if version and data.get("installed_version") == version else None)
+    selected = "dev" if experimental_updates() else "release"
+    checked = data.get("available_channel") if data.get("available_channel") in INSTALL_SOURCES else None
+    available = _text(data.get("available_checksum")) if checked == selected else None
+    return installed, available if available and len(available) == 64 else None, None if checked is None else checked == selected
+
+
+def set_experimental_updates(enabled: bool) -> None:
+    # Separate from checksum state: an older stable installer can rewrite that file.
+    if enabled:
+        EXPERIMENTAL_FILE.touch(mode=0o644, exist_ok=True)
+    else:
+        EXPERIMENTAL_FILE.unlink(missing_ok=True)
+
+
 def zone(name):
     """The tzinfo for an IANA name the printer knows, or None (update_window.zone)."""
     if not isinstance(name, str) or not ZONE_NAME.match(name):
@@ -555,15 +589,22 @@ def status_body(jobs: Jobs) -> dict:
     admission, admitted_at = _admission()
     enabled = auto_update_enabled()
     settings = update_settings()
+    installed_build, available_build, source_checked = _update_builds(installed)
     outside = not in_window(settings)
     live = live_printer()
     run_busy = jobs.busy() or _run_active(_record(data.get("run")))
     busy = run_busy or installer_lock_held()
-    pending = [item for item in map(_pending, _records(data.get("pending"))) if _still_waiting(item, installed)]
+    pending = [item for item in map(_pending, _records(data.get("pending")))
+               if item is not None and _still_waiting(item, installed)]
+    channel, commit = release_build(installed)
+    selected_channel = "dev" if experimental_updates() else "release"
+    # A release the last check found on the other feed isn't waiting any more, and one found waiting from the other
+    # feed than the installed build's goes once a manual install has put a build from the selected feed in place.
+    pending = [item for item in pending if item["kind"] != "release" or (
+        source_checked is not False and not (item["source_change"] and channel == selected_channel))]
     for item in pending:
         item["blocked_by"] = _live_blockers(item["blocked_by"], live, enabled,
                                             window_blocker(settings) if outside else None)
-    channel, commit = release_build(installed)
     body = {
         "schema": STATUS_SCHEMA,
         "updated_at": _text(data.get("updated_at")),
@@ -574,7 +615,8 @@ def status_body(jobs: Jobs) -> dict:
             "firmware": _qidi_firmware() or _text(printer.get("firmware")),
             "target_firmware": _text(printer.get("target_firmware")) or _text(admission.get("target_firmware")),
         },
-        "auto_update": {"enabled": enabled, "scheduled": AUTO_UPDATE_TIMER.is_file(), **settings,
+        "auto_update": {"enabled": enabled, "experimental": experimental_updates(), "installed_build": installed_build,
+                        "available_build": available_build, "source_checked": source_checked, "scheduled": AUTO_UPDATE_TIMER.is_file(), **settings,
                         "in_window": not outside},
         "check": {
             "at": _text(check.get("at")),
@@ -839,21 +881,29 @@ def restart_klipper() -> None:
 
 
 def release_build(installed: str | None) -> tuple[str | None, str | None]:
-    """The channel and short commit of the bundle that installed `installed`, from its RELEASE_METADATA.yaml."""
-    fields = {}
-    try:
-        with RELEASE_METADATA.open("r", encoding="utf-8") as handle:
-            for line in handle.read(4096).splitlines():
-                key, separator, value = line.partition(":")
-                if separator:
-                    fields[key.strip()] = value.strip().strip('"').strip("'")
-    except (OSError, UnicodeDecodeError):
+    """The channel and short commit of the installed release: as its successful install recorded them, or, when an
+    earlier updater wrote over that record, from the RELEASE_METADATA.yaml of the bundle in ~/valve-oil for the same
+    version (installer/runtime/auto_update.py installed_release_channel)."""
+    if not installed:
         return None, None
-    if not installed or fields.get("package_version") != installed:
-        return None, None
-    channel = fields.get("channel") if fields.get("channel") in INSTALL_SOURCES else None
-    commit = fields.get("git_short_sha") if COMMIT.match(fields.get("git_short_sha", "")) else None
-    return channel, commit
+    fields = _read_json(AUTO_UPDATE_STATE_FILE, limit=MAX_STATUS_BYTES)
+    if isinstance(fields, dict) and fields.get("installed_version") == installed:
+        channel, commit = fields.get("installed_channel"), _text(fields.get("installed_commit"))
+    else:
+        fields = {}
+        try:
+            with RELEASE_METADATA.open("r", encoding="utf-8") as handle:
+                for line in handle.read(4096).splitlines():
+                    key, separator, value = line.partition(":")
+                    if separator:
+                        fields[key.strip()] = value.strip().strip('"').strip("'")
+        except (OSError, UnicodeDecodeError):
+            return None, None
+        if fields.get("package_version") != installed:
+            return None, None
+        channel, commit = fields.get("channel"), fields.get("git_short_sha")
+    channel = channel if channel in INSTALL_SOURCES else None
+    return channel, commit if isinstance(commit, str) and COMMIT.fullmatch(commit) else None
 
 
 def printer_details(status: dict) -> str:
@@ -1164,6 +1214,7 @@ def _pending(item: dict) -> dict | None:
         "current": _text(item.get("current")),
         "board": _text(item.get("board")),
         "reinstall": item["kind"] == "release" and item.get("reinstall") is True,
+        "source_change": item["kind"] == "release" and item.get("source_change") is True,
         "blocked_by": [
             {"code": _text(blocker.get("code")), "message": _text(blocker.get("message")) or _text(blocker.get("code"))}
             for blocker in _records(item.get("blocked_by"))
@@ -1175,8 +1226,9 @@ def _pending(item: dict) -> dict | None:
 def _still_waiting(item: dict | None, installed: str | None) -> bool:
     # A manual install of the waiting release, or of a later one, ends the wait before the next check rewrites the
     # file. Installing the same release again doesn't change its version, so that install removes a reinstall item
-    # itself.
-    if item is None or item["reinstall"] or item["kind"] != "release" or not installed:
+    # itself. An item from the other feed can carry the installed version; status_body drops it once the installed
+    # build is from the selected feed.
+    if item is None or item["reinstall"] or item["source_change"] or item["kind"] != "release" or not installed:
         return item is not None
     if item["version"] == installed:
         return False
@@ -1426,11 +1478,13 @@ class Handler(BaseHTTPRequestHandler):
             self._send(exc.status, {"error": str(exc)}, allow=allow)
 
     def _auto_update(self, body: dict) -> None:
-        if not body or not set(body) <= {"enabled", "window", "timezone"}:
+        if not body or not set(body) <= {"enabled", "experimental", "window", "timezone"}:
             raise RequestError(HTTPStatus.BAD_REQUEST,
-                               'Expected any of "enabled", "window", and "timezone", such as {"enabled": true}.')
+                               'Expected any of "enabled", "experimental", "window", and "timezone", such as {"enabled": true}.')
         if "enabled" in body and not isinstance(body["enabled"], bool):
             raise RequestError(HTTPStatus.BAD_REQUEST, 'Expected {"enabled": true} or {"enabled": false}.')
+        if "experimental" in body and not isinstance(body["experimental"], bool):
+            raise RequestError(HTTPStatus.BAD_REQUEST, 'Expected {"experimental": true} or {"experimental": false}.')
         settings = update_settings()
         try:
             if "window" in body:
@@ -1448,6 +1502,9 @@ class Handler(BaseHTTPRequestHandler):
             if "enabled" in body:
                 set_auto_update(body["enabled"])
                 log(f"Automatic updates {'on' if body['enabled'] else 'off'}")
+            if "experimental" in body:
+                set_experimental_updates(body["experimental"])
+                log(f"Experimental updates {'on' if body['experimental'] else 'off'}")
         except OSError as exc:
             log(f"Automatic update settings failed: {exc}")
             raise RequestError(HTTPStatus.INTERNAL_SERVER_ERROR, "The automatic update setting could not be saved.") from exc

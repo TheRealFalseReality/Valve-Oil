@@ -66,6 +66,7 @@ AUTO_UPDATE_CHECKSUM_FETCH_FAILED = "Could not fetch latest release checksum."
 AUTO_UPDATE_CHECKSUM_INVALID = "Latest release checksum was invalid."
 AUTO_UPDATE_INSTALLER_FETCH_FAILED = "Could not fetch latest installer."
 AUTO_UPDATE_INSTALLER_FAILED = "Latest installer failed."
+AUTO_UPDATE_OLDER_RELEASE = "The downloaded Valve Oil {version} is older than the installed {installed}, so it wasn't installed."
 
 COULD_NOT_DETECT_FIRMWARE_VERSION = "Could not detect firmware version."
 YOUR_FIRMWARE_VERSION_IS_NOT_SUPPORTED = "Your firmware version is not supported."

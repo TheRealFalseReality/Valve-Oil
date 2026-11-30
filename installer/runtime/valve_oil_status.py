@@ -95,6 +95,9 @@ class PendingItem:
     # RELEASE only: the installed release is installed again, because its installed state is missing or has drifted
     # (as after QIDI's package emptied the config folder); `version` is then the installed release.
     reinstall: bool = False
+    # RELEASE only: from the other update feed than the installed build's, as after experimental updates were turned on
+    # or off; `version` can then be the installed release's version.
+    source_change: bool = False
     # Empty when the work can run at the next check, or when automatic updates are off.
     blocked_by: tuple[Blocker, ...] = ()
 
