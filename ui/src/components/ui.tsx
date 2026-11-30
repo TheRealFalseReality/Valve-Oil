@@ -156,7 +156,20 @@ export function Dialog({ open, onClose, title, children, footer, size }: { open:
   if (!open) return null
   return (
     <div className="dialog-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) { e.preventDefault(); onClose() } }}>
-      <div ref={dialogRef} className={`dialog ${size ?? ''}`} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
+      <div
+        ref={dialogRef}
+        className={`dialog ${size ?? ''}`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        // A field that acts on Enter can close the dialog, and focus goes back to its opener before the browser
+        // delivers the same Enter to it as a click, so a still-open menu's "Add directory" opened a fresh prompt.
+        // Fields in a form keep Enter, which submits the form.
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && e.target instanceof HTMLInputElement && !e.target.form) e.preventDefault()
+        }}
+      >
         <div className="flex items-center gap-3 border-b border-line px-5 py-4">
           <div id={titleId} className="min-w-0 flex-1 text-[15px] font-semibold">{title}</div>
           <button className="iconbtn" onClick={onClose} aria-label={t('common.close')}>
