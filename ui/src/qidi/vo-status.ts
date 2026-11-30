@@ -74,8 +74,8 @@ export interface VoStatusPending {
   board: string | null;
   /** A release that installs the installed one again, as its installed files are missing or changed; version is the installed release. */
   reinstall: boolean;
-  /** An experimental build returning explicitly to a numerically older stable release. */
-  downgrade: boolean;
+  /** A release from the other update feed than the installed build's, as after experimental updates were turned on or off; version can be the installed release's. */
+  source_change: boolean;
   /** Empty when automatic updates are off, or when it can run at the next check. */
   blocked_by: VoStatusBlocker[];
 }
@@ -239,6 +239,8 @@ export interface VoStatus {
     installed_build: string | null;
     /** Verified checksum from the feed's last successful check. */
     available_build: string | null;
+    /** Whether the last check read the selected feed: false just after experimental updates were turned on or off, null before any check or from an older service. */
+    source_checked: boolean | null;
     scheduled: boolean | null;
     /** null from a service without update windows. */
     window: VoStatusUpdateWindow | null;
@@ -351,7 +353,10 @@ export interface VoUpdateView {
 }
 
 export interface VoStatusView {
+  /** Experimental updates were just turned on and no check has read the dev feed yet; Update now installs its latest build. */
   sourceChanged: boolean;
+  /** A dev build with experimental updates off: it stays until a stable release at least as new is out. */
+  leavingDev: boolean;
   release: string | null;
   /** A dev build's short commit, or '' for a dev build that doesn't say; null for a release. */
   devBuild: string | null;
@@ -636,7 +641,7 @@ const parsePending = (value: Record<string, unknown>): VoStatusPending | null =>
     current: optionalText(value.current),
     board: optionalText(value.board),
     reinstall: value.kind === 'release' && value.reinstall === true,
-    downgrade: value.kind === 'release' && value.downgrade === true,
+    source_change: value.kind === 'release' && value.source_change === true,
     blocked_by: parseBlockers(value.blocked_by)
   }
 }
@@ -796,6 +801,7 @@ export const parseVoStatus = (value: unknown): VoStatus | null => {
       experimental: optionalBoolean(autoUpdate.experimental),
       installed_build: optionalText(autoUpdate.installed_build),
       available_build: optionalText(autoUpdate.available_build),
+      source_checked: optionalBoolean(autoUpdate.source_checked),
       scheduled: optionalBoolean(autoUpdate.scheduled),
       window: parseUpdateWindow(autoUpdate)
     },
@@ -920,9 +926,10 @@ const updateView = (status: VoStatus): VoUpdateView | null => {
   return null
 }
 
+// Only turning experimental updates on offers anything before the next check: turning them off installs nothing older,
+// and what the check then finds on either feed comes in pending.
 const updateSourceChanged = (status: VoStatus): boolean =>
-  status.auto_update.experimental != null && (status.auto_update.available_build == null ||
-    status.auto_update.experimental !== (status.release.channel === 'dev'))
+  status.auto_update.experimental === true && status.release.channel !== 'dev' && status.auto_update.source_checked === false
 
 /** What Update now would do, and whether it can start; the printer's own answer, or for an older service, busy and printing. */
 const updateNowView = (status: VoStatus, update: VoUpdateView | null): VoUpdateNowView => {
@@ -1058,6 +1065,7 @@ export const voStatusView = (status: VoStatus, now: number = Date.now()): VoStat
 
   return {
     sourceChanged: updateSourceChanged(status),
+    leavingDev: status.auto_update.experimental === false && dev && !waiting.some(item => item.kind === 'release'),
     release: status.release.installed,
     devBuild: dev ? status.release.commit ?? '' : null,
     printerName: status.printer.name,

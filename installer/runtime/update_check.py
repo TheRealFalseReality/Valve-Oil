@@ -16,7 +16,6 @@ import shutil
 import time
 import urllib.request
 from dataclasses import dataclass, field, replace
-from enum import Enum
 
 from . import board_firmware, firmware_update, qidi_package, valve_oil_status
 from .auto_update import installed_release, newer_release, older_release
@@ -94,13 +93,9 @@ def installed(paths, *, enrolled: bool) -> bool:
     return enrolled or (paths.printer_data_root / state_file).exists() or board_firmware.admission_path(paths).exists()
 
 
-class ReleaseTransition(Enum):
-    FOLLOW_SOURCE = "follow-source"
-    RETURN_TO_STABLE = "return-to-stable"
-
-
 def discover(paths, *, enrolled: bool, latest_version: str | None, reconciliation_required: bool,
-             release_changed: bool, release_transition: ReleaseTransition = ReleaseTransition.FOLLOW_SOURCE, urlopen=urllib.request.urlopen, recovery_required: bool = False,
+             release_changed: bool, source_change: bool = False, urlopen=urllib.request.urlopen,
+             recovery_required: bool = False,
              resolve_usb=usb_path_for_serial, disk_usage=shutil.disk_usage, outside_window: str | None = None,
              **_seams) -> Findings:
     manifest = load_manifest(paths.installer_root / "package.yaml")
@@ -111,21 +106,23 @@ def discover(paths, *, enrolled: bool, latest_version: str | None, reconciliatio
     installed_version = installed_release(paths, manifest)
     bundle = manifest.package.version
     newer = newer_release(latest_version, installed_version or bundle)
-    # A withdrawn stable release must not cause an unattended downgrade. Leaving dev is an explicit exception;
-    # the target installer still validates its patch ledger, firmware and source compatibility.
-    stable_downgrade = release_transition == ReleaseTransition.RETURN_TO_STABLE
-    older = older_release(latest_version, installed_version or bundle) and not stable_downgrade
+    # A latest release older than the installed one is never installed, as a new release, to reconcile, or after
+    # leaving dev builds: turning experimental updates off waits for a stable release at least as new.
+    older = older_release(latest_version, installed_version or bundle)
     release_changed = release_changed and not older
     reconciliation_required = reconciliation_required and not older
     if newer:
-        item = PendingItem(kind=valve_oil_status.RELEASE, version=latest_version, current=installed_version)
+        item = PendingItem(kind=valve_oil_status.RELEASE, version=latest_version, current=installed_version,
+                           source_change=source_change)
     elif reconciliation_required:
         # Valve Oil is no longer installed as this release installs it, such as after QIDI's package cleaned the config:
         # this release is installed again. Marked, so readers don't take it for a release the printer already runs.
         item = PendingItem(kind=valve_oil_status.RELEASE, version=bundle, current=installed_version, reinstall=True)
     elif release_changed:
+        # Marked when it comes from the other feed, as a stable release of the installed dev build's version does, so
+        # readers don't take it for the release the printer already runs.
         item = PendingItem(kind=valve_oil_status.RELEASE, version=latest_version, current=installed_version,
-                           downgrade=stable_downgrade)
+                           source_change=source_change)
     else:
         item = None
     plan = None

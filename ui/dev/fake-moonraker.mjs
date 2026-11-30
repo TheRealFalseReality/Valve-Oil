@@ -870,6 +870,8 @@ function applyUpdates(name) {
     absent: name === 'absent',
     auto: true,
     experimental: false,
+    // The feed the last check read, as vo_status.py's source_checked compares it with the switch.
+    checkedExperimental: false,
     // vo_status.py: the update window and its timezone, as the install looked it up.
     window: null,
     timezone: 'America/Chicago',
@@ -1040,7 +1042,7 @@ function voStatusBody() {
     updated_at: iso(60),
     release: { installed: vo.release, channel: vo.channel, commit: vo.commit },
     printer: { id: 'max4', name: 'QIDI Max 4', firmware: vo.firmware, target_firmware: vo.target },
-    auto_update: { enabled: vo.auto, experimental: vo.experimental, installed_build: 'a'.repeat(64), available_build: (vo.experimental ? 'b' : 'a').repeat(64), scheduled: true, window: vo.window, timezone: vo.timezone, timezone_source: vo.timezoneSource, in_window: !outside },
+    auto_update: { enabled: vo.auto, experimental: vo.experimental, installed_build: 'a'.repeat(64), available_build: vo.experimental === vo.checkedExperimental ? (vo.experimental ? 'b' : 'a').repeat(64) : null, source_checked: vo.experimental == null ? null : vo.experimental === vo.checkedExperimental, scheduled: true, window: vo.window, timezone: vo.timezone, timezone_source: vo.timezoneSource, in_window: !outside },
     check: { ...vo.check, next_at: nextCheck() },
     pending: vo.pending.map((item) => ({ ...item, blocked_by: vo.auto ? [...blockers.map((code) => ({ code, message: BLOCKERS[code] })), ...(outside ? [voWindowBlocker()] : [])] : [] })),
     boards: vo.boards,

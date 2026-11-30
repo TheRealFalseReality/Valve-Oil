@@ -235,7 +235,8 @@ class StatusServiceTests(unittest.TestCase):
                 {"enabled": True, "window": outside, "timezone": "Asia/Tokyo"}).encode())
             self.assertEqual(status, 200)
             self.assertEqual(body["auto_update"], {"enabled": True, "experimental": False, "installed_build": None,
-                                               "available_build": None, "scheduled": False, "window": outside,
+                                                   "available_build": None, "source_checked": None, "scheduled": False,
+                                                   "window": outside,
                                                    "timezone": "Asia/Tokyo", "timezone_source": "browser",
                                                    "in_window": False})
             saved = update_window.load_settings(self.paths)
@@ -257,20 +258,33 @@ class StatusServiceTests(unittest.TestCase):
             settings.unlink(missing_ok=True)
 
     def test_source_switch_does_not_offer_a_release_from_the_previous_feed(self) -> None:
+        # A dev build with experimental updates off waits for the stable release of its own version; that release is
+        # listed although its version is the installed one, and goes once a stable build is installed. Switching feeds
+        # drops what the last check found on the other feed until a check reads the selected one.
         state = self.server.AUTO_UPDATE_STATE_FILE
         state.parent.mkdir(exist_ok=True)
-        state.write_text(json.dumps({"available_channel": "release", "available_checksum": "a" * 64}))
-        status_file.record_check(self.paths, enrolled=False, printer=status_file.PrinterInfo(),
-                                 installed_release="26.11.26.1", pending=(status_file.PendingItem(
-                                     kind=status_file.RELEASE, version="26.11.25.1", current="26.11.26.1", downgrade=True),))
+        recorded = {"available_channel": "release", "available_checksum": "a" * 64,
+                    "installed_version": "26.11.11.3", "installed_channel": "dev"}
+        state.write_text(json.dumps(recorded))
         try:
+            status_file.record_check(self.paths, enrolled=False, printer=status_file.PrinterInfo(),
+                                     installed_release="26.11.11.3", pending=(status_file.PendingItem(
+                                         kind=status_file.RELEASE, version="26.11.11.3", current="26.11.11.3",
+                                         source_change=True),))
             self.server.set_experimental_updates(False)
-            self.assertEqual(len(self.request("/api/status", method="GET")[1]["pending"]), 1)
+            body = self.request("/api/status", method="GET")[1]
+            self.assertEqual([(item["version"], item["source_change"]) for item in body["pending"]],
+                             [("26.11.11.3", True)])
+            self.assertTrue(body["auto_update"]["source_checked"])
             code, body = self.request("/api/auto-update", headers=self.GOOD, body=b'{"experimental": true}')
             self.assertEqual(code, 200)
             self.assertEqual(body["pending"], [])
             self.assertIsNone(body["auto_update"]["available_build"])
+            self.assertFalse(body["auto_update"]["source_checked"])
             self.assertFalse(body["busy"])
+            self.server.set_experimental_updates(False)
+            state.write_text(json.dumps({**recorded, "installed_channel": "release"}))
+            self.assertEqual(self.request("/api/status", method="GET")[1]["pending"], [])
         finally:
             self.server.set_experimental_updates(False)
             state.unlink(missing_ok=True)
@@ -631,7 +645,10 @@ class StatusServiceTests(unittest.TestCase):
             self.assertEqual(body["auto_update"]["installed_build"], "manual-a")
             metadata.write_text('package_version: "26.11.15.1"\nchannel: "dev"\n')
             self.assertEqual(self.request("/api/status", method="GET")[1]["release"]["channel"], "dev")
-            self.assertEqual(self.server.release_build("26.11.15.1"), (None, None))
+            # With no record for the installed version, as after an earlier updater wrote over it, the bundle for that
+            # same version says; a bundle for another version doesn't.
+            self.assertEqual(self.server.release_build("26.11.15.1"), ("dev", None))
+            self.assertEqual(self.server.release_build("26.11.16.1"), (None, None))
 
             (logs / "klippy.log").write_text("".join(f"line {number}\n" for number in range(40)))
             (logs / "klippy.log.2026-11-15").write_text("yesterday\n")

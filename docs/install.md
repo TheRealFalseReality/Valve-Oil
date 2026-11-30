@@ -243,9 +243,11 @@ A board the update check tried and couldn't bring to Valve Oil's firmware isn't 
 
 #### Experimental updates
 
-On Valve Oil UI's **Updates** screen, **Receive experimental updates** selects the existing `dev` prerelease instead of the stable release from `main`. It is off by default and saved on the printer, independently of automatic updates. The hourly check and **Update now** use the same selection. The screen shows installed and available build identities; a changed archive checksum identifies a new development build even when its package version is unchanged.
+On Valve Oil UI's **Updates** screen, **Receive experimental updates** switches the update check and **Update now** from releases to the development builds published from the `dev` branch. It's off by default, saved on the printer, and separate from **Automatic updates**, which still decides whether the check installs anything. A development build often keeps the version of the release before it, so the check finds a new one by its archive's checksum. The screen shows the installed build and the one available.
 
-Turning it off selects the stable release again, including a compatible stable release with a lower package version. The switch itself does not install anything: use **Update now**, or let enabled automatic updates apply it while the printer is idle and within the update window. The target installer still checks firmware and patch compatibility; an incompatible release is refused rather than forced onto the printer. If installation fails, the updater restores the previous installer bundle. Returning to a release predating this setting also returns to that release's interface.
+Turning it on doesn't install anything by itself. **Update now** installs the latest development build at once, and with automatic updates on the check installs it in the update window. Turning it off installs nothing older. The development build stays until a stable release at least as new is out, and that release then installs as any release does. Until then the screen says the development build stays installed.
+
+An update never installs a Valve Oil older than the one installed. It reads the downloaded installer's version before it puts it in `~/valve-oil`, refuses an older one, and doesn't download that build again. An installer that fails before it changes anything puts the previous one back in `~/valve-oil`. Uninstall turns experimental updates off.
 
 #### Update window
 

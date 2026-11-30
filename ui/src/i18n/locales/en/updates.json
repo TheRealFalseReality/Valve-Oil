@@ -8,9 +8,10 @@
   "reconnecting_long_other": "The printer hasn't answered for {{count}} minutes. Don't turn it off. Check its screen to see what it's doing.",
   "dont_power_off": "Don't turn the printer off until it finishes.",
   "card": {
-    "source_changed": "The selected update source has not been applied yet.",
+    "source_changed": "The next check looks for development builds, or Update now installs the latest one.",
     "experimental": "Receive experimental updates",
-    "experimental_sub": "Use development builds. Turn off to return to stable with Update now or the next automatic update.",
+    "experimental_sub": "Install development builds. Turned off, the printer keeps its build until a stable release at least as new is out.",
+    "leaving_dev": "This development build stays installed until a stable release at least as new is out.",
     "experimental_error": "Could not change experimental updates: {{error}}",
     "installed_build": "Installed build: {{build}}",
     "available_build": "Available build: {{build}}",

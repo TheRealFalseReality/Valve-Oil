@@ -8,9 +8,10 @@
   "reconnecting_long_other": "La impresora lleva {{count}} minutos sin responder. No la apagues. Mira su pantalla para ver qué está haciendo.",
   "dont_power_off": "No apagues la impresora hasta que termine.",
   "card": {
-    "source_changed": "El origen de actualizaciones seleccionado aún no se ha aplicado.",
+    "source_changed": "La próxima comprobación buscará compilaciones de desarrollo, o Actualizar ahora instala la más reciente.",
     "experimental": "Recibir actualizaciones experimentales",
-    "experimental_sub": "Usar compilaciones de desarrollo. Desactiva esta opción para volver a la versión estable con Actualizar ahora o la próxima actualización automática.",
+    "experimental_sub": "Instala compilaciones de desarrollo. Si lo desactivas, la impresora conserva su compilación hasta que salga una versión estable al menos igual de nueva.",
+    "leaving_dev": "Esta compilación de desarrollo sigue instalada hasta que salga una versión estable al menos igual de nueva.",
     "experimental_error": "No se pudieron cambiar las actualizaciones experimentales: {{error}}",
     "installed_build": "Compilación instalada: {{build}}",
     "available_build": "Compilación disponible: {{build}}",

@@ -360,7 +360,7 @@ function ValveOilCard({ s, view }: { s: ValveOilState; view: VoStatusView }) {
           {!s.fresh ? (
             <div className="text-[12.5px] text-ink-3">{t('updates.card.checking')}</div>
           ) : view.waiting.length === 0 ? (
-            <div className="text-[12.5px] text-ink-3">{t(view.sourceChanged ? 'updates.card.source_changed' : 'updates.card.nothing_waiting')}</div>
+            <div className="text-[12.5px] text-ink-3">{t(view.sourceChanged ? 'updates.card.source_changed' : view.leavingDev ? 'updates.card.leaving_dev' : 'updates.card.nothing_waiting')}</div>
           ) : (
             view.waiting.map((item) => (
               <div key={`${item.kind}-${item.board ?? ''}-${item.version ?? ''}`} className="text-[12.5px] text-ink-2">
