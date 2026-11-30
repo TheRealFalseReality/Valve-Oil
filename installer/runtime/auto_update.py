@@ -35,7 +35,7 @@ from .box_enablement import (
     maybe_repair_saved_variables,
     verify_pending_saved_variable_expectations,
 )
-from . import messages, safety, update_window
+from . import earlier_names, messages, safety, update_window
 from .errors import (
     ActivePrintError,
     FirmwareDetectionError,
@@ -129,16 +129,10 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 """
-# The units releases before this one wrote, without a marker, only when automatic updates were turned on.
-LEGACY_SERVICE = re.compile(
-    r"\[Unit\]\nDescription=[^\n]*auto-update\nWants=network-online\.target\nAfter=network-online\.target\n\n"
-    r"\[Service\]\nType=oneshot\nUser=\S+\nWorkingDirectory=[^\n]+\n(?:UnsetEnvironment=[^\n]*\n)?"
-    r"ExecStart=[^\n]*/auto-update\.sh --run\n"
-)
-LEGACY_TIMER = re.compile(
-    r"\[Unit\]\nDescription=Run [^\n]*auto-update hourly\n\n\[Timer\]\nOnBootSec=\d+min\nOnUnitActiveSec=1h\n"
-    r"Persistent=true\n\n\[Install\]\nWantedBy=timers\.target\n"
-)
+# The units releases up to 26.11.12.2 wrote, without a marker, under their earlier names (earlier_names). An install
+# since 26.11.15.1 recorded one as its own unit's preimage, which an uninstall puts back under the current name.
+LEGACY_SERVICE = earlier_names.UNMARKED_AUTO_UPDATE_SERVICE
+LEGACY_TIMER = earlier_names.UNMARKED_AUTO_UPDATE_TIMER
 
 
 class UpdateChannel(str, Enum):
@@ -198,14 +192,15 @@ def adopt_legacy_enrollment(paths: RuntimePaths, environ: dict[str, str] | None 
     without the enrollment marker it wrote alongside, mean automatic updates are on. Returns True when it enrolled."""
     if auto_update_enrolled(paths):
         return False
-    try:
-        legacy = LEGACY_TIMER.fullmatch((systemd_dir(environ) / TIMER_NAME).read_text(encoding="utf-8"))
-    except OSError:
-        return False
-    if legacy is None:
-        return False
-    _write_enrollment(paths)
-    return True
+    directory = systemd_dir(environ)
+    for name in (earlier_names.EARLIER_AUTO_UPDATE_TIMER, TIMER_NAME):
+        try:
+            if LEGACY_TIMER.fullmatch((directory / name).read_text(encoding="utf-8")):
+                _write_enrollment(paths)
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def remove_auto_update_units(*, environ: dict[str, str] | None, run: RunFn, password: str | None) -> None:

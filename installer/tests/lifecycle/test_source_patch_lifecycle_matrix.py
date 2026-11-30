@@ -1312,9 +1312,15 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         legacy_timer = ("[Unit]\nDescription=Run TLTG optimized config auto-update hourly\n\n[Timer]\n"
                         "OnBootSec=10min\nOnUnitActiveSec=1h\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n")
         self.assertFalse(auto_update.adopt_legacy_enrollment(paths, environ))
-        (units / TIMER_NAME).write_text(legacy_timer, encoding="utf-8")
+        # Those releases wrote it under the update check's earlier name (issue #445).
+        (units / "tltg-optimized-auto-update.timer").write_text(legacy_timer, encoding="utf-8")
         self.assertTrue(auto_update.adopt_legacy_enrollment(paths, environ))
         self.assertTrue(enrollment_path(paths).exists())
+        # An uninstall since 26.11.15.1 puts one back as its own unit's preimage, under the current name.
+        enrollment_path(paths).unlink()
+        (units / "tltg-optimized-auto-update.timer").unlink()
+        (units / TIMER_NAME).write_text(legacy_timer, encoding="utf-8")
+        self.assertTrue(auto_update.adopt_legacy_enrollment(paths, environ))
         self.assertEqual(auto_update.patch_service(legacy_service), auto_update.SERVICE_CONTENT)
         self.assertEqual(auto_update.patch_timer(legacy_timer), TIMER_CONTENT)
         self.assertEqual(auto_update.patch_timer(""), TIMER_CONTENT)
