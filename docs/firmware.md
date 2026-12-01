@@ -23,7 +23,7 @@ The THR and mainboard firmware are built for the newest QIDI firmware Valve Oil 
 
 A board whose bootloader or firmware Valve Oil doesn't recognize is never flashed. On a new install that stops the install; on an update it gets a printer warning with a prefilled support issue. See [Boards Valve Oil doesn't support yet](install.md#boards-valve-oil-doesnt-support-yet).
 
-Uninstalling Valve Oil doesn't change firmware. To put QIDI's firmware back on a board, use that board's `restore` below.
+[Uninstalling](install.md#uninstall) Valve Oil puts QIDI's firmware back on each board. To put it back on one board while Valve Oil stays installed, use that board's `restore` below.
 
 ## Toolhead accelerometer fix
 
@@ -45,7 +45,7 @@ cd ~/valve-oil
 ./thr-firmware.sh restore   # put QIDI's stock THR firmware back
 ```
 
-`install` and `restore` ask you to type `FLASH`, and need an idle printer with every heater target at zero. Klipper and the touchscreen stop for about a minute. `restore` takes QIDI's firmware from the backup the installer saved before it first flashed the THR, or from `~/update`, and works after an uninstall too. After a restore, the next install, or the next update check with automatic updates on, flashes Valve Oil's THR firmware again. See [Restore the stock THR firmware](../firmware/README.md#restore-the-stock-thr-firmware) for a THR that has no backup. Details on supported bootloaders and recovery are in [THR-only operations](../firmware/FLASHING.md).
+`install` and `restore` ask you to type `FLASH`, and need an idle printer with every heater target at zero. Klipper and the touchscreen stop for about a minute. `restore` takes QIDI's firmware from the backup the installer saved before it first flashed the THR, or from `~/update`, and also works after an uninstall that couldn't put it back. After a restore, the next install, or the next update check with automatic updates on, flashes Valve Oil's THR firmware again. See [Restore the stock THR firmware](../firmware/README.md#restore-the-stock-thr-firmware) for a THR that has no backup. Details on supported bootloaders and recovery are in [THR-only operations](../firmware/FLASHING.md).
 
 ### If a THR flash is interrupted
 

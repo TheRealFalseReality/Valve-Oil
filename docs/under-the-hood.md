@@ -161,4 +161,4 @@ It leaves the `/sbin`, `/bin`, and `/lib` links an install repaired, the folders
 
 It leaves the board firmware backups, the board reports, the installer's logs, and the input shaper record in `~/printer_data/logs/`, `~/.cache/valve-oil/` with the last firmware update's, Update now's, and add-on change's logs, the configuration backups, and `~/valve-oil/`.
 
-Uninstall doesn't change firmware: the QIDI firmware Valve Oil installed and Valve Oil's board firmware stay. `./box-firmware.sh restore`, `./mainboard-firmware.sh restore`, and `./thr-firmware.sh restore` put QIDI's Box, mainboard, and THR firmware back.
+Uninstall first puts QIDI's firmware back on the THR, the mainboard, and the USB Boxes that run Valve Oil's, as `./thr-firmware.sh restore`, `./mainboard-firmware.sh restore`, and `./box-firmware.sh restore` do. The QIDI firmware version Valve Oil installed stays.

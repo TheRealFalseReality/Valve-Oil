@@ -679,7 +679,7 @@ The THR transfer SHALL require supported firmware, idle ready state, zero heater
 - **WHEN** firmware admission fails or firmware work does not reach verified readback
 - **THEN** no unknown image is programmed and verified configuration installation is preserved
 - **AND** potentially changed or unverified firmware retains recovery evidence, stopped serial-owning services, and a durable record against later installer operations until a rescue verifies the THR
-- **AND** configuration restore and uninstall never claim to revert MCU firmware
+- **AND** configuration restore never claims to revert MCU firmware
 
 #### Scenario: A transfer that doesn't reach verified readback is rescued
 - **WHEN** the transfer fails or its readback doesn't verify
@@ -1619,6 +1619,21 @@ Every install, whether started from a USB drive, over SSH, or as an automatic up
 #### Scenario: Uninstall
 - **WHEN** the package is uninstalled
 - **THEN** the published progress is removed with the status file
+
+### Requirement: Uninstall puts QIDI's board firmware back
+Uninstall, from SSH or Valve Oil UI, SHALL put QIDI's stock firmware back on each board this release manages that reports firmware Valve Oil built, before it changes anything else, through that board's `restore` without the `FLASH` prompt. It SHALL leave the QIDI firmware version, and any board firmware Valve Oil didn't build, as they are.
+
+#### Scenario: Boards on Valve Oil's firmware
+- **WHEN** the operator uninstalls and the THR, the mainboard, or a USB Box reports Valve Oil's firmware
+- **THEN** each of them holds QIDI's stock image, verified by readback, before the uninstall removes anything
+
+#### Scenario: A board can't be restored
+- **WHEN** Klipper isn't ready or doesn't report a board, no copy of QIDI's image is found, or the board isn't recognized
+- **THEN** that board keeps its firmware, and the uninstall carries on and names the board and the command that restores it
+
+#### Scenario: A write isn't verified
+- **WHEN** a board's restore leaves its unverified-write record
+- **THEN** the uninstall stops with nothing else changed, until that board's rescue has run
 
 ### Requirement: Uninstall from the browser
 The status service SHALL start the installed bundle's uninstall when the operator asks from Valve Oil UI, with every question answered by the request, and SHALL refuse while the uninstall would refuse or stop at once. The uninstall SHALL run detached from the service, so it goes on when it stops and removes the service.

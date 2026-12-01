@@ -692,8 +692,10 @@ def _describe(version: str | None, thr: dict) -> str:
 
 
 def run_thr_firmware(*, paths, reporter, action, input_stream=None, environ=None, run=None,
-                     urlopen=urllib.request.urlopen, sleep=time.sleep, clock=time.monotonic) -> int:
+                     urlopen=urllib.request.urlopen, sleep=time.sleep, clock=time.monotonic, confirmed=False) -> int:
     """thr-firmware.sh: status, install (Valve Oil's THR firmware), or restore (QIDI's), each write after FLASH.
+
+    confirmed: the operator already chose this by running the uninstall, so no FLASH prompt.
 
     Restore works on a printer Valve Oil was uninstalled from, from the THR firmware backups or ~/update: the boot
     rescue unit it needs while the write is unfinished is removed again once the THR is verified."""
@@ -739,12 +741,13 @@ def run_thr_firmware(*, paths, reporter, action, input_stream=None, environ=None
     reporter.line(("Restore QIDI's stock THR firmware" if restore else "Install Valve Oil's THR firmware")
                   + ". Klipper and the touchscreen stop for about a minute; the printer can't move or heat until they "
                   "start again.")
-    if input_stream is None:
-        raise ThrFirmwareError("thr-firmware needs an interactive terminal to confirm.")
-    reporter.emit_prompt(question=f"Type {CONFIRMATION} to continue", instruction="Anything else cancels.")
-    if input_stream.readline().strip() != CONFIRMATION:
-        reporter.line("Cancelled. THR firmware was not changed.")
-        return 1
+    if not confirmed:
+        if input_stream is None:
+            raise ThrFirmwareError("thr-firmware needs an interactive terminal to confirm.")
+        reporter.emit_prompt(question=f"Type {CONFIRMATION} to continue", instruction="Anything else cancels.")
+        if input_stream.readline().strip() != CONFIRMATION:
+            reporter.line("Cancelled. THR firmware was not changed.")
+            return 1
     seams = dict(environ=env, input_stream=input_stream, run=run, urlopen=urlopen, sleep=sleep, clock=clock)
     outcome = flash_thr_firmware(paths=paths, reporter=reporter, restore=restore, **seams)
     if outcome == FLASHED and existing_installation(paths, manifest):
