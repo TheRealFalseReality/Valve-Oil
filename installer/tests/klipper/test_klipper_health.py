@@ -618,3 +618,89 @@ class CommandStallTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _check_fd_activity():
+    """The reactor's wait, as the main thread sits in it while the loop is idle."""
+    return sys._getframe()
+
+
+def render_macro():
+    """A stand-in for whatever holds the main loop."""
+    return sys._getframe()
+
+
+class LoopReactor:
+    def __init__(self, last):
+        self._recent_eventtime = last
+
+    def monotonic(self):
+        return 0.
+
+
+class LoopBlockWatcherTest(unittest.TestCase):
+    """A field Max 4's X/Y motors slipped right after Klipper's main loop was held for 0.71 s by the G-code reader,
+    which let the motion queue run dry (issue #454; 26.11.29.1, 2026-11-30). Klipper's "Reactor busy" line named only
+    the callback, so the main thread's stack is sampled during a block and logged with it."""
+
+    def watcher(self, last=10.):
+        self.reactor = LoopReactor(last)
+        self.frame = render_macro()
+        self.logged = []
+        return klipper_health.LoopBlockWatcher(
+            self.reactor, 1, frames=lambda: {1: self.frame}, log=self.logged.append)
+
+    def run_block(self, watcher, start, end, step=0.02, frame=None):
+        now = start
+        while now < end - 1e-9:
+            if frame is not None:
+                self.frame = frame
+            watcher.check(now)
+            now += step
+
+    def test_a_long_block_is_logged_with_the_stack_it_spent_its_time_in(self) -> None:
+        watcher = self.watcher()
+        self.run_block(watcher, 10.02, 10.72)
+        self.assertEqual(self.logged, [])
+        self.reactor._recent_eventtime = 10.72
+        watcher.check(10.73)
+        self.assertEqual(len(self.logged), 1)
+        message = self.logged[0]
+        self.assertIn("blocked for 0.72 s", message)
+        self.assertIn("100% in test_klipper_health.py:", message)
+        self.assertIn(" render_macro < ", message)
+
+    def test_short_blocks_and_idle_waits_are_not_logged(self) -> None:
+        watcher = self.watcher()
+        self.run_block(watcher, 10.02, 10.3)
+        self.reactor._recent_eventtime = 10.3
+        watcher.check(10.31)
+        # A sleep of up to a second between timers, with the loop's last pass still at its start.
+        self.run_block(watcher, 10.32, 11.3, frame=_check_fd_activity())
+        self.reactor._recent_eventtime = 11.3
+        watcher.check(11.31)
+        self.assertEqual(self.logged, [])
+
+    def test_a_block_that_ends_in_a_sleep_ends_at_its_last_busy_sample(self) -> None:
+        watcher = self.watcher()
+        self.run_block(watcher, 10.02, 10.5)
+        self.run_block(watcher, 10.5, 11.2, frame=_check_fd_activity())
+        self.reactor._recent_eventtime = 11.2
+        watcher.check(11.21)
+        self.assertEqual(len(self.logged), 1)
+        self.assertIn("blocked for at least 0.48 s", self.logged[0])
+
+    def test_reports_are_rate_limited_and_count_the_rest(self) -> None:
+        watcher = self.watcher()
+        for start in (10., 12., 14., 30.):
+            self.reactor._recent_eventtime = start
+            self.frame = render_macro()
+            self.run_block(watcher, start + 0.02, start + 0.62)
+            self.reactor._recent_eventtime = start + 0.62
+            watcher.check(start + 0.63)
+        self.assertEqual(len(self.logged), 2)
+        self.assertIn("(2 more since the last report)", self.logged[1])
+
+    def test_a_klipper_that_does_not_note_its_loop_passes_is_not_watched(self) -> None:
+        self.assertFalse(klipper_health.LoopBlockWatcher.supported(Reactor()))
+        self.assertTrue(klipper_health.LoopBlockWatcher.supported(LoopReactor(1.)))
