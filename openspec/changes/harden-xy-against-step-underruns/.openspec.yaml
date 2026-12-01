@@ -1,0 +1,3 @@
+schema: spec-driven
+# Draft: findings and candidate fixes only. Remove once spec deltas are added.
+skip_specs: true
