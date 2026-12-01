@@ -273,6 +273,7 @@
 
 /* A card title that folds the card. */
 .card-fold { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; padding: 0; margin: 0; font: inherit; color: inherit; cursor: pointer; }
+.card-fold > svg:not(.chev) { color: var(--accent-ink); }
 .card-fold .chev { color: var(--ink-3); transition: transform .15s; }
 .card-fold .chev.open { transform: rotate(90deg); }
 .card-fold:hover .chev { color: var(--ink); }

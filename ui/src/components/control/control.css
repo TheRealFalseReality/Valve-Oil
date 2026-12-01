@@ -6,6 +6,11 @@
   cursor: pointer;
 }
 .vo-range:disabled { opacity: 0.45; cursor: not-allowed; }
+/* The slider's pointer handling (Slider in common.tsx): the input only draws and takes the keyboard, and the box around it
+   takes the pointer, leaving upright finger moves to scroll the page. */
+.vo-range-hit { touch-action: pan-y; cursor: pointer; }
+.vo-range-hit.disabled { cursor: not-allowed; }
+.vo-range-hit > .vo-range { display: block; pointer-events: none; }
 .vo-range::-webkit-slider-runnable-track {
   height: 6px;
   border-radius: 99px;

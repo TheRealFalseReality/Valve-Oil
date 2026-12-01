@@ -1,5 +1,5 @@
 name: Bug report
-description: Something went wrong installing, updating, printing, or in Fluidd.
+description: Something went wrong installing, updating, printing, or in Valve Oil UI or Fluidd.
 title: "[Bug]: "
 labels: ["bug"]
 body:
@@ -61,6 +61,7 @@ body:
         - Filament change during a print
         - Pause, resume, or cancel
         - End of print
+        - Valve Oil UI
         - Fluidd
         - Touchscreen
         - Klipper won't start or shuts down
@@ -84,7 +85,7 @@ body:
     id: what_happened
     attributes:
       label: What happened?
-      description: Describe what the printer, installer, or Fluidd did, step by step, and where it stopped. Include anything that moved, made noise, or looked wrong.
+      description: Describe what the printer, installer, Valve Oil UI, or Fluidd did, step by step, and where it stopped. Include anything that moved, made noise, or looked wrong.
     validations:
       required: true
 

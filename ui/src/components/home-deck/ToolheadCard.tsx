@@ -16,6 +16,7 @@ import { readLocal, saveLocal, useStored } from '../../lib/browser'
 import { t } from '../../i18n'
 import { tr } from '../../i18n/rich'
 import { JogWheel, MODES, useMode, type Mode } from './Deck'
+import { PhoneFoldTitle, usePhoneFold } from './fold'
 import './deck.css'
 
 const UNHOMED_XY_SPEED = 50
@@ -29,24 +30,31 @@ export function ToolheadCard({ className = '' }: { className?: string }) {
   const ctx = printing ? 'printing' : 'idle'
   const missing = 'XYZ'.split('').filter((a) => !homed.includes(a.toLowerCase()))
   const [free, setFree] = useMoveUnhomed(printing, missing.length === 0)
+  const fold = usePhoneFold('toolhead')
   return (
-    <section className={`card th ${className}`}>
+    <section className={`card th ${fold.open ? '' : 'folded'} ${className}`}>
       <h3 className="card-title">
-        {t('control.toolhead.title')}
-        <span className="aside flex items-center gap-1">
-          <MoreMenu />
-        </span>
+        <PhoneFoldTitle fold={fold}>{t('control.toolhead.title')}</PhoneFoldTitle>
+        {fold.open && (
+          <span className="aside flex items-center gap-1">
+            <MoreMenu />
+          </span>
+        )}
       </h3>
-      <Readout homed={homed} printing={printing} />
-      <Fold id="move" ctx={ctx} title={t('control.screen.tab_move')} icon={<Move3d size={13} />} def locked={printing && t('home.toolhead.locked_pause')} summary={free ? <span className="text-[var(--red)]">{t('home.toolhead.moving_unhomed')}</span> : <MoveSummary />}>
-        <MoveBody homed={homed} free={free} onFree={setFree} />
-      </Fold>
-      <Fold id="extrude" ctx={ctx} title={t('control.extruder.extrude')} icon={<Pipette size={13} />} def={false} locked={printing && t('home.toolhead.locked')} summary={<ExtrudeSummary />}>
-        <ExtrudeBody />
-      </Fold>
-      <Fold id="tune" ctx={ctx} title={t('home.tune.title')} icon={<SlidersHorizontal size={13} />} def={false} summary={<TuneSummary />}>
-        <TuneBody />
-      </Fold>
+      {fold.open && (
+        <>
+          <Readout homed={homed} printing={printing} />
+          <Fold id="move" ctx={ctx} title={t('control.screen.tab_move')} icon={<Move3d size={13} />} def locked={printing && t('home.toolhead.locked_pause')} summary={free ? <span className="text-[var(--red)]">{t('home.toolhead.moving_unhomed')}</span> : <MoveSummary />}>
+            <MoveBody homed={homed} free={free} onFree={setFree} />
+          </Fold>
+          <Fold id="extrude" ctx={ctx} title={t('control.extruder.extrude')} icon={<Pipette size={13} />} def={false} locked={printing && t('home.toolhead.locked')} summary={<ExtrudeSummary />}>
+            <ExtrudeBody />
+          </Fold>
+          <Fold id="tune" ctx={ctx} title={t('home.tune.title')} icon={<SlidersHorizontal size={13} />} def={false} summary={<TuneSummary />}>
+            <TuneBody />
+          </Fold>
+        </>
+      )}
     </section>
   )
 }
