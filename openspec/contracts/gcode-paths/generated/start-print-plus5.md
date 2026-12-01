@@ -761,7 +761,7 @@ Forbidden patterns:
 
 Condition: `PRE_SCRAPE=1 selects mixed-speed start wiping; omitted or zero retains fast non-start cleanup`
 
-Source: `installer/klipper/macros/filament.cfg:569-615`
+Source: `installer/klipper/macros/filament.cfg:576-622`
 
 Direct visible macro calls in branch slice:
 
