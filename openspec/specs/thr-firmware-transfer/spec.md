@@ -91,3 +91,19 @@ A rescue MUST NOT send start to a bootloader unless no session from the interrup
 #### Scenario: A bootloader answers after a restart of unknown time
 - **WHEN** a bootloader answers a rescue with no journal from this boot
 - **THEN** a bootloader that waits after a quiet session gets start only while time since boot shows its startup window must still be open, or after any window must have ended, and any other bootloader is left to jump, unless the journal shows the application erased and not yet whole again, when any build that answered gets start
+
+### Requirement: thr-firmware.sh puts QIDI's THR firmware back
+The installer bundle SHALL provide `thr-firmware.sh` with a read-only `status`, and `install` and `restore` actions that write only after the operator types `FLASH`, never inside an automatic update. `restore` SHALL write QIDI's stock THR image, from the THR firmware backups or `~/update`, with the same recovery, rescue record, and readback verification as an install, including on a printer Valve Oil was uninstalled from.
+
+#### Scenario: Restore after an uninstall
+- **WHEN** the operator runs `thr-firmware.sh restore` on a printer whose THR runs Valve Oil's firmware and confirms with `FLASH`
+- **THEN** the THR holds QIDI's stock image, verified by readback with its bootloader unchanged, and the services that were running are running again
+- **AND** where Valve Oil isn't installed, its boot rescue unit, generator, and catch are removed
+
+#### Scenario: No copy of QIDI's image
+- **WHEN** neither the THR firmware backups nor `~/update` hold QIDI's stock THR image
+- **THEN** `restore` stops before stopping a service or writing to the THR
+
+#### Scenario: A restore that didn't finish
+- **WHEN** a restore is interrupted after the THR was erased
+- **THEN** the next boot, or the next `thr-firmware.sh install` or `restore`, finishes it as a restore before anything else

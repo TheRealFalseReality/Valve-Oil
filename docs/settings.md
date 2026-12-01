@@ -77,6 +77,7 @@ Fluidd's Settings page has a **Valve Oil** section, and Valve Oil UI an [Updates
 | [`~/valve-oil/auto-update.sh --run`](install.md#automatic-updates) | Runs the update check now. It installs only with automatic updates on. |
 | [`~/valve-oil/box-firmware.sh status`, `install`, `restore`, `rescue`](firmware.md#qidi-box-firmware) | Shows, flashes, or restores QIDI's firmware on each USB Box. |
 | [`~/valve-oil/mainboard-firmware.sh status`, `install`, `restore`, `rescue`](firmware.md#mainboard-closed-loop-reply-fix) | Shows, flashes, or restores QIDI's firmware on the mainboard. |
+| [`~/valve-oil/thr-firmware.sh status`, `install`, `restore`](firmware.md#toolhead-accelerometer-fix) | Shows, flashes, or restores QIDI's firmware on the toolhead board (THR). |
 
 See [Installing, updating, and uninstalling](install.md) for the dry run and the OS optimizations.
 
