@@ -2,7 +2,7 @@
 
 A field Max 4 slipped X and Y on 2026-11-30 after Klipper's main loop was blocked for 0.71 s (the same mechanism as issue #454). Klipper used about 54% of a core for the whole print, against 13% before it, so every busy moment started from a high baseline. The print's QIDI Studio overhang fan setting sent 33,978 `M106` commands, and each one cost about 70 µs on a Mac (an estimated 0.7 ms on the printer). That is mostly Klipper re-parsing the two extended commands the macro emits with Python's `shlex`, plus the blank lines it renders. Every print move also pays for a Valve Oil per-move hook that computes the bed mesh Z it doesn't need, for a mesh QIDI's config never fades, and for speed-only `G1 F` lines that build a move the toolhead then drops.
 
-None of this alone explains a 0.71 s block (PR #458 logs the stacks of the next one). Lowering the per-command cost lowers the baseline every block starts from, and the same research found two per-layer console messages and a gap in the cancel cooldown worth fixing with it.
+None of this alone explains a 0.71 s block (PR #458 logs the stacks of the next one), and the slip a block causes belongs to change `harden-xy-against-step-underruns`. Lowering the per-command cost lowers the baseline every block starts from, and the same research found two per-layer console messages and a gap in the cancel cooldown worth fixing with it.
 
 ## What Changes
 

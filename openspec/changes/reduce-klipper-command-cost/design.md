@@ -36,6 +36,7 @@ The `M106` rows overlap. With the Python path the macro rows only matter for com
 
 **Non-Goals:**
 - Finding the 0.71 s block. PR #458's stack logging does that.
+- Keeping a stall from slipping X and Y (step lead, underrun detection, garbage collection during motion). Change `harden-xy-against-step-underruns` covers those. This change only lowers the load every stall starts from.
 - Motion planning and step generation, which the field log suggests are most of the 54%, but which were not measured.
 - `SET_GCODE_VARIABLE`'s own parsing cost (`ast.literal_eval`, `json.dumps`, the dict copy). After this change no hot command emits it.
 
