@@ -10,6 +10,7 @@ import { createStore, useStore } from '../../lib/store'
 import { t } from '../../i18n'
 import { tr } from '../../i18n/rich'
 import { confirmAndSaveConfig } from '../save-config'
+import { useUiSetting } from '../settings/fluidd'
 
 // Klipper's BED_SCREWS_ADJUST helper and the client move macro aren't in the app's default subscription.
 registerObjects((n) => n === 'bed_screws' || n === 'gcode_macro _CLIENT_LINEAR_MOVE')
@@ -21,6 +22,11 @@ export const axisSpeed = (axis: string) => (axis === 'Z' ? Z_SPEED : XY_SPEED)
 const STEPS = [0.1, 1, 10, 25, 50, 100]
 // A long Z jog with the bed under the nozzle is the easiest crash to make, so Z steps stop at 25 mm.
 export const Z_STEP_MAX = 25
+
+/** The sign of the Z move behind the upper Z buttons: Z+ (bed down) unless "Invert Z control" is on, which makes it Z− (bed up). */
+export function useZUp(): 1 | -1 {
+  return useUiSetting('general.axis.z.inverted')[0] ? -1 : 1
+}
 
 // Kept for the session, so switching tabs doesn't reset them.
 const prefs = createStore({ step: 10, eLength: 10, eSpeed: 5, gcodeCoords: false })
@@ -64,9 +70,15 @@ export function ToolheadCard() {
   const steppersOn = useSteppersOn()
   const clientMacro = useClientMacro()
   const { step } = usePrefs()
-  const move = (axis: 'X' | 'Y' | 'Z', dir: 1 | -1, Icon: typeof ArrowUp, text: string, label = text) => (
-    <Jog label={label} text={text} icon={<Icon size={18} />} disabled={printing || !homed.includes(axis.toLowerCase())} onClick={() => jogAxis(axis, dir * (axis === 'Z' ? Math.min(step, Z_STEP_MAX) : step), axisSpeed(axis), clientMacro)} />
+  const zUp = useZUp()
+  const move = (axis: 'X' | 'Y' | 'Z', dir: 1 | -1, Icon: typeof ArrowUp, text: string, label = text, sub?: string) => (
+    <Jog label={label} text={text} sub={sub} icon={<Icon size={18} />} disabled={printing || !homed.includes(axis.toLowerCase())} onClick={() => jogAxis(axis, dir * (axis === 'Z' ? Math.min(step, Z_STEP_MAX) : step), axisSpeed(axis), clientMacro)} />
   )
+  // Z+ moves the bed down and Z− moves it up; the buttons say which, whichever way "Invert Z control" puts them.
+  const zJog = (dir: 1 | -1, Icon: typeof ArrowUp) =>
+    dir > 0
+      ? move('Z', 1, Icon, t('control.toolhead.bed_down'), t('control.toolhead.z_up'), 'Z+' /* i18n-ignore: an axis name */)
+      : move('Z', -1, Icon, t('control.toolhead.bed_up'), t('control.toolhead.z_down'), 'Z−' /* i18n-ignore: an axis name */)
   const home = (label: string, text: string, command: string) => <Jog label={label} text={text} icon={<House size={17} />} home disabled={printing} onClick={() => send(command)} />
   const missing = 'XYZ'.split('').filter((a) => !homed.includes(a.toLowerCase()))
   return (
@@ -88,10 +100,10 @@ export function ToolheadCard() {
             {move('Y', -1, ArrowDown, 'Y−')}
             <span />
           </div>
-          <div className="grid grid-rows-3 gap-1.5" role="group" aria-label={t('control.toolhead.move_z')}>
-            {move('Z', 1, ArrowUp, 'Z+', t('control.toolhead.z_up'))}
+          <div className="jog-z grid grid-rows-3 gap-1.5" role="group" aria-label={t('control.toolhead.move_z')}>
+            {zJog(zUp, ArrowUp)}
             {home(t('control.toolhead.home_z'), 'Z', 'G28 Z')}
-            {move('Z', -1, ArrowDown, 'Z−', t('control.toolhead.z_down'))}
+            {zJog(zUp === 1 ? -1 : 1, ArrowDown)}
           </div>
         </div>
         <div className="grid min-w-[220px] flex-1 content-start gap-3">
@@ -126,12 +138,13 @@ export function ToolheadCard() {
   )
 }
 
-function Jog({ label, text, icon, disabled, onClick, home }: { label: string; text: string; icon: ReactNode; disabled?: boolean; onClick: () => void; home?: boolean }) {
+function Jog({ label, text, sub, icon, disabled, onClick, home }: { label: string; text: string; sub?: string; icon: ReactNode; disabled?: boolean; onClick: () => void; home?: boolean }) {
   return (
     <button type="button" title={label} aria-label={label} disabled={disabled} onClick={onClick} className={`btn jog ${home ? 'home' : ''}`}>
       <span className="grid justify-items-center gap-0.5">
         {icon}
         <span className="ax">{text}</span>
+        {sub && <span className="ax">({sub})</span>}
       </span>
     </button>
   )
