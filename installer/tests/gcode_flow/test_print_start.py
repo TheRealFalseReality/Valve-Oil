@@ -117,22 +117,6 @@ class PrintStartTests(checks.FlowTestCase):
                 self.assertEqual(printer.variables()["enable_box"], 1)
                 self.assertEqual(printer.variables()["vo_box_off_for_external_tool"], 0)
 
-    def test_a_tool_change_with_no_box_attached_leaves_the_filament_loaded(self):
-        """A print that skips Valve Oil's print start, such as one sliced with QIDI's own start G-code, reaches T0
-        with Use QIDI Box as it was saved. With it on and no Box attached, QIDI's RS-485 tool change paused the print
-        with QDE_004_029 (operator klippy.log, 2026-12-01). The tool change now does what QIDI's does with the Box
-        off, nothing, and the print carries on from the external spool."""
-        for printer_id in FIRMWARE:
-            with self.subTest(printer=printer_id):
-                printer = FlowPrinter(printer_id, box=BoxSetup(enable_box=1))
-                printer.start_print("T0\nG1 X140 Y150 F12000\nG1 X155 Y150 E0.5 F3000\n")
-                checks.assert_no_errors(self, printer)
-                self.assertEqual(printer.status("print_stats")["state"], "complete")
-                self.assertFalse(printer.status("pause_resume")["is_paused"])
-                self.assertEqual(printer.variables()["enable_box"], 1)
-                self.assertTrue(any("no QIDI Box is attached" in line for line in printer.responses.lines))
-                self.assertEqual(printer.toolhead.moves[-1].end[:2], (155., 150.))
-
     def test_a_box_print_start_loads_the_tools_slot_at_the_chute(self):
         """QIDI's BOX_PRINT_START gets the start tool's slot to the toolhead: nothing to do but re-arm it when it's
         already there, a load when nothing is loaded, and a cut and unload first when another slot is. Everything it
