@@ -11,6 +11,7 @@ import { SpoolIcon } from './SpoolIcon'
 import { SpoolSelectionDialog } from './SpoolSelectionDialog'
 import { fmtLength, fmtWeight, slotSpools, spoolPageUrl, toSpool, type Spool } from './spoolman'
 import { t, type MessageKey } from '../../i18n'
+import { usePhoneFold } from '../home-deck/fold'
 
 // Fluidd's wording, with the page named for this UI instead of Fluidd.
 const LIVE_UPDATES: Record<SocketDiagnostic, MessageKey> = {
@@ -52,6 +53,7 @@ function SpoolmanCardBody({ className, showSlots }: { className: string; showSlo
   const spools = useMemo(() => new Map(raw.map((s) => [s.id, toSpool(s)])), [raw])
   const active = connected && activeId != null ? spools.get(activeId) : undefined
   const [open, setOpen] = useState(false)
+  const fold = usePhoneFold('spoolman')
 
   // The active spool or a slot's spool may be archived, so missing from the list; read those one by one.
   useEffect(() => {
@@ -67,6 +69,7 @@ function SpoolmanCardBody({ className, showSlots }: { className: string; showSlo
   return (
     <Card
       className={className}
+      fold={fold}
       title="Spoolman"
       icon={<Disc3 size={14} />}
       aside={

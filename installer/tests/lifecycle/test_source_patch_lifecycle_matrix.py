@@ -33,6 +33,7 @@ from installer.runtime.box_enablement import (
 from installer.runtime import auto_update, firmware_update, update_window, valve_oil_status
 from installer.runtime.board_images import load_board_manifest, pinned_board_image
 from installer.runtime.errors import InstallerError
+from installer.runtime.safety import THR_RECOVERY_MARKER
 from installer.runtime.auto_update import (
     AutoUpdateError,
     LOCK_HELD_ENV,
@@ -2212,6 +2213,29 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                     stock_source,
                 )
                 self.assertFalse(paths.restart_marker_path.exists())
+
+    def test_uninstall_stops_before_any_change_when_a_board_write_is_unverified(self):
+        # Uninstall puts QIDI's board firmware back before it changes anything else. A write it couldn't verify leaves
+        # the board's record, and the uninstall stops with the printer still installed, so the board's rescue runs
+        # with Valve Oil's tools and Klipper as the install left them.
+        printer_root, paths, _ = self._fixture("01.01.06.03")
+        self._run_install(paths)
+        cfg = printer_root / "config/printer.cfg"
+        installed = cfg.read_bytes()
+        state = paths.printer_data_root / self.manifest.state_file
+        record = paths.printer_data_root / THR_RECOVERY_MARKER
+
+        def unverified(**kwargs):
+            record.write_text("{}")
+            raise InstallerError("THR firmware is unverified.")
+
+        with mock.patch("installer.runtime.uninstall.restore_board_firmware", side_effect=unverified) as restore, \
+                self.assertRaises(InstallerError):
+            run_uninstall(paths, self.manifest, self.compatibility, PlainReporter(io.StringIO()),
+                          input_stream=io.StringIO("Y\nN\n"), urlopen=moonraker_urlopen())
+        self.assertTrue(restore.called)
+        self.assertEqual((cfg.read_bytes(), state.exists()), (installed, True))
+        self.assertFalse(paths.recovery_sentinel_path.exists())
 
     def test_uninstall_restores_stock_config_and_source(self):
         for firmware, source_variant, _ in RESTORE_CASES:

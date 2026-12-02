@@ -48,7 +48,7 @@ body:
     id: board_report
     attributes:
       label: Board firmware report
-      description: If the installer, `box-firmware.sh`, or `mainboard-firmware.sh` said a board was not changed because its bootloader or firmware is not supported yet, paste the `report.json` it named, unless the installer's link already filled it in. Leave out the `.bin` files beside it.
+      description: If the installer, `box-firmware.sh`, `mainboard-firmware.sh`, or `thr-firmware.sh` said a board was not changed because its bootloader or firmware is not supported yet, paste the `report.json` it named, unless the installer's link already filled it in. Leave out the `.bin` files beside it.
       render: json
     validations:
       required: false

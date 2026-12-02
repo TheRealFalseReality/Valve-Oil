@@ -42,6 +42,7 @@ ALLOWED_FILES = [
     "installer/release/auto-update.sh",
     "installer/release/box-firmware.sh",
     "installer/release/mainboard-firmware.sh",
+    "installer/release/thr-firmware.sh",
     "installer/release/addons.sh",
     "scripts/flash_thr_firmware.py",
     "scripts/thr_bootloaders.py",
@@ -133,6 +134,7 @@ def main(argv: list[str] | None = None) -> int:
     shutil.copy2(REPO_ROOT / "installer/release/auto-update.sh", bundle_root / "auto-update.sh")
     shutil.copy2(REPO_ROOT / "installer/release/box-firmware.sh", bundle_root / "box-firmware.sh")
     shutil.copy2(REPO_ROOT / "installer/release/mainboard-firmware.sh", bundle_root / "mainboard-firmware.sh")
+    shutil.copy2(REPO_ROOT / "installer/release/thr-firmware.sh", bundle_root / "thr-firmware.sh")
     shutil.copy2(REPO_ROOT / "installer/release/addons.sh", bundle_root / "addons.sh")
     ignore = shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo")
     for directory in ALLOWED_DIRECTORIES:

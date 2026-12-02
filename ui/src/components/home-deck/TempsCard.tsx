@@ -13,6 +13,7 @@ import { prettyName } from '../../lib/format'
 import { TempActions } from './Deck'
 import { TempHistoryDialog, type ChartGroup, type ChartSeries } from './TempHistory'
 import { heaterTrend, sensorPlace, type Trend } from './temp-trend'
+import { PhoneFoldTitle, usePhoneFold } from './fold'
 import { t } from '../../i18n'
 import './deck.css'
 
@@ -65,65 +66,74 @@ export function TempsCard({ className = '' }: { className?: string }) {
   const heaters = usePrinter((s) => heaterObjects(s.objects))
   const groups = useSensorGroups()
   const [chart, setChart] = useState<{ picked: string | null } | null>(null)
+  const fold = usePhoneFold('temps')
   const series: ChartSeries[] = [
     ...heaters.map((obj, i) => ({ obj, label: heaterLabel(obj), color: `var(--series-${(i % HEATER_COLORS) + 1})`, heater: true })),
     ...groups.flatMap((g) => g.sensors.map((s) => ({ obj: s.obj, label: s.label, color: s.color, heater: false, group: s.group }))),
   ]
   const chartGroups: ChartGroup[] = groups.map((g) => ({ label: g.label, note: g.humidity != null ? t('home.temps.humidity_note', { pct: g.humidity }) : undefined }))
   return (
-    <section className={`card tc ${className}`}>
+    <section className={`card tc ${fold.open ? '' : 'folded'} ${className}`}>
       <h3 className="card-title">
-        <Flame size={14} /> {t('control.screen.tab_temps')}
-        <span className="aside flex gap-1.5">
-          <TempActions />
-          <button type="button" className="btn btn-sm px-2! py-0.5! text-[11.5px]" onClick={() => setChart({ picked: null })}>
-            <ChartLine size={12} /> {t('home.temps.chart')}
-          </button>
-        </span>
+        <PhoneFoldTitle fold={fold}>
+          <Flame size={14} /> {t('control.screen.tab_temps')}
+        </PhoneFoldTitle>
+        {fold.open && (
+          <span className="aside flex gap-1.5">
+            <TempActions />
+            <button type="button" className="btn btn-sm px-2! py-0.5! text-[11.5px]" onClick={() => setChart({ picked: null })}>
+              <ChartLine size={12} /> {t('home.temps.chart')}
+            </button>
+          </span>
+        )}
       </h3>
-      <table className="tc-tab">
-        <thead>
-          <tr>
-            <th className="c-sw" aria-hidden />
-            <th className="l">{t('home.temps.col_heater')}</th>
-            <th className="c-now">{t('home.temps.col_now')}</th>
-            <th className="c-tg">{t('home.temps.col_target')}</th>
-            <th className="tc-pw">{t('home.temps.power')}</th>
-            <th className="tc-trend">{t('home.temps.col_trend')}</th>
-            <th className="tc-hist">{t('common.time.minutes', { m: SPARK_SECONDS / 60 })}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {series
-            .filter((x) => x.heater)
-            .map((x) => (
-              <HeaterRow key={x.obj} obj={x.obj} label={x.label} color={x.color} onChart={() => setChart({ picked: x.obj })} />
-            ))}
-        </tbody>
-      </table>
-      {groups.length > 0 && (
-        <div
-          className={`tc-groups ${groups.length === 1 ? 'solo' : groups.length <= 3 ? 'row' : ''}`}
-          // On a wide enough card, up to three groups share one row, the printer's wider for its longer names.
-          style={{ '--tc-cols': groups.map((g) => (g.box == null ? 'minmax(0, 1.45fr)' : 'minmax(0, 1fr)')).join(' ') } as React.CSSProperties}
-        >
-          {groups.map((g) => (
-            <div key={g.label} className="tc-group">
-              <h4>{g.label}</h4>
-              <div className="rows">
-                {g.sensors.map((s) => (
-                  <SensorRow key={s.obj} obj={s.obj} label={s.label} />
+      {fold.open && (
+        <>
+          <table className="tc-tab">
+            <thead>
+              <tr>
+                <th className="c-sw" aria-hidden />
+                <th className="l">{t('home.temps.col_heater')}</th>
+                <th className="c-now">{t('home.temps.col_now')}</th>
+                <th className="c-tg">{t('home.temps.col_target')}</th>
+                <th className="tc-pw">{t('home.temps.power')}</th>
+                <th className="tc-trend">{t('home.temps.col_trend')}</th>
+                <th className="tc-hist">{t('common.time.minutes', { m: SPARK_SECONDS / 60 })}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {series
+                .filter((x) => x.heater)
+                .map((x) => (
+                  <HeaterRow key={x.obj} obj={x.obj} label={x.label} color={x.color} onChart={() => setChart({ picked: x.obj })} />
                 ))}
-                {g.humidity != null && (
-                  <div className="tc-sensor">
-                    <span className="k">{t('home.temps.humidity')}</span>
-                    <span className="num v">{g.humidity}%</span>
+            </tbody>
+          </table>
+          {groups.length > 0 && (
+            <div
+              className={`tc-groups ${groups.length === 1 ? 'solo' : groups.length <= 3 ? 'row' : ''}`}
+              // On a wide enough card, up to three groups share one row, the printer's wider for its longer names.
+              style={{ '--tc-cols': groups.map((g) => (g.box == null ? 'minmax(0, 1.45fr)' : 'minmax(0, 1fr)')).join(' ') } as React.CSSProperties}
+            >
+              {groups.map((g) => (
+                <div key={g.label} className="tc-group">
+                  <h4>{g.label}</h4>
+                  <div className="rows">
+                    {g.sensors.map((s) => (
+                      <SensorRow key={s.obj} obj={s.obj} label={s.label} />
+                    ))}
+                    {g.humidity != null && (
+                      <div className="tc-sensor">
+                        <span className="k">{t('home.temps.humidity')}</span>
+                        <span className="num v">{g.humidity}%</span>
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
+          )}
+        </>
       )}
       {chart && <TempHistoryDialog series={series} groups={chartGroups} picked={chart.picked} onClose={() => setChart(null)} />}
     </section>

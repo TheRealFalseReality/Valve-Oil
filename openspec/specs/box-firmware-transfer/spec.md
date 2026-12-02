@@ -13,7 +13,7 @@ The Box and mainboard transfer tools SHALL refuse serial access unless the opera
 - **THEN** the tool fails before opening the board's serial port
 
 ### Requirement: Only the board scripts and installs reach the transfer tools
-`box-firmware.sh`, `mainboard-firmware.sh`, and the board step of an install, update, or firmware update, including one an automatic update runs, SHALL be the only callers of the transfer tools. An install, `--yes`, and automatic updates MUST reach the tools only through that step and only to install the image pinned for the printer's target firmware.
+`box-firmware.sh`, `mainboard-firmware.sh`, `thr-firmware.sh`, and the board step of an install, update, or firmware update, including one an automatic update runs, SHALL be the only callers of the transfer tools. An install, `--yes`, and automatic updates MUST reach the tools only through that step and only to install the image pinned for the printer's target firmware.
 
 #### Scenario: Automatic update
 - **WHEN** an automatic update installs a release or finds a board that is not on its pinned image
