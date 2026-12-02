@@ -290,8 +290,13 @@ Valve Oil's macros SHALL keep external-spool runout policy independent from vend
 - **AND** the start tool change and the rest of the print take their external-spool paths
 - **AND** a tool mapped to a connected Box slot, or any tool on a printer without the USB Box stack, keeps the Box start
 
+#### Scenario: Use QIDI Box on with no Box attached prints from the external spool
+- **WHEN** a print starts with the Box enabled and no Box attached, by the Box-availability definition
+- **THEN** print start turns the Box off, records that print start turned it off, says that no Box is attached, and prepares the external spool without `BOX_PRINT_START`
+- **AND** the start tool change and the rest of the print take their external-spool paths
+
 #### Scenario: The Box returns after an external-spool tool print
-- **WHEN** print start turned the Box off for a tool on no connected Box
+- **WHEN** print start turned the Box off for a tool on no connected Box, or for a print with no Box attached
 - **THEN** normal slicer end G-code turns the Box back on
 - **AND** a later print start whose tool is on a connected Box slot turns it back on when an interruption skipped the end
 - **AND** any client that sets whether to use the Box in the meantime keeps its choice
@@ -784,15 +789,20 @@ When the USB Box hub sensor detects filament, the toolhead filament sensor does 
 - **THEN** the vendor command runs unchanged, except that an unload with nothing past the hub does not run, as above, and an unload of stranded filament during a print does not run and the console says to resume or cancel the print first
 
 ### Requirement: QIDI Box tool change only during a print
-Valve Oil's configuration SHALL run the vendor tool change, `T_MANAGER` as called by `T0`–`T15`, only while a print is running or paused. Otherwise it SHALL move nothing and the console SHALL say how to load a slot instead. During a print, a vendor tool-change step that raises an error instead of failing SHALL pause the tool-change flow on that step and pause the print, as a failed step does, unless Klipper has shut down.
+Valve Oil's configuration SHALL run the vendor tool change, `T_MANAGER` as called by `T0`–`T15`, only while a print is running or paused and a Box is attached. Otherwise it SHALL move nothing. During a print, a vendor tool-change step that raises an error instead of failing SHALL pause the tool-change flow on that step and pause the print, as a failed step does, unless Klipper has shut down.
 
 #### Scenario: Tool change outside a print
 - **WHEN** `T<n>` or `T_MANAGER T=<n>` runs with no print running or paused
 - **THEN** no vendor Box flow starts, no heater target changes, and the console names the tool and says to use the QIDI Box card's Load or `LOAD_FILAMENT_CONTROL SLOT=<n>`
 
 #### Scenario: Tool change during a print
-- **WHEN** `T<n>` runs while a print is running or paused
+- **WHEN** `T<n>` runs while a print is running or paused with a Box attached
 - **THEN** the vendor tool change runs unchanged
+
+#### Scenario: Tool change during a print with no Box attached
+- **WHEN** `T<n>` runs while a print is running or paused with no Box attached, such as a print whose start G-code skips Valve Oil's print start
+- **THEN** no vendor Box flow starts, nothing moves, and the print carries on from the external spool
+- **AND** when the Box is enabled, the console names the tool and says no Box is attached
 
 #### Scenario: A tool-change step raises during a print
 - **WHEN** a step of the vendor tool change raises an error during a print, such as `Communication timeout during homing` from a Box motor move, and Klipper has not shut down
