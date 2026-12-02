@@ -193,7 +193,9 @@ class LookAheadQueue:
         # Check if enough moves have been queued to reach the target flush time.
         return self.junction_flush <= 0.
 
-BUFFER_TIME_HIGH = 1.0
+# Valve Oil: 2.5 s of planned moves (upstream 1.0 s), so motion_queuing's
+# step generation lead (BGFLUSH_SG_*) has moves to generate steps from.
+BUFFER_TIME_HIGH = 2.5
 BUFFER_TIME_START = 0.250
 PRIMING_CMD_TIME = 0.100
 
