@@ -11,7 +11,7 @@ Contract: `openspec/contracts/gcode-paths/cooling.path.json`
 
 Condition: `any fan command; the exhaust fan is P3`
 
-Source: `installer/klipper/macros/cooling.cfg:14-45`
+Source: `installer/klipper/macros/cooling.cfg:15-38`
 
 Direct visible macro calls in branch slice:
 
@@ -20,8 +20,7 @@ Direct visible macro calls in branch slice:
 Ordered invariants:
 
 - `{% if p == 3 and printer["fan_generic chamber_circulation_fan"] is defined %}`
-- `printer.vo_chamber_exhaust_guard.stopped`
-- `SET_FAN_SPEED FAN=chamber_circulation_fan SPEED={speed}`
+- `_VO_EXHAUST_FAN SPEED={speed}`
 
 Forbidden patterns:
 

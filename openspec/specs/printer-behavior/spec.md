@@ -209,13 +209,19 @@ Valve Oil's print start SHALL accept a chamber startup minimum independently of 
 
 #### Scenario: Exhaust turned off before the chamber heater check fails
 - **WHEN** the exhaust fan is on while the chamber heater has a positive target
-- **AND** the chamber either falls back to within 1 °C below the lower edge of the chamber heater check's hysteresis band after reaching the band, starts accruing heater-check error, or goes half the check's gain time without the required gain while approaching its target
+- **AND** the chamber either accrues half the heater check's maximum error, stays below the line 1 °C above the lower edge of the check's hysteresis band for 10 readings in a row after holding at or above it for 10 readings in a row, or goes half the check's gain time without the required gain while approaching its target
 - **THEN** the exhaust fan is turned off before the check can stop the printer, and the console warns with the chamber temperature and target
-- **AND** during a print, later `M106 P3` requests above zero leave the fan off while the chamber heater has a positive target, until no print is running or paused
 - **AND** the chamber heater target and the heater check are unchanged
+
+#### Scenario: Print file can't turn the exhaust back on
+- **WHEN** the exhaust fan was turned off this way during a print
+- **AND** `M106 P3` above zero comes from the print file, or a macro it ran, while the chamber heater has a positive target
+- **THEN** the fan stays off and the console says the console, Fluidd, Valve Oil UI, or the touchscreen can still turn it on, until no print is running or paused
+- **AND** `M106 P3` from anywhere else sets the fan, and the exhaust fan is turned off again if the chamber falls behind
 
 #### Scenario: Chamber keeping up leaves the exhaust on
 - **WHEN** the exhaust fan is on and the chamber stays within the band or keeps gaining at the heater check's required rate
+- **AND** single readings wander across the band's edge or the line above it
 - **THEN** the exhaust fan is left at its requested speed
 
 #### Scenario: Exhaust speed changes without a repeated warning

@@ -19,8 +19,7 @@
       },
       "must_include_order": [
         "{% if p == 3 and printer[\"fan_generic chamber_circulation_fan\"] is defined %}",
-        "printer.vo_chamber_exhaust_guard.stopped",
-        "SET_FAN_SPEED FAN=chamber_circulation_fan SPEED={speed}"
+        "_VO_EXHAUST_FAN SPEED={speed}"
       ],
       "must_not_include": [
         "SET_HEATER_TEMPERATURE",
