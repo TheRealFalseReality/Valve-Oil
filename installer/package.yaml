@@ -325,6 +325,12 @@ install:
     - id: print_guard
       source: "klipper/extras/print_guard.py"
       destination: "klippy/extras/vo_print_guard.py"
+    - id: part_fan
+      source: "klipper/extras/part_fan.py"
+      destination: "klippy/extras/vo_part_fan.py"
+    - id: bed_mesh_fade
+      source: "klipper/extras/bed_mesh_fade.py"
+      destination: "klippy/extras/vo_bed_mesh_fade.py"
     - id: box_circulation
       source: "klipper/extras/box_circulation.py"
       destination: "klippy/extras/vo_box_circulation.py"

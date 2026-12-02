@@ -40,6 +40,18 @@ SAVE_VARIABLE VARIABLE=vo_start_bed_mesh_profile VALUE='""'
 
 This works with files you've already sliced. The console says which one the start is using. The profile must exist, or Klipper stops the print start.
 
+## Bed mesh fade
+
+The bed mesh follows the bed in full up to 1 mm and fades out by 10 mm. Above 10 mm the toolhead moves flat, at the mesh's average height, and Klipper no longer splits each move along the mesh, which took time on every move of a print. QIDI's configuration applied the mesh at every height. This is Klipper's own `fade_start` and `fade_end`.
+
+Set the height with `vo_bed_mesh_fade_end`, or **Bed mesh fade height** in Valve Oil UI's [Settings → Printer](valve-oil-ui.md#printer-settings). It takes effect when Klipper next restarts. `0` applies the mesh at every height again:
+
+```gcode
+SAVE_VARIABLE VARIABLE=vo_bed_mesh_fade_end VALUE=0
+```
+
+Heights above `0` and below `5` count as `5`. Klipper refuses to load a mesh with a point further from Z0 than the fade distance, and a print start's mesh would fail. A `fade_start`, `fade_end`, or `fade_target` set in `printer.cfg`'s `[bed_mesh]` leaves the fade as `printer.cfg` has it, and the setting isn't used.
+
 ## Minimum chamber temperature
 
 Needs OrcaSlicer 2.4.2 or later with this project's start G-code.
@@ -107,7 +119,7 @@ When you stop or cancel a print from Fluidd, the touchscreen, or the console (`C
 
 A cancel never homes. It moves only the axes Klipper has homed, so if X and Y aren't homed the toolhead stays where it is, and if Z isn't homed the bed stays put and the toolhead goes to the chute at its current height, which can take the nozzle across the top of the print. A print resumed after a power loss counts as homed, so cancelling it drops the bed and parks at the chute too. QIDI's park on the Plus 5 and Smart 5 skipped its lift after a power-loss resume and left the nozzle sitting on the print.
 
-If a new print starts while the nozzle cools, or you turn the part fan off or change its speed, the fan is left as the print or you set it.
+If a new print starts while the nozzle cools, or you turn the part fan off or change its speed, from the console or with a fan slider in Fluidd or Valve Oil UI, the fan is left as the print or you set it.
 
 Cancelling from Fluidd or Valve Oil UI while print start meshes the bed ends the mesh before its next probe touch, within a few seconds, and the cancel then parks as above. The mesh used to run to its last point first, minutes on a large mesh, with the nozzle still touching down on the bed. Heating in print start already stopped at once. `CANCEL_PRINT` typed in the console still waits for the command running to finish.
 

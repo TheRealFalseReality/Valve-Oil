@@ -96,6 +96,7 @@ class ExtruderStepper:
             raise gcmd.error("Unable to infer active extruder stepper")
         extruder.extruder_stepper.cmd_SET_PRESSURE_ADVANCE(gcmd)
     def cmd_SET_PRESSURE_ADVANCE(self, gcmd):
+        before = (self.pressure_advance, self.pressure_advance_smooth_time)
         pressure_advance = gcmd.get_float('ADVANCE', self.pressure_advance,
                                           minval=0.)
         smooth_time = gcmd.get_float('SMOOTH_TIME',
@@ -105,6 +106,15 @@ class ExtruderStepper:
         msg = ("pressure_advance: %.6f\n"
                "pressure_advance_smooth_time: %.6f"
                % (pressure_advance, smooth_time))
+        params = gcmd.get_command_parameters()
+        if (pressure_advance, smooth_time) == before and (
+                'ADVANCE' in params or 'SMOOTH_TIME' in params):
+            # Valve Oil: slicers send the same values at every layer; only
+            # a change, or a request for the values, is logged and shown.
+            # A new log file still starts with them.
+            self.printer.set_rollover_info(
+                self.name, "%s: %s" % (self.name, msg), log=False)
+            return
         self.printer.set_rollover_info(self.name, "%s: %s" % (self.name, msg))
         gcmd.respond_info(msg, log=False)
     cmd_SET_E_ROTATION_DISTANCE_help = "Set extruder rotation distance"

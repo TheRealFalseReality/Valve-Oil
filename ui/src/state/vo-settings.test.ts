@@ -29,10 +29,10 @@ describe('Valve Oil settings', () => {
 
   it('leaves out settings the printer has no use for', () => {
     const shown = (c: VoSettingContext) => VO_SETTINGS.filter((s) => !s.when || s.when(c)).map((s) => s.name)
-    const max4 = shown({ closedLoop: true, box: true, objects: ['vo_pause_timeout', 'vo_box_spool_roll', 'vo_box_humidity', 'vo_box_circulation', 'vo_resonance_sweep', 'vo_box_link_monitor'] })
+    const max4 = shown({ closedLoop: true, box: true, objects: ['vo_pause_timeout', 'vo_bed_mesh_fade', 'vo_box_spool_roll', 'vo_box_humidity', 'vo_box_circulation', 'vo_resonance_sweep', 'vo_box_link_monitor'] })
     expect(max4).toHaveLength(VO_SETTINGS.length)
-    const plus5NoBox = shown({ closedLoop: false, box: false, objects: ['vo_pause_timeout', 'vo_resonance_sweep'] })
-    expect(plus5NoBox).toEqual(['vo_start_bed_mesh_profile', 'vo_staggered_start_heating', 'vo_staggered_start_heating_dwell_seconds', 'vo_pause_timeout_hours', 'vo_resonance_sweep'])
+    const plus5NoBox = shown({ closedLoop: false, box: false, objects: ['vo_pause_timeout', 'vo_bed_mesh_fade', 'vo_resonance_sweep'] })
+    expect(plus5NoBox).toEqual(['vo_start_bed_mesh_profile', 'vo_staggered_start_heating', 'vo_staggered_start_heating_dwell_seconds', 'vo_pause_timeout_hours', 'vo_bed_mesh_fade_end', 'vo_resonance_sweep'])
   })
 
   it('covers every saved setting in docs/settings.md', async () => {

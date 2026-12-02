@@ -11,7 +11,7 @@ Contract: `openspec/contracts/gcode-paths/cooling.path.json`
 
 Condition: `any fan command; the exhaust fan is P3`
 
-Source: `installer/klipper/macros/cooling.cfg:14-45`
+Source: `installer/klipper/macros/cooling.cfg:22-46`
 
 Direct visible macro calls in branch slice:
 

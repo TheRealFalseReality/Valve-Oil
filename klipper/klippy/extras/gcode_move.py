@@ -36,6 +36,10 @@ class GCodeMove:
         self.extrude_factor = 1.
         # G-Code state
         self.saved_states = {}
+        # Valve Oil: G-code's position and the toolhead's commanded position
+        # after the last G0/G1 moved, for a G0/G1 that only sets the speed.
+        self.toolhead = self.exclude_object = None
+        self.sent_position = self.sent_toolhead_position = None
         self.move_transform = self.move_with_transform = None
         self.position_with_transform = (lambda: [0., 0., 0., 0.])
         # Register callbacks
@@ -57,6 +61,9 @@ class GCodeMove:
                                        self._handle_homing_home_axes)
     def _handle_ready(self):
         self.is_printer_ready = True
+        self.toolhead = self.printer.lookup_object('toolhead')
+        self.exclude_object = self.printer.lookup_object('exclude_object',
+                                                         None)
         if self.move_transform is None:
             toolhead = self.printer.lookup_object('toolhead')
             self.move_with_transform = toolhead.move
@@ -117,6 +124,10 @@ class GCodeMove:
             'speed_2': self.speed, 'speed_factor_2': self.speed_factor,
         }
     def reset_last_position(self):
+        # Valve Oil: the next G0/G1 goes through the transforms even if it
+        # only sets the speed; one may apply something it picked up here,
+        # as z_thermal_adjust does a temperature change.
+        self.sent_position = None
         if self.is_printer_ready:
             self.last_position = self.position_with_transform()
     def _update_extra_axes(self):
@@ -138,9 +149,11 @@ class GCodeMove:
     def cmd_G1(self, gcmd):
         # Move
         params = gcmd.get_command_parameters()
+        moves = False
         try:
             for axis, pos in self.axis_map.items():
                 if axis in params:
+                    moves = True
                     v = float(params[axis])
                     absolute_coord = self.absolute_coord
                     if axis == 'E':
@@ -162,7 +175,35 @@ class GCodeMove:
         except ValueError as e:
             raise gcmd.error("Unable to parse move '%s'"
                              % (gcmd.get_commandline(),))
-        self.move_with_transform(self.last_position, self.speed)
+        toolhead = self.toolhead
+        if toolhead is None:
+            self.move_with_transform(self.last_position, self.speed)
+            return
+        exclude_object = self.exclude_object
+        if (not moves and self.last_position == self.sent_position
+                and toolhead.commanded_pos == self.sent_toolhead_position
+                and not getattr(toolhead, 'e_enable', False)
+                and (exclude_object is None
+                     or exclude_object.next_transform is None)):
+            # Valve Oil: with nothing moved since this sent the last move,
+            # a G0/G1 without an axis would queue a move of no length, which
+            # the toolhead drops. QIDI's small-extrusion accumulator
+            # (e_enable) resets on one, so it still gets it. Once a part is
+            # cancelled, exclude_object enters or leaves it on any move and
+            # sets its retract compensation from it, so it gets every one
+            # until the next print.
+            return
+        position = self.last_position
+        self.move_with_transform(position, self.speed)
+        if (getattr(toolhead, 'e_enable', False)
+                or self.last_position is not position):
+            # QIDI's accumulator can drop a small extrusion's whole move,
+            # leaving the toolhead short of G-code's position. A position
+            # reset while the move waited for queue space has to count too.
+            self.sent_position = self.sent_toolhead_position = None
+            return
+        self.sent_position = list(self.last_position)
+        self.sent_toolhead_position = list(toolhead.commanded_pos)
     # G-Code coordinate manipulation
     def cmd_G20(self, gcmd):
         # Set units to inches
