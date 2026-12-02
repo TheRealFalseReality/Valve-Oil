@@ -33,6 +33,8 @@ Excluded runtime files follow the other stock snapshots: `MCU_ID.cfg`, `box.cfg`
 | `config/printer.cfg` | `60eec08dfe75e557ed80783f8f8f6d47a883761c23958e56c552f41eed7eddc9` |
 | `config/timelapse.cfg` | `0b03d0eda33af280e32278e07c8a722e2b39c8a41be315ca390ed3492ac17b89` |
 
+See [the Q2 stock macro integration map](PORTING.md) for source locations and installer integration gaps.
+
 ## Work remaining before installer admission
 
 Follow [community-printers.md](../../../docs/community-printers.md). This is a preparation checklist, not an installation procedure.
