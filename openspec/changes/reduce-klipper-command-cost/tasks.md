@@ -1,6 +1,6 @@
 ## 1. Confirm before building
 
-- [ ] 1.1 Find what sets `TIMELAPSE_TAKE_FRAME`'s `verbose` back to `True` at runtime on a printer where `timelapse.cfg` has it `False`, and where that setting is saved. From the sources it is Moonraker's timelapse component with `gcode_verbose: true` in its database (design.md, Per-layer messages); read the field printer's `timelapse` database entry to confirm. Test Max 4 (2026-12-01): the `timelapse` namespace holds only `{"config": {"enabled": true}}`, the macro's `verbose` is `false`, and Moonraker's component defaults `gcode_verbose` to `False`. So `True` is a value an operator saved (Fluidd's timelapse settings write it to that namespace), not a default. Only the field printer's database can confirm it.
+- [x] 1.1 Find what sets `TIMELAPSE_TAKE_FRAME`'s `verbose` back to `True` at runtime on a printer where `timelapse.cfg` has it `False`, and where that setting is saved. Checked on the test Max 4 (2026-12-02). Fluidd's **Verbose Gcode** timelapse switch saves `gcode_verbose` in Moonraker's database (`timelapse` namespace, `config.gcode_verbose`). Moonraker's timelapse component doesn't send it to Klipper when it changes, since `gcode_verbose` isn't among the settings that run `_SET_TIMELAPSE_SETUP` on a change. It sends every timelapse setting, `VERBOSE` included, each time Klipper becomes ready. A saved `true` therefore sets the macro's `verbose` to `True` after every Klipper restart. Before the switch was turned on, the database held no `gcode_verbose` and Moonraker's default is `False`, so verbose is on only where an operator turned it on.
 - [x] 1.2 List every Valve Oil caller that sets the part fan while a cancel cooldown can be active, the Box wipe hold first, and write down today's outcome for each.
 - [x] 1.3 Check `bed_mesh`, `exclude_object` with Box `drops_moves`, `_ChuteExit`, and `prime_handoff` for anything that depends on seeing speed-only `G1` moves.
 - [x] 1.4 Run `/tmp/macro_overhead/bench.py` on an idle printer to replace the 10× estimate with a measured factor. Measured instead on the test Max 4 with live commands and Klipper's batch mode: about 75–100× (design.md, after the cost table).
@@ -32,7 +32,7 @@
 ## 6. Per-layer messages
 
 - [x] 6.1 `SET_PRESSURE_ADVANCE` replies and logs only on a change or a bare query, in Valve Oil's `extruder.py` and as a guarded patch of QIDI's.
-- [ ] 6.2 Set the timelapse verbose setting from 1.1 to off once, only while it holds the default. Not done. Per 1.1, verbose is only on where an operator turned it on, so there is no default to correct; this task should be dropped unless the field printer shows otherwise.
+- [x] 6.2 Dropped. 1.1 found that verbose is on only where an operator turned on Fluidd's **Verbose Gcode** switch, so there is no default to correct. Turning it off is the operator's choice.
 
 ## 7. Validation and release
 

@@ -13,7 +13,7 @@ None of this alone explains a 0.71 s block (PR #458 logs the stacks of the next 
 - A `G1` with only `F` sets the speed without queuing a move when the toolhead is where G-code last put it.
 - The Box chute-exit move hook checks Y before it asks the bed mesh for a position.
 - The bed mesh fades out by 10 mm, as a saved setting operators can turn off.
-- `SET_PRESSURE_ADVANCE` replies and logs only when it changes a value or is asked for the values. The disabled timelapse's per-layer message stays off.
+- `SET_PRESSURE_ADVANCE` replies and logs only when it changes a value or is asked for the values. The disabled timelapse's per-layer message stays off unless an operator turns on Fluidd's **Verbose Gcode** switch.
 
 ## Capabilities
 
@@ -33,5 +33,4 @@ None.
 - `installer/klipper/extras/klipper_fixes.py`: guarded patches of the same functions in QIDI's Klipper.
 - `installer/klipper/extras/box_flow_recovery.py` (`_ChuteExit`).
 - A bed mesh fade setting, its module code, and Settings → Printer in Valve Oil UI.
-- The timelapse verbose setting Moonraker pushes to Klipper.
 - `docs/settings.md`, `docs/under-the-hood.md`, `CHANGELOG.md`, and the G-code flow and Klipper module tests.
