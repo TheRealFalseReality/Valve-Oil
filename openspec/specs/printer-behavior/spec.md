@@ -789,20 +789,15 @@ When the USB Box hub sensor detects filament, the toolhead filament sensor does 
 - **THEN** the vendor command runs unchanged, except that an unload with nothing past the hub does not run, as above, and an unload of stranded filament during a print does not run and the console says to resume or cancel the print first
 
 ### Requirement: QIDI Box tool change only during a print
-Valve Oil's configuration SHALL run the vendor tool change, `T_MANAGER` as called by `T0`–`T15`, only while a print is running or paused and a Box is attached. Otherwise it SHALL move nothing. During a print, a vendor tool-change step that raises an error instead of failing SHALL pause the tool-change flow on that step and pause the print, as a failed step does, unless Klipper has shut down.
+Valve Oil's configuration SHALL run the vendor tool change, `T_MANAGER` as called by `T0`–`T15`, only while a print is running or paused. Otherwise it SHALL move nothing and the console SHALL say how to load a slot instead. During a print, a vendor tool-change step that raises an error instead of failing SHALL pause the tool-change flow on that step and pause the print, as a failed step does, unless Klipper has shut down.
 
 #### Scenario: Tool change outside a print
 - **WHEN** `T<n>` or `T_MANAGER T=<n>` runs with no print running or paused
 - **THEN** no vendor Box flow starts, no heater target changes, and the console names the tool and says to use the QIDI Box card's Load or `LOAD_FILAMENT_CONTROL SLOT=<n>`
 
 #### Scenario: Tool change during a print
-- **WHEN** `T<n>` runs while a print is running or paused with a Box attached
+- **WHEN** `T<n>` runs while a print is running or paused
 - **THEN** the vendor tool change runs unchanged
-
-#### Scenario: Tool change during a print with no Box attached
-- **WHEN** `T<n>` runs while a print is running or paused with no Box attached, such as a print whose start G-code skips Valve Oil's print start
-- **THEN** no vendor Box flow starts, nothing moves, and the print carries on from the external spool
-- **AND** when the Box is enabled, the console names the tool and says no Box is attached
 
 #### Scenario: A tool-change step raises during a print
 - **WHEN** a step of the vendor tool change raises an error during a print, such as `Communication timeout during homing` from a Box motor move, and Klipper has not shut down

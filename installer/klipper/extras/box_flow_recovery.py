@@ -37,12 +37,6 @@
 # print. T_MANAGER now runs only while a print is running or paused; otherwise
 # it says to load the slot instead.
 #
-# Tool changes with no Box attached: QIDI's T_MANAGER reads only saved
-# enable_box. With it 1 and no Box attached, 01.01.07.02 takes its RS-485
-# tool change, which pauses the print with QDE_004_029. During a print with
-# no Box attached, by vo_macro_status's rule, T_MANAGER now does what QIDI's
-# does with the Box off, which is nothing, and says so when enable_box is 1.
-#
 # Relative positioning left over from an earlier command, such as G91 from a
 # script that stopped with an error before its G90, sent QIDI's flows'
 # absolute moves off the bed: MOVE_TO_TRASH, which sets no G90, failed with "Move out
@@ -1395,26 +1389,8 @@ class BoxFlowRecovery:
             self._locked.discard(current)
 
     # ------------------------------------------------------------ tool change
-    def _box_attached(self):
-        """vo_macro_status's box_available; True without that module, which
-        runs QIDI's tool change as before."""
-        status = self.printer.lookup_object("vo_macro_status", None)
-        if status is None:
-            return True
-        return status.box_available(self.reactor.monotonic())
-
     def cmd_T_MANAGER(self, gcmd):
         if self._print_state() in ("printing", "paused"):
-            if not self._box_attached():
-                save_vars = self.printer.lookup_object("save_variables", None)
-                variables = getattr(save_vars, "allVariables", None) or {}
-                if variables.get("enable_box") == 1:
-                    message = ("T%s: no QIDI Box is attached, so the print "
-                               "carries on from the external spool."
-                               % (gcmd.get("T", ""),))
-                    logging.info("vo_box_flow_recovery: %s", message)
-                    gcmd.respond_info(message)
-                return None
             try:
                 self._start_moving("_tool_change")
                 with self._fan_scope():
