@@ -32,8 +32,10 @@
 
 /* The jog pad's buttons: thumb-sized squares. */
 .jog { width: 52px; height: 52px; padding: 0 !important; display: grid; place-items: center; border-radius: 12px; line-height: 1; }
-.jog .ax { font-size: 10px; font-weight: 700; color: var(--ink-3); }
+.jog .ax { white-space: nowrap; font-size: 10px; font-weight: 700; color: var(--ink-3); }
 .jog.home { color: var(--accent-ink); }
+/* The Z buttons say which way the bed moves, so they widen to fit the words. */
+.jog-z .jog { width: 100%; min-width: 52px; padding: 0 8px !important; }
 @media (min-width: 640px) {
   .jog { width: 58px; height: 58px; }
 }
