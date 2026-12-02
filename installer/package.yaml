@@ -346,6 +346,9 @@ install:
     - id: cold_cut
       source: "klipper/extras/cold_cut.py"
       destination: "klippy/extras/vo_cold_cut.py"
+    - id: clear_nozzle
+      source: "klipper/extras/clear_nozzle.py"
+      destination: "klippy/extras/vo_clear_nozzle.py"
     - id: box485_monitor
       source: "klipper/extras/box485_monitor.py"
       destination: "klippy/extras/vo_box485_monitor.py"
@@ -920,10 +923,10 @@ system_optimizations:
     service_worker: /home/qidi/fluidd/sw.js
   # The project's Fluidd fork release; the bundle builder downloads and verifies it.
   fluidd_build:
-    version: v1.37.7-vo-be0bd96
-    url: https://github.com/thelegendtubaguy/fluidd/releases/download/v1.37.7-vo-be0bd96/fluidd.zip
+    version: v1.37.7-vo-2fe69e9
+    url: https://github.com/thelegendtubaguy/fluidd/releases/download/v1.37.7-vo-2fe69e9/fluidd.zip
     archive: system/fluidd.zip
-    sha256: 19adf69b165d7fee68d37b8520a73730b23a26fcb1d1048dbf43de12cda8f78f
+    sha256: ac09cae9e5cbbd367b1ba3cd004094d2bbe3d095d510725e50dcab4d6ce19200
   # Valve Oil UI; the bundle builder builds it from source and adds the archive's sha256 to the bundled manifest.
   valve_oil_ui:
     source: ui

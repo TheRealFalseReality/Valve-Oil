@@ -137,6 +137,12 @@ SAVE_VARIABLE VARIABLE=vo_pause_timeout_hours VALUE=24
 
 It applies from the next pause.
 
+When a paused print's time runs out, or the printer has sat idle for 12 hours with no print paused, QIDI's idle timeout turns the heaters and the part fan off. The console now says `Nothing has run for 12 hours, so the heaters and the part fan are off.`, with the hours it waited, and `klippy.log` records it. QIDI's message, `Pause Timeout: Turn off heaters`, read as if a print had been paused even when the printer was just idle.
+
+## Cleaning the nozzle outside a print
+
+QIDI's `CLEAR_NOZZLE` heats the nozzle, purges at the chute, and wipes it, and leaves the nozzle at 140 °C for the print start or bed calibration that called it. Run on its own, from Fluidd's macros or the console, it now turns the nozzle heater off when it ends, or when it stops with an error, and the console says so. Inside a print, print start, or calibration it keeps QIDI's 140 °C. Before, the nozzle stayed at 140 °C until something turned it off or the 12-hour idle timeout did.
+
 ## Z offset
 
 Your Z offset, including adjustments made on the touchscreen during a print, is kept through the start's homing, leveling, and mesh. Cancelling a print during its start no longer wipes the saved offset to `0`; the console shows `Z offset not saved` instead.

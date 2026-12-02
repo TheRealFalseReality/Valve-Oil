@@ -619,6 +619,11 @@ class VelocityLimitTest(unittest.TestCase):
 
 pause_timeout = load_extra("pause_timeout")
 
+# printer.cfg's [idle_timeout] G-code on every supported printer, as rendered.
+QIDI_IDLE_GCODE = ("    M118 Pause Timeout: Turn off heaters \n    #PRINT_END\n    M106 S0\n"
+                   "    M104 S0\n    M140 S0\n    M141 S0\n    DISABLE_BOX_HEATER\n"
+                   "    _KM_IDLE_TIMEOUT")
+
 
 class PauseTimeoutTest(unittest.TestCase):
     """A paused print's idle timeout is vo_pause_timeout_hours, 72 by
@@ -631,6 +636,7 @@ class PauseTimeoutTest(unittest.TestCase):
             handlers = {}
             callbacks = []
             timeout = 43200.
+            idle_script = QIDI_IDLE_GCODE
             resuming_seen = []
             resume_fails = False
 
@@ -690,6 +696,8 @@ class PauseTimeoutTest(unittest.TestCase):
                 sim.messages.append(message)
 
         class IdleTimeout:
+            idle_gcode = types.SimpleNamespace(render=lambda: sim.idle_script)
+
             @property
             def idle_timeout(self):
                 return sim.timeout
@@ -722,6 +730,7 @@ class PauseTimeoutTest(unittest.TestCase):
         sim.resume = lambda: commands["RESUME"](None)
         sim.status = lambda: module.get_status(0.)
         sim.idle = idle
+        sim.idle_gcode = lambda: objects["idle_timeout"].idle_gcode.render()
         sim.pause_resume = pause_resume
         self.assertIsNot(commands["PAUSE"], vendor_pause)
         self.assertIsNot(commands["RESUME"], vendor_resume)
@@ -782,6 +791,98 @@ class PauseTimeoutTest(unittest.TestCase):
         sim = self.printer()
         sim.idle()
         self.assertEqual((sim.ran, sim.messages), ([], []))
+
+    def test_idle_gcode_says_how_long_nothing_ran_instead_of_pause_timeout(self) -> None:
+        sim = self.printer()
+        with self.assertLogs(level="INFO"):
+            script = sim.idle_gcode()
+        self.assertNotIn("Pause Timeout", script)
+        self.assertIn("M118 Nothing has run for 12 hours", script)
+        self.assertEqual(script.split("\n")[1:], QIDI_IDLE_GCODE.split("\n")[1:])
+        sim.pause()
+        self.assertIn("for 72 hours", sim.idle_gcode())
+
+    def test_idle_gcode_without_qidis_message_is_left_alone(self) -> None:
+        sim = self.printer()
+        sim.idle_script = "M104 S0\nM140 S0"
+        self.assertEqual(sim.idle_gcode(), "M104 S0\nM140 S0")
+
+
+clear_nozzle = load_extra("clear_nozzle")
+
+
+class ClearNozzleTest(unittest.TestCase):
+    """QIDI's CLEAR_NOZZLE leaves the nozzle at 140 °C. Run on its own it
+    now ends with the nozzle off; in a print, print start, or calibration the
+    140 °C stays for what follows."""
+
+    def run_clear_nozzle(self, *, main="ready", printing=False, paused=False,
+                         fails=False, registered=True):
+        ran = []
+
+        def vendor(gcmd):
+            ran.append("QIDI CLEAR_NOZZLE")
+            if fails:
+                raise RuntimeError("Must home axis first")
+
+        commands = {"CLEAR_NOZZLE": vendor} if registered else {}
+        handlers = {}
+
+        class Gcode:
+            gcode_help = {}
+
+            def register_command(self, name, handler, desc=None):
+                old = commands.pop(name, None)
+                if handler is not None:
+                    commands[name] = handler
+                return old
+
+            def run_script_from_command(self, script):
+                ran.append(script)
+
+            def respond_info(self, message):
+                ran.append("info")
+
+        objects = {
+            "gcode": Gcode(),
+            "virtual_sdcard": types.SimpleNamespace(is_active=lambda: printing),
+            "pause_resume": types.SimpleNamespace(is_paused=paused),
+            "print_stats_manager": types.SimpleNamespace(get_main_status=lambda: main),
+        }
+
+        class Printer:
+            def lookup_object(self, name, default=None):
+                return objects.get(name, default)
+
+            def register_event_handler(self, event, handler):
+                handlers[event] = handler
+
+        clear_nozzle.load_config(types.SimpleNamespace(get_printer=Printer))
+        handlers["klippy:ready"]()
+        if "CLEAR_NOZZLE" in commands:
+            if fails:
+                with self.assertRaises(RuntimeError):
+                    commands["CLEAR_NOZZLE"](None)
+            else:
+                commands["CLEAR_NOZZLE"](None)
+        return ran
+
+    def test_on_its_own_it_turns_the_nozzle_off_after_qidis(self) -> None:
+        self.assertEqual(self.run_clear_nozzle(),
+                         ["QIDI CLEAR_NOZZLE", "M104 S0", "info"])
+
+    def test_on_its_own_a_failed_run_still_turns_the_nozzle_off(self) -> None:
+        self.assertEqual(self.run_clear_nozzle(fails=True),
+                         ["QIDI CLEAR_NOZZLE", "M104 S0", "info"])
+
+    def test_print_start_calibration_and_prints_keep_qidis_heat(self) -> None:
+        for state in ({"main": "print_start"}, {"main": "leveling_calibration"},
+                      {"printing": True}, {"paused": True}):
+            with self.subTest(**state):
+                self.assertEqual(self.run_clear_nozzle(**state), ["QIDI CLEAR_NOZZLE"])
+
+    def test_without_qidis_clear_nozzle_nothing_is_registered(self) -> None:
+        self.assertEqual(self.run_clear_nozzle(registered=False), [])
 
 
 update_lights = load_extra("update_lights")

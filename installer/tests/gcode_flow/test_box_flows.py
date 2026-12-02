@@ -384,6 +384,24 @@ class BoxFlowTests(checks.FlowTestCase):
                 self.assertEqual(checks.cuts(printer), 1)
                 self.assertFalse(printer.status("filament_switch_sensor filament_switch_sensor")["filament_detected"])
 
+    def test_an_external_spool_unload_over_a_box_slots_record_unloads_the_external_spool(self):
+        """Filament at the toolhead with the Box hub clear while last_load_slot still names a Box slot, as after the
+        external spool was fed by hand: QIDI's decision runs no flow and says `传感器状态错误，请先清理耗材。`
+        (operator klippy.log, issue 380, 2026-11-30). The filament can't be the Box's, so the unload records the
+        external spool and runs QIDI's external flow 7."""
+        for printer_id in FIRMWARE:
+            with self.subTest(printer=printer_id):
+                box = BoxSetup(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot="slot0", hub=None,
+                               inlets=frozenset({"slot0"}))
+                printer = self.printer(printer_id, box)
+                printer.set_filament_detected(True)
+                printer.command("UNLOAD_FILAMENT_CONTROL SLOT=16")
+                checks.assert_no_errors(self, printer)
+                self.assert_parked_off(printer)
+                self.assertEqual(checks.cuts(printer), 1)
+                self.assertEqual(printer.status("save_variables")["variables"]["last_load_slot"], EMPTY_SLOT)
+                self.assertFalse(printer.status("filament_switch_sensor filament_switch_sensor")["filament_detected"])
+
 
 if __name__ == "__main__":
     unittest.main()

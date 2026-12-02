@@ -30,6 +30,17 @@
 # filament at its inlet; anything else is refused with the reason. Whenever
 # neither QIDI nor this module would move anything, the console says why.
 #
+# The external spool's unload with a Box attached: QIDI's unload decision
+# reads the toolhead sensor, the Box hub sensor, and last_load_slot. With
+# filament at the toolhead, the hub clear, and last_load_slot still naming a
+# Box slot, as after filament from the external spool was fed by hand over a
+# Box slot's load, it runs no flow and says `传感器状态错误，请先清理耗材。`
+# ("sensor state error, clear the filament first"), so the external spool
+# could only be pulled out by hand. Filament at the toolhead with the hub
+# clear can't be the Box's, so outside a print UNLOAD_FILAMENT_CONTROL SLOT=16
+# first saves last_load_slot as slot16, the external spool, and QIDI then
+# runs its external-spool unload (heat, cut, pull back).
+#
 # Tool changes outside a print: T0-T15 call T_MANAGER, QIDI's print-time tool
 # change, whose flow cuts, unloads, and loads without heating the nozzle.
 # Outside a print, such as from Fluidd's tool buttons, it ran with the nozzle
@@ -1626,6 +1637,11 @@ class BoxFlowRecovery:
 
     def _filament_command(self, action, gcmd):
         original = self.originals[action + "_FILAMENT_CONTROL"]
+        try:
+            self._record_external_spool(action, gcmd)
+        except Exception:
+            logging.exception("vo_box_flow_recovery: external spool check "
+                              "failed")
         cold = self._cold_request(action, gcmd)
         try:
             plan = self._plan(action, gcmd)
@@ -1652,6 +1668,37 @@ class BoxFlowRecovery:
             return None
         self._retract(action, slot, detail, gcmd, original)
         return None
+
+    def _record_external_spool(self, action, gcmd):
+        """Before an unload of the external spool whose filament is at the
+        toolhead with the Box hub clear, outside a print and a running flow,
+        saves last_load_slot as the external spool when it names a Box
+        slot, so QIDI unloads the external spool instead of refusing."""
+        if action != "UNLOAD" or gcmd.get_int("SLOT", None) != 16:
+            return
+        # Recorded for QIDI's USB Box adapter only.
+        adapter = getattr(self.controller, "box_adapter", None)
+        if type(adapter).__name__ != "BoxAdapterV1":
+            return
+        tracker = self._tracker()
+        if tracker is None or self._print_state() in ("printing", "paused"):
+            return
+        if self._task() is not None and not self._flow_paused():
+            return
+        if tracker.toolhead_filament() is not True \
+                or tracker.hub_occupied() is not False:
+            return
+        last = tracker.variables().get("last_load_slot", EXTERNAL_SLOT)
+        if not last or last == EXTERNAL_SLOT:
+            return
+        message = ("Box: filament is at the toolhead and the Box hub is "
+                   "clear, so it's the external spool's, not %s's. Unloading "
+                   "the external spool." % slot_label(last))
+        logging.info("vo_box_flow_recovery: %s", message)
+        self.gcode.run_script_from_command(
+            "SAVE_VARIABLE VARIABLE=last_load_slot VALUE='\"%s\"'"
+            % EXTERNAL_SLOT)
+        gcmd.respond_info(message)
 
     def _cold_request(self, action, gcmd):
         """The cold request: "asked" for COLD=1, "default" for a Box slot's unload or eject
