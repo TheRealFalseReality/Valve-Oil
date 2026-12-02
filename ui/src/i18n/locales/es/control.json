@@ -17,6 +17,8 @@
     "move_z": "Mover Z",
     "home_xy": "Hacer home en X e Y",
     "home_z": "Hacer home en Z",
+    "bed_down": "Cama abajo",
+    "bed_up": "Cama arriba",
     "z_up": "Z+: la cama baja",
     "z_down": "Z−: la cama sube",
     "step": "Paso (mm)",

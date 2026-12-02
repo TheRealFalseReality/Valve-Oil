@@ -17,6 +17,8 @@
     "move_z": "Move Z",
     "home_xy": "Home X and Y",
     "home_z": "Home Z",
+    "bed_down": "Bed down",
+    "bed_up": "Bed up",
     "z_up": "Z+: the bed moves down",
     "z_down": "Z−: the bed moves up",
     "step": "Step (mm)",
