@@ -11,7 +11,7 @@ Contract: `openspec/contracts/gcode-paths/homing-plus5.path.json`
 
 Condition: `X, Y, and Z are homed, or Z alone before X and Y are`
 
-Source: `installer/klipper/printers/plus5/homing.cfg:99-108`
+Source: `installer/klipper/printers/plus5/homing.cfg:108-117`
 
 Direct visible macro calls in branch slice:
 
@@ -41,7 +41,7 @@ Forbidden patterns:
 
 Condition: `X and Y are homed without Z`
 
-Source: `installer/klipper/printers/plus5/homing.cfg:109-114`
+Source: `installer/klipper/printers/plus5/homing.cfg:118-123`
 
 Direct visible macro calls in branch slice:
 
@@ -66,7 +66,7 @@ Forbidden patterns:
 
 Condition: `Z alone with X and Y already homed`
 
-Source: `installer/klipper/printers/plus5/homing.cfg:125-128`
+Source: `installer/klipper/printers/plus5/homing.cfg:134-137`
 
 Direct visible macro calls in branch slice:
 
@@ -88,7 +88,7 @@ Forbidden patterns:
 
 Condition: `the end of every homing request; nothing after it can raise and leave homing acceleration set`
 
-Source: `installer/klipper/printers/plus5/homing.cfg:132-133`
+Source: `installer/klipper/printers/plus5/homing.cfg:141-142`
 
 Direct visible macro calls in branch slice:
 
@@ -106,7 +106,7 @@ Forbidden patterns:
 
 Condition: `Y homes against the frame at the lower motor current, then backs off`
 
-Source: `installer/klipper/printers/plus5/homing.cfg:19-29`
+Source: `installer/klipper/printers/plus5/homing.cfg:19-30`
 
 Direct visible macro calls in branch slice:
 
@@ -131,7 +131,7 @@ Forbidden patterns:
 
 Condition: `X homes against the frame at the lower motor current, then backs off`
 
-Source: `installer/klipper/printers/plus5/homing.cfg:34-44`
+Source: `installer/klipper/printers/plus5/homing.cfg:35-46`
 
 Direct visible macro calls in branch slice:
 
