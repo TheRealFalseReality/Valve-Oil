@@ -1471,9 +1471,10 @@ def _restore_calibration(ctx: _Run) -> None:
     if captured.get("error"):
         ctx.record["calibration_result"] = {"summary": f"Not restored: {captured['error']}.{where}"}
     else:
-        protected = {(patch.section, patch.option.lower()) for patch in ctx.manifest.patches.set_options
+        selected_patches = ctx.manifest.patches_for_firmware(ctx.target.version)
+        protected = {(patch.section, patch.option.lower()) for patch in selected_patches.set_options
                      if patch.file == "config/printer.cfg"}
-        protected |= {(patch.section, patch.option) for patch in ctx.manifest.patches.delete_sections
+        protected |= {(patch.section, patch.option) for patch in selected_patches.delete_sections
                       if patch.file == "config/printer.cfg"}
         try:
             restored = saved_calibration.restore(ctx.paths.config_root, captured, protected=protected,

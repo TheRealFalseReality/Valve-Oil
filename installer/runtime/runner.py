@@ -949,13 +949,13 @@ def _build_install_file_changes(*, paths: RuntimePaths, manifest: Manifest, patc
 
 def _active_install_patches(manifest: Manifest, detected_firmware: str):
     active = set(active_patch_entries(manifest, detected_firmware))
-    return tuple(patch for patch in manifest.patches.set_options if patch in active)
+    return tuple(patch for patch in manifest.patches_for_firmware(detected_firmware).set_options if patch in active)
 
 
 
 def _active_install_section_patches(manifest: Manifest, detected_firmware: str):
     active = set(active_patch_entries(manifest, detected_firmware))
-    return tuple(patch for patch in manifest.patches.delete_sections if patch in active)
+    return tuple(patch for patch in manifest.patches_for_firmware(detected_firmware).delete_sections if patch in active)
 
 
 

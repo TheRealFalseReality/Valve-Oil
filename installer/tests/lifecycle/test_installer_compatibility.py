@@ -11,6 +11,7 @@ from unittest import mock
 from dataclasses import replace
 from pathlib import Path
 
+from installer.runtime import klipper_cfg
 from installer.runtime.backup import requires_external_backup_manifest
 from installer.runtime.board_images import BOARD_MANIFESTS, managed_boards, pinned_board_image, validate_board_targets
 from installer.runtime.cli import resolve_runtime_paths
@@ -26,6 +27,7 @@ import yaml
 
 from installer.runtime.manifest import ManifestValidationError, load_manifest, parse_manifest
 from installer.runtime.models import (
+    AllowedPatchTarget,
     InstalledState,
     ManagedTreeState,
     PatchLedgerEntry,
@@ -35,10 +37,10 @@ from installer.runtime.errors import PathSafetyError
 from installer.runtime.path_safety import ensure_install_paths_safe
 from installer.runtime.preflight import build_install_preflight_report
 from installer.runtime.reporter import PlainReporter
-from installer.runtime.runner import run_install
+from installer.runtime.runner import build_install_plan, run_install
 from installer.runtime.source_patches import SourcePatchError, validate_source_state
 from installer.runtime.state_file import load_installed_state, write_installed_state
-from installer.runtime.uninstall import run_uninstall
+from installer.runtime.uninstall import build_uninstall_plan, run_uninstall
 from installer.tests.helpers import REPO_ROOT, build_env, copy_base_runtime, load_source, moonraker_urlopen
 
 
@@ -112,6 +114,81 @@ class InstallerCompatibilityTests(unittest.TestCase):
                 raw["printers"][0]["preflight"] = override
                 with self.assertRaises(ManifestValidationError):
                     parse_manifest(raw)
+
+    def test_printer_patch_set_uses_physical_targets_through_install_and_uninstall(self) -> None:
+        raw, original = _alternate_patch_manifest()
+        manifest = parse_manifest(raw)
+        self.assertEqual(manifest.patches_for_firmware("01.01.02.01"), self.manifest.patches)
+        with self.assertRaises(ValueError):
+            manifest.patches_for_firmware("09.09.09.09")
+        root, paths = _runtime_paths()
+        from scripts import klipper_macro_source
+        with mock.patch.object(klipper_macro_source, "load_manifest", return_value=manifest):
+            removed = klipper_macro_source.manifest_deleted_sections(root, "01.01.06.03")
+            self.assertEqual(removed, frozenset({((root / "config/alternate.cfg").resolve(),
+                                                  "gcode_macro old_test")}))
+            self.assertIn(((root / "config/alternate.cfg").resolve(), "gcode_macro old_test"),
+                          klipper_macro_source.manifest_deleted_sections(root))
+        target = root / "config/alternate.cfg"
+        target.write_text(original)
+        self.assertTrue(build_install_preflight_report(
+            paths=paths, manifest=manifest, detected_firmware="01.01.06.03").is_empty())
+        with self.assertRaises(CompatibilityValidationError):
+            validate_manifest_compatibility(manifest, self.envelope)
+        extra_targets = tuple(AllowedPatchTarget(p.file, p.section, p.option)
+                              for p in manifest.printers[0].patches.set_options
+                              + manifest.printers[0].patches.delete_sections)
+        envelope = replace(self.envelope, allowed_patch_targets=self.envelope.allowed_patch_targets + extra_targets)
+        validate_manifest_compatibility(manifest, envelope)
+        plan = build_install_plan(paths=paths, manifest=manifest, detected_firmware="01.01.06.03",
+                                  prior_state=None, backup_label="alternate")
+        self.assertEqual(len(plan.patch_results), 2)
+        self.assertTrue(all(result.file == "config/alternate.cfg" for result in plan.patch_results))
+        for change in plan.file_changes:
+            change.path.write_bytes(change.desired)
+        self.assertIn("variable_speed: 20", target.read_text())
+        self.assertNotIn("[gcode_macro OLD_TEST]", target.read_text())
+        ledger = tuple(PatchLedgerEntry(r.id, r.file, r.section, r.option, r.expected, r.desired, r.classification)
+                       for r in plan.patch_results)
+        state = _state(package_id=manifest.package.id, package_version=manifest.package.version, patch_ledger=ledger)
+        validate_patch_ledger(state, envelope)
+        undo = build_uninstall_plan(paths=paths, manifest=manifest, state=state, include_line=manifest.include_line,
+                                    backup_label="undo", managed_tree_drift=())
+        restored = next(c.desired.decode() for c in undo.file_changes if c.path == target)
+        self.assertIn("variable_speed: 10", restored)
+        self.assertIn("[gcode_macro OLD_TEST]", restored)
+        target.write_text(target.read_text().replace("variable_speed: 20", "variable_speed: 99"))
+        drifted = build_uninstall_plan(paths=paths, manifest=manifest, state=state, include_line=manifest.include_line,
+                                       backup_label="drift", managed_tree_drift=())
+        preserved = next(c.desired.decode() for c in drifted.file_changes if c.path == target)
+        self.assertIn("variable_speed: 99", preserved)
+
+    def test_printer_patch_paths_remain_guarded_and_scoped(self) -> None:
+        raw, _ = _alternate_patch_manifest()
+        manifest = parse_manifest(raw)
+        root, paths = _runtime_paths()
+        (root / "config/alternate.cfg").symlink_to(root / "config/printer.cfg")
+        with self.assertRaises(PathSafetyError):
+            ensure_install_paths_safe(paths=paths, manifest=manifest)
+        malformed = []
+        for bad in [None, {}, {"set_options": []}]:
+            changed = copy.deepcopy(raw)
+            changed["printers"][0]["patches"] = bad
+            malformed.append(changed)
+        for field, value in [("file", "config/../../outside.cfg")]:
+            changed = copy.deepcopy(raw)
+            changed["printers"][0]["patches"]["set_options"][0][field] = value
+            malformed.append(changed)
+        changed = copy.deepcopy(raw)
+        changed["printers"][0]["patches"]["set_options"][0]["variants"][0]["firmwares"] = ["01.01.02.01"]
+        malformed.append(changed)
+        changed = copy.deepcopy(raw)
+        changed["printers"][0]["patches"]["set_options"] *= 2
+        malformed.append(changed)
+        for changed in malformed:
+            with self.subTest(changed=changed["printers"][0]["patches"]):
+                with self.assertRaises(ManifestValidationError):
+                    parse_manifest(changed)
 
     def test_cumulative_envelope_matches_captured_old_profile_union(self) -> None:
         canonical = {
@@ -484,6 +561,21 @@ class InstallerCompatibilityTests(unittest.TestCase):
                 ["installer/package.yaml", "installer/klipper/macros/globals.cfg"],
             )
             self.assertEqual(envelope_path.read_bytes(), before)
+
+
+def _alternate_patch_manifest():
+    raw = yaml.safe_load((REPO_ROOT / "installer/package.yaml").read_text())
+    old = "[gcode_macro OLD_TEST]\ngcode:\n  G4 P0\n"
+    original = "[gcode_macro PORT_TEST]\nvariable_speed: 10\ngcode:\n  G4 P0\n\n" + old
+    raw["printers"][0]["patches"] = {
+        "set_options": [{"id": "port_speed", "file": "config/alternate.cfg",
+                         "section": "gcode_macro PORT_TEST", "option": "variable_speed",
+                         "variants": [{"firmwares": ["01.01.06.03"], "expected": "10", "desired": "20"}]}],
+        "delete_sections": [{"id": "port_old", "file": "config/alternate.cfg", "section": "gcode_macro OLD_TEST",
+                             "variants": [{"firmwares": ["01.01.06.03"],
+                                           "expected_normalized_sha256": klipper_cfg.normalized_section_sha256(old)}]}],
+    }
+    return raw, original
 
 
 def _state(

@@ -6,7 +6,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from installer.runtime.manifest import load_manifest
+from installer.runtime.manifest import active_patch_entries, load_manifest
+from installer.runtime.models import SectionPatchSpec
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -129,10 +130,11 @@ def manifest_deleted_sections(
 ) -> frozenset[tuple[Path, str]]:
     """Sections the installer removes, under a tree laid out like the printer's: every firmware's by default."""
     manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
+    entries = manifest.all_patch_entries() if firmware is None else active_patch_entries(manifest, firmware)
     return frozenset(
         ((root / patch.file).resolve(), patch.section.lower())
-        for patch in manifest.patches.delete_sections
-        if firmware is None or any(firmware in variant.firmwares for variant in patch.variants)
+        for patch in entries
+        if isinstance(patch, SectionPatchSpec)
     )
 
 

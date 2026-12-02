@@ -170,74 +170,7 @@ def parse_manifest(raw: Any) -> Manifest:
         extra_modules=extra_modules,
     )
 
-    patches_raw = _require_mapping(raw, "patches")
-    patch_specs: list[PatchSpec] = []
-    seen_patch_ids: set[str] = set()
-    seen_targets: set[tuple[str, str, str]] = set()
-    for item in _require_list_of_mapping(patches_raw, "set_options"):
-        patch_id = _require_str(item, "id")
-        if patch_id in seen_patch_ids:
-            raise ManifestValidationError(f"Duplicate patch id: {patch_id}")
-        seen_patch_ids.add(patch_id)
-        patch = PatchSpec(
-            id=patch_id,
-            file=_validate_relative_path(
-                _require_str(item, "file"), allowed_roots=("config",)
-            ),
-            section=_require_str(item, "section"),
-            option=_require_str(item, "option"),
-            variants=tuple(
-                PatchVariantSpec(
-                    firmwares=_require_unique_str_list(variant, "firmwares", non_empty=True),
-                    expected=_require_str(variant, "expected"),
-                    desired=_require_str(variant, "desired"),
-                    maximum=_optional_maximum(variant, patch_id),
-                )
-                for variant in _require_list_of_mapping(item, "variants")
-            ),
-            maximum=_optional_maximum(item, patch_id),
-        )
-        _validate_patch_maximum(patch)
-        if patch.target_tuple in seen_targets:
-            raise ManifestValidationError(
-                "Duplicate patch target: " + " / ".join(patch.target_tuple)
-            )
-        seen_targets.add(patch.target_tuple)
-        _validate_patch_variant_coverage(patch, firmware.supported)
-        patch_specs.append(patch)
-
-    section_patch_specs: list[SectionPatchSpec] = []
-    for item in _require_list_of_mapping(patches_raw, "delete_sections"):
-        patch_id = _require_str(item, "id")
-        if patch_id in seen_patch_ids:
-            raise ManifestValidationError(f"Duplicate patch id: {patch_id}")
-        seen_patch_ids.add(patch_id)
-        patch = SectionPatchSpec(
-            id=patch_id,
-            file=_validate_relative_path(
-                _require_str(item, "file"), allowed_roots=("config",)
-            ),
-            section=_require_str(item, "section"),
-            variants=tuple(
-                SectionPatchVariantSpec(
-                    firmwares=_require_unique_str_list(variant, "firmwares", non_empty=True),
-                    expected_normalized_sha256=_require_sha256(
-                        variant, "expected_normalized_sha256"
-                    ),
-                )
-                for variant in _require_list_of_mapping(item, "variants")
-            ),
-        )
-        if patch.target_tuple in seen_targets:
-            raise ManifestValidationError(
-                "Duplicate patch target: " + " / ".join(patch.target_tuple)
-            )
-        seen_targets.add(patch.target_tuple)
-        _validate_patch_variant_coverage(patch, firmware.supported)
-        section_patch_specs.append(patch)
-    patches = PatchSetSpec(
-        set_options=tuple(patch_specs), delete_sections=tuple(section_patch_specs)
-    )
+    patches = _parse_patches(_require_mapping(raw, "patches"), firmware.supported)
 
     postflight_raw = _require_mapping(raw, "postflight")
     if "verify_files" in postflight_raw:
@@ -281,6 +214,77 @@ def parse_manifest(raw: Any) -> Manifest:
 
 # Releases may ship without being tested on community printers (PrinterSpec.support).
 PRINTER_SUPPORT_LEVELS = ("official", "community")
+
+
+def _parse_patches(raw: dict[str, Any], supported_firmwares: tuple[str, ...]) -> PatchSetSpec:
+    patch_specs: list[PatchSpec] = []
+    seen_patch_ids: set[str] = set()
+    seen_targets: set[tuple[str, str, str]] = set()
+    for item in _require_list_of_mapping(raw, "set_options"):
+        patch_id = _require_str(item, "id")
+        if patch_id in seen_patch_ids:
+            raise ManifestValidationError(f"Duplicate patch id: {patch_id}")
+        seen_patch_ids.add(patch_id)
+        patch = PatchSpec(
+            id=patch_id,
+            file=_validate_relative_path(
+                _require_str(item, "file"), allowed_roots=("config",)
+            ),
+            section=_require_str(item, "section"),
+            option=_require_str(item, "option"),
+            variants=tuple(
+                PatchVariantSpec(
+                    firmwares=_require_unique_str_list(variant, "firmwares", non_empty=True),
+                    expected=_require_str(variant, "expected"),
+                    desired=_require_str(variant, "desired"),
+                    maximum=_optional_maximum(variant, patch_id),
+                )
+                for variant in _require_list_of_mapping(item, "variants")
+            ),
+            maximum=_optional_maximum(item, patch_id),
+        )
+        _validate_patch_maximum(patch)
+        if patch.target_tuple in seen_targets:
+            raise ManifestValidationError(
+                "Duplicate patch target: " + " / ".join(patch.target_tuple)
+            )
+        seen_targets.add(patch.target_tuple)
+        _validate_patch_variant_coverage(patch, supported_firmwares)
+        patch_specs.append(patch)
+
+    section_patch_specs: list[SectionPatchSpec] = []
+    for item in _require_list_of_mapping(raw, "delete_sections"):
+        patch_id = _require_str(item, "id")
+        if patch_id in seen_patch_ids:
+            raise ManifestValidationError(f"Duplicate patch id: {patch_id}")
+        seen_patch_ids.add(patch_id)
+        patch = SectionPatchSpec(
+            id=patch_id,
+            file=_validate_relative_path(
+                _require_str(item, "file"), allowed_roots=("config",)
+            ),
+            section=_require_str(item, "section"),
+            variants=tuple(
+                SectionPatchVariantSpec(
+                    firmwares=_require_unique_str_list(variant, "firmwares", non_empty=True),
+                    expected_normalized_sha256=_require_sha256(
+                        variant, "expected_normalized_sha256"
+                    ),
+                )
+                for variant in _require_list_of_mapping(item, "variants")
+            ),
+        )
+        if patch.target_tuple in seen_targets:
+            raise ManifestValidationError(
+                "Duplicate patch target: " + " / ".join(patch.target_tuple)
+            )
+        seen_targets.add(patch.target_tuple)
+        _validate_patch_variant_coverage(patch, supported_firmwares)
+        section_patch_specs.append(patch)
+    return PatchSetSpec(
+        set_options=tuple(patch_specs), delete_sections=tuple(section_patch_specs)
+    )
+
 
 
 def _parse_preflight(raw: dict[str, Any]) -> PreflightSpec:
@@ -361,6 +365,7 @@ def _parse_printers(raw: dict[str, Any]) -> tuple[PrinterSpec, ...]:
                                              target_firmware),
             support=support,
             preflight=_parse_preflight(_require_mapping(item, "preflight")) if "preflight" in item else None,
+            patches=_parse_patches(_require_mapping(item, "patches"), firmware) if "patches" in item else None,
         )
         ids.add(printer.id)
         prefixes.add(printer.soc_file_prefix)
@@ -981,9 +986,10 @@ def patch_applies_to_firmware(patch: PatchSpec | SectionPatchSpec, firmware_vers
 
 
 def active_patch_entries(manifest: Manifest, firmware_version: str):
+    patch_set = manifest.patches_for_firmware(firmware_version)
     return tuple(
         patch
-        for patch in (*manifest.patches.set_options, *manifest.patches.delete_sections)
+        for patch in (*patch_set.set_options, *patch_set.delete_sections)
         if patch_applies_to_firmware(patch, firmware_version)
     )
 

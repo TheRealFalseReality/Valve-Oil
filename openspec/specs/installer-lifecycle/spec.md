@@ -21,6 +21,13 @@ The installer SHALL identify the printer from its detected supported firmware, s
 - **AND** other printers retain the shared checks unless they declare their own set
 - **AND** alternate paths receive the same containment and symlink safety checks, while guarded patch validation remains active
 
+#### Scenario: A printer declares its complete guarded patch set
+- **WHEN** a supported printer declares its own option and section patches
+- **THEN** its firmware uses that complete set instead of the shared patch set, retaining firmware-scoped expected values and section hashes
+- **AND** preflight, planning, backup reservation, mutation and the state ledger use those explicit physical file and section targets
+- **AND** every declared target receives the existing containment, symlink and cumulative uninstall-envelope checks
+- **AND** uninstall uses the recorded targets and preserves user-modified values, while printers without a patch set retain the shared targets
+
 #### Scenario: Firmware naming another printer is refused
 - **WHEN** the firmware manifest's SOC file name does not carry the model prefix of a printer that lists the detected firmware under its key
 - **THEN** the firmware is treated as unsupported

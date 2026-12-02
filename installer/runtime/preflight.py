@@ -249,7 +249,7 @@ def estimate_install_free_bytes(
     )
     patch_writes = sum(
         safety.file_size(paths.printer_data_root / patch.file)
-        for patch in (*manifest.patches.set_options, *manifest.patches.delete_sections)
+        for patch in manifest.all_patch_entries()
     )
     source_writes = sum(
         max(
@@ -311,7 +311,7 @@ def _install_rollup_paths(*, paths: RuntimePaths, manifest: Manifest) -> set[Pat
     rollup.update(paths.managed_klipper_root / patch.destination for patch in manifest.install.source_patches)
     rollup.update(
         paths.printer_data_root / patch.file
-        for patch in (*manifest.patches.set_options, *manifest.patches.delete_sections)
+        for patch in manifest.all_patch_entries()
     )
     managed_tree_root = paths.printer_data_root / manifest.managed_tree.destination
     if managed_tree_root.exists():

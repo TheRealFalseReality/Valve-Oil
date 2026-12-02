@@ -52,3 +52,5 @@ After that, add the Q2 profile, dependency/rename coverage, both slicer packs an
 ## Preparation progress
 
 The optional `printers[].preflight` set now replaces shared file/section/line checks for that printer's firmware. Omission keeps the shared defaults. The paths use the same containment and symlink guards; patch validation is separate and unchanged. No Q2 printer entry or alternate checks are activated yet. Patch-target location selection and the other integration gaps above remain outstanding.
+
+The optional `printers[].patches` set now supplies a complete replacement for shared `set_options` and `delete_sections`, parsed using the same path, variant and uniqueness guards. Targets stay explicit in the existing patch format; they are not translated at write time. Selection, file safety, reserve/rollback coverage, cumulative-envelope validation and calibration protection account for the printer's targets. Uninstall continues to use the physical targets recorded in the ledger. No override is activated in the production manifest; Q2-specific guarded patches and hardware acceptance still need to be supplied.
