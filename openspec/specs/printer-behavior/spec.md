@@ -423,6 +423,22 @@ A paused print's idle timeout SHALL be the hours in the `vo_pause_timeout_hours`
 - **WHEN** the idle timeout runs out with no paused print
 - **THEN** only QIDI's idle G-code runs
 
+#### Scenario: The idle G-code's message
+- **WHEN** QIDI's idle G-code runs, paused or not
+- **THEN** its `Pause Timeout: Turn off heaters` line instead says how many hours nothing ran and that the heaters and part fan are off, and `klippy.log` records it
+- **AND** an idle G-code without QIDI's line is left as it is
+
+### Requirement: Nozzle off after CLEAR_NOZZLE outside a print
+QIDI's `CLEAR_NOZZLE` SHALL run unchanged. When it ends or fails while no print is running or paused and QIDI's main status is ready, the nozzle heater SHALL be turned off and the console SHALL say so.
+
+#### Scenario: Run on its own
+- **WHEN** `CLEAR_NOZZLE` is run from the console or a macro button with no print or calibration running
+- **THEN** after QIDI's purge and wipe the nozzle heater is off instead of at 140 °C, also when `CLEAR_NOZZLE` stops with an error
+
+#### Scenario: Print start, calibration, and prints
+- **WHEN** `CLEAR_NOZZLE` runs in a print, a paused print, QIDI's print start, or QIDI's bed calibration
+- **THEN** the nozzle stays at QIDI's 140 °C for what follows
+
 ### Requirement: A print resuming is shown
 Klipper's status SHALL report a `RESUME` as resuming for as long as it runs, however it was sent, and no longer once it ends, also when it ends with an error. While a paused print resumes, Valve Oil UI SHALL show it resuming, with the nozzle heating to its target until it reaches it and the purge and wipe after, and SHALL NOT offer **Resume** again.
 
@@ -793,6 +809,18 @@ When the USB Box hub sensor detects filament, the toolhead filament sensor does 
 #### Scenario: Prints, loaded toolheads, and unrecognized controllers are unchanged
 - **WHEN** a print is running or paused, the toolhead sensor detects filament, a vendor Box flow is running, the Box adapter is not the USB adapter, or QIDI's Box controller lacks the traced flow structure
 - **THEN** the vendor command runs unchanged, except that an unload with nothing past the hub does not run, as above, and an unload of stranded filament during a print does not run and the console says to resume or cancel the print first
+
+### Requirement: External spool unload with a QIDI Box attached
+With a USB Box attached, when the toolhead filament sensor detects filament, the Box hub sensor does not, no print is running or paused, and no vendor Box flow is running, Valve Oil's configuration SHALL make `UNLOAD_FILAMENT_CONTROL SLOT=16` unload the external spool through the vendor's external-spool unload, even when `last_load_slot` names a Box slot. Fluidd's and Valve Oil UI's Box cards SHALL offer the external spool's Unload in exactly that state.
+
+#### Scenario: The vendor still records a Box slot as loaded
+- **WHEN** the external spool is unloaded in that state and `last_load_slot` names a Box slot
+- **THEN** `last_load_slot` becomes `slot16` before the vendor's unload decision, the console says the filament is the external spool's, and the vendor's external-spool unload heats, cuts, and pulls the filament back
+
+#### Scenario: Other states are unchanged
+- **WHEN** the hub sensor detects filament or reports nothing, the toolhead sensor detects nothing, a print is running or paused, a vendor flow is running, or the Box adapter is not the USB adapter
+- **THEN** `last_load_slot` is unchanged and the vendor command runs as before
+- **AND** the Box cards offer no external spool Unload while a Box is attached
 
 ### Requirement: QIDI Box tool change only during a print
 Valve Oil's configuration SHALL run the vendor tool change, `T_MANAGER` as called by `T0`–`T15`, only while a print is running or paused. Otherwise it SHALL move nothing and the console SHALL say how to load a slot instead. During a print, a vendor tool-change step that raises an error instead of failing SHALL pause the tool-change flow on that step and pause the print, as a failed step does, unless Klipper has shut down.
