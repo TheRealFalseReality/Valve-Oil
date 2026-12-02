@@ -40,6 +40,7 @@ export const VO_SETTINGS: VoSetting[] = [
   { name: 'vo_staggered_start_heating', group: 'print', kind: 'switch', default: false, doc: 'print-start.md#staggered-heating' },
   { name: 'vo_staggered_start_heating_dwell_seconds', group: 'print', kind: 'number', default: 10, min: 0, max: 300, step: 5, digits: 0, unit: 's', needs: 'vo_staggered_start_heating', doc: 'print-start.md#staggered-heating' },
   { name: 'vo_pause_timeout_hours', group: 'print', kind: 'number', default: 72, min: 1, max: 720, step: 1, digits: 0, unit: 'h', when: has('vo_pause_timeout'), doc: 'print-start.md#long-pauses' },
+  { name: 'vo_bed_mesh_fade_end', group: 'print', kind: 'number', default: 10, min: 0, max: 100, step: 1, digits: 0, unit: 'mm', restart: true, when: has('vo_bed_mesh_fade'), doc: 'print-start.md#bed-mesh-fade' },
   { name: 'vo_keep_loaded_between_prints', group: 'print', kind: 'switch', default: true, when: (c) => c.box, doc: 'print-start.md#end-of-print-filament' },
 
   { name: 'vo_homing_guard', group: 'motion', kind: 'switch', default: true, when: (c) => c.closedLoop, doc: 'fixes.md#xy-homing-grinding-into-the-frame' },

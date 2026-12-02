@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import random
+import re
+import shlex
 import types
 import unittest
 
@@ -10,16 +13,39 @@ class SerialError(Exception):
     pass
 
 
+class GCodeCommand:
+    """Klipper's gcode.GCodeCommand, as far as the G-code fixes use it."""
+
+    def __init__(self, gcode, command, commandline, params, need_ack):
+        self._command, self._commandline, self._params, self._need_ack = command, commandline, params, need_ack
+        self.acked = False
+
+    def get_commandline(self):
+        return self._commandline
+
+    def get_command_parameters(self):
+        return self._params
+
+    def ack(self, msg=None):
+        if self._need_ack:
+            self.acked = True
+
+
 def _load():
     """Import vo_klipper_fixes with stand-ins for the Klipper modules it
     patches; the tests attach the classes they need."""
-    modules = {name: types.ModuleType(name) for name in ("mcu", "reactor", "serialhdl", "toolhead", "webhooks")}
+    modules = {name: types.ModuleType(name)
+               for name in ("mcu", "reactor", "serialhdl", "toolhead", "webhooks", "gcode")}
+    modules["gcode"].GCodeCommand = GCodeCommand
+    kinematics = modules["kinematics"] = types.ModuleType("kinematics")
+    kinematics.__path__ = []
+    kinematics.extruder = modules["kinematics.extruder"] = types.ModuleType("kinematics.extruder")
     modules["serialhdl"].error = SerialError
     modules["webhooks"].DEEP_COMPARISON_MODULES = ["multi_color_controller"]
     modules["webhooks"].SUBSCRIPTION_REFRESH_TIME = 1.
     package = modules["extras"] = types.ModuleType("extras")
     package.__path__ = []
-    for name in ("fan", "heaters", "output_pin", "probe", "stepper_enable", "tmc"):
+    for name in ("fan", "gcode_move", "heaters", "output_pin", "probe", "stepper_enable", "tmc"):
         module = modules["extras." + name] = types.ModuleType("extras." + name)
         setattr(package, name, module)
     modules["extras.heaters"].MAX_HEAT_TIME = 5.
@@ -701,6 +727,328 @@ class StatusUpdateTest(unittest.TestCase):
         self.assertEqual(wobbles, [first] * 3)
         self.assertEqual(moved["boxes"][0]["aht20_temp"], 26.43)
         self.assertEqual(slot_change["boxes"][0], {"aht20_temp": 26.43, "slots": ["PETG"]})
+
+
+
+# QIDI's GCodeDispatch.extended_r (gcode.py), which cuts the parameters at "#", "*", or ";".
+EXTENDED_R = re.compile(
+    r'^\s*(?:N[0-9]+\s*)?'
+    r'(?P<cmd>[a-zA-Z_][a-zA-Z0-9_]+)(?:\s+|$)'
+    r'(?P<args>[^#*;]*?)'
+    r'\s*(?:[#*;].*)?$')
+
+
+class Dispatch:
+    """QIDI's GCodeDispatch, as far as the G-code fixes use it."""
+    error = CommandError
+    extended_r = EXTENDED_R
+    args_r = re.compile('([A-Z_]+|[A-Z*/])')
+
+    def __init__(self, ready=True):
+        self.abort_epoch = 0
+        self.is_printer_ready = ready
+        self.gcode_handlers = {}
+        self.handled = []
+        self.errors = []
+
+    def cmd_default(self, gcmd):
+        self.handled.append(gcmd.get_commandline())
+
+    def _respond_error(self, msg):
+        self.errors.append(msg)
+
+
+def qidi_extended_params(dispatch, line):
+    """QIDI's _get_extended_params: the parameters shlex.split gives, or "error"."""
+    m = EXTENDED_R.match(line)
+    if m is None:
+        return "error"
+    args = m.group("args")
+    try:
+        return {k.upper(): v for k, v in (w.split("=", 1) for w in shlex.split(args))}
+    except ValueError:
+        return "error"
+
+
+class CommandParameterTest(unittest.TestCase):
+    """QIDI's Klipper split every extended command's parameters with shlex (about 16-20 us each on a Mac), and a
+    command a Valve Oil wrapper passed on was split twice."""
+
+    def parse(self, dispatch, line):
+        gcmd = GCodeCommand(dispatch, "SET_X", line, {}, False)
+        gcmd._vo_extended = False
+        try:
+            return dict(klipper_fixes._get_extended_params(dispatch, gcmd).get_command_parameters())
+        except CommandError:
+            return "error"
+
+    def test_parameters_split_as_shlex_splits_them(self) -> None:
+        dispatch = Dispatch()
+        alphabet = list("Aa0=._ \t\r\n\"'\\#;*\xa0\x0b")
+        rnd = random.Random(5)
+        texts = ["".join(rnd.choice(alphabet) for _ in range(rnd.randint(0, 20))) for _ in range(100000)]
+        texts += ["FAN=cooling_fan SPEED=0.5", "MACRO=X VARIABLE=v VALUE='\"PLA Basic\"'", "A=1\tB=2", "A"]
+        for text in texts:
+            line = "SET_X " + text
+            self.assertEqual(self.parse(dispatch, line), qidi_extended_params(dispatch, line), repr(line))
+
+    def test_a_command_passed_on_is_split_once(self) -> None:
+        dispatch = Dispatch()
+        gcmd = GCodeCommand(dispatch, "SET_X", "SET_X A=1", {}, False)
+        gcmd._vo_extended = False
+        klipper_fixes._get_extended_params(dispatch, gcmd)
+        gcmd._params["A"] = "wrapper's"
+        klipper_fixes._get_extended_params(dispatch, gcmd)
+        self.assertEqual(gcmd._params, {"A": "wrapper's"})
+
+
+class BlankLineTest(unittest.TestCase):
+    """A macro's blank lines each went to cmd_default, which ignores them while the printer is ready."""
+
+    def test_blank_lines_skip_cmd_default_only_while_ready_and_unacknowledged(self) -> None:
+        ran = []
+        dispatch = Dispatch()
+        dispatch.gcode_handlers["G1"] = lambda gcmd: ran.append(gcmd.get_commandline())
+        klipper_fixes._process_commands(dispatch, ["", "G1 X1", "  ", "\t", "G1 Y2"], need_ack=False)
+        self.assertEqual(ran, ["G1 X1", "G1 Y2"])
+        self.assertEqual(dispatch.handled, [])
+        klipper_fixes._process_commands(dispatch, [""], need_ack=True)
+        self.assertEqual(dispatch.handled, [""])
+        dispatch = Dispatch(ready=False)
+        klipper_fixes._process_commands(dispatch, [""], need_ack=False)
+        self.assertEqual(dispatch.handled, [""])
+
+    def test_an_abort_still_stops_the_script(self) -> None:
+        dispatch = Dispatch()
+        ran = []
+
+        def abort(gcmd):
+            ran.append(gcmd.get_commandline())
+            dispatch.abort_epoch += 1
+        dispatch.gcode_handlers["G1"] = abort
+        klipper_fixes._process_commands(dispatch, ["G1 X1", "", "G1 X2"], need_ack=False)
+        self.assertEqual(ran, ["G1 X1"])
+
+
+class SpeedOnlyMoveTest(unittest.TestCase):
+    """A G1 with only F went through every move transform to build a move of no length."""
+
+    class Toolhead:
+        e_enable = False
+
+        def __init__(self):
+            self.commanded_pos = [0., 0., 0., 0.]
+            self.moves = []
+
+        def move(self, newpos, speed):
+            if list(newpos) != self.commanded_pos:
+                self.moves.append((list(newpos), speed))
+                self.commanded_pos[:] = newpos
+
+    def gcode_move(self, exclude_object=None):
+        toolhead = self.Toolhead()
+        objects = {"toolhead": toolhead, "exclude_object": exclude_object}
+        move = types.SimpleNamespace(
+            last_position=[0., 0., 0., 0.], base_position=[0., 0., 0., 0.], absolute_coord=True,
+            absolute_extrude=True, extrude_factor=1., speed=25., speed_factor=1. / 60., _vo_toolhead=None,
+            _vo_exclude=None, _vo_sent=None,
+            printer=types.SimpleNamespace(lookup_object=lambda name, default=None: objects.get(name) or default))
+        calls = []
+
+        def move_with_transform(newpos, speed):
+            calls.append(list(newpos))
+            toolhead.move(newpos, speed)
+        move.move_with_transform = move_with_transform
+        return move, toolhead, calls
+
+    def g1(self, move, **params):
+        klipper_fixes._cmd_G1(move, GCodeCommand(None, "G1", "G1", {k: str(v) for k, v in params.items()}, False))
+
+    def test_a_speed_change_sets_the_speed_without_a_move(self) -> None:
+        move, toolhead, calls = self.gcode_move()
+        self.g1(move, X=10, F=6000)
+        self.g1(move, F=3000)
+        self.g1(move, F=1200)
+        self.g1(move, X=20)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(toolhead.moves, [([10., 0., 0., 0.], 100.), ([20., 0., 0., 0.], 20.)])
+
+    def test_it_moves_back_after_an_outside_move_or_a_position_change(self) -> None:
+        move, toolhead, calls = self.gcode_move()
+        self.g1(move, X=10, F=6000)
+        toolhead.move([30., 0., 0., 0.], 50.)
+        self.g1(move, F=3000)
+        self.assertEqual(toolhead.commanded_pos, [10., 0., 0., 0.])
+        move.last_position[3] = 5.
+        self.g1(move, F=3000)
+        self.assertEqual(toolhead.commanded_pos, [10., 0., 0., 5.])
+
+    def test_a_move_the_extruder_accumulator_held_back_is_sent_after_it_turns_off(self) -> None:
+        """QIDI's toolhead drops a whole move, XY included, whose extrusion is under e_d while SET_EXTRUDER_ENABLE is
+        on; QIDI's virtual_sdcard turns it on and off around outer walls for fuzzy skin. The G1 F after it has to
+        carry the toolhead to G-code's position, as it did."""
+        move, toolhead, calls = self.gcode_move()
+        moves = toolhead.move
+
+        def accumulating(newpos, speed):
+            if toolhead.e_enable and 0 < abs(newpos[3] - toolhead.commanded_pos[3]) < .01:
+                return
+            moves(newpos, speed)
+        move.move_with_transform = lambda newpos, speed: calls.append(list(newpos)) or accumulating(newpos, speed)
+        move.absolute_coord = False
+        self.g1(move, X=10, Y=10, E=1, F=6000)
+        toolhead.e_enable = True
+        self.g1(move, X=2, E=.005)
+        toolhead.e_enable = False
+        self.g1(move, F=3000)
+        self.assertEqual(toolhead.commanded_pos, [12., 10., 0., 1.005])
+
+    def test_the_extruder_accumulator_still_sees_every_g1(self) -> None:
+        move, toolhead, calls = self.gcode_move()
+        toolhead.e_enable = True
+        self.g1(move, X=10, F=6000)
+        self.g1(move, F=3000)
+        self.assertEqual(len(calls), 2)
+
+    def test_once_a_part_is_cancelled_exclude_object_sees_every_g1(self) -> None:
+        """exclude_object enters or leaves a cancelled part on whatever move comes next, a speed-only G1 included,
+        and sets its retract compensation from that move; skipping it changed a following travel's path and E.
+        Until a part is cancelled its transform isn't loaded."""
+        exclude_object = types.SimpleNamespace(next_transform=None)
+        move, toolhead, calls = self.gcode_move(exclude_object)
+        self.g1(move, X=10, F=6000)
+        self.g1(move, F=3000)
+        self.assertEqual(len(calls), 1)
+        exclude_object.next_transform = toolhead
+        self.g1(move, F=1200)
+        self.g1(move, F=1200)
+        self.assertEqual(len(calls), 3)
+
+
+    def test_a_speed_change_after_a_position_reset_moves(self) -> None:
+        """reset_last_position asks the transforms for the position, and one may apply what it picked up then on the
+        next move (z_thermal_adjust a temperature change); a G1 F after it has always gone through them."""
+        move, toolhead, calls = self.gcode_move()
+        self.g1(move, X=10, F=6000)
+        move.last_position = list(move.last_position)
+        self.g1(move, F=3000)
+        self.g1(move, F=3000)
+        self.assertEqual(len(calls), 2)
+
+    def test_a_speed_change_once_the_accumulator_is_on_goes_through(self) -> None:
+        """QIDI's virtual_sdcard turns SET_EXTRUDER_ENABLE on before outer walls; the accumulator resets on every G1,
+        so a G1 F after a sent move has to reach it once it's on."""
+        move, toolhead, calls = self.gcode_move()
+        self.g1(move, X=10, F=6000)
+        toolhead.e_enable = True
+        self.g1(move, F=3000)
+        self.assertEqual(len(calls), 2)
+
+    def test_a_reset_while_the_move_waited_isnt_lost(self) -> None:
+        """A move can wait for queue space, and a position reset can run meanwhile; the next G1 F has to go through
+        the transforms after it."""
+        move, toolhead, calls = self.gcode_move()
+        moved = move.move_with_transform
+
+        def waiting(newpos, speed):
+            moved(newpos, speed)
+            move.last_position = list(move.last_position)
+        move.move_with_transform = waiting
+        self.g1(move, X=10, F=6000)
+        move.move_with_transform = moved
+        self.g1(move, F=3000)
+        self.assertEqual(len(calls), 2)
+
+    def installed(self, wrap=None, loaded=True):
+        """QIDI's gcode_move with G0 and G1 registered when a section before the fix loaded it, and the fix's
+        result. Otherwise the toolhead loads gcode_move after every section, from the fixed class."""
+        class GCodeMove:
+            def cmd_G1(self, gcmd):
+                return "qidi"
+
+        label = "GCodeMove.cmd_G1"
+        saved = klipper_fixes.ORIGINALS[label]
+        self.addCleanup(klipper_fixes.ORIGINALS.__setitem__, label, saved)
+        klipper_fixes.ORIGINALS[label] = klipper_fixes.source_hash(GCodeMove.cmd_G1)
+        module = klipper_fixes.gcode_move
+        self.addCleanup(setattr, module, "GCodeMove", getattr(module, "GCodeMove", None))
+        module.GCodeMove = GCodeMove
+        move = GCodeMove()
+        handlers = {"G1": move.cmd_G1, "G0": move.cmd_G1}
+        if wrap == "other method":
+            GCodeMove.cmd_G0_other = lambda self, gcmd: "other"
+            handlers["G1"] = move.cmd_G0_other
+        elif wrap:
+            handlers[wrap] = lambda gcmd, inner=handlers[wrap]: inner(gcmd)
+
+        def register_command(cmd, func, desc=None):
+            return handlers.pop(cmd) if func is None else handlers.__setitem__(cmd, func)
+        dispatch = types.SimpleNamespace(ready_gcode_handlers=handlers, gcode_help={},
+                                         register_command=register_command)
+        objects = {"gcode_move": move, "gcode": dispatch}
+        if not loaded:
+            del objects["gcode_move"]
+            handlers.clear()
+        printer = types.SimpleNamespace(lookup_object=lambda name, default=None: objects.get(name, default))
+        applied = klipper_fixes._fix_speed_only_moves(printer)
+        if not loaded:
+            move = GCodeMove()
+            handlers.update(G1=move.cmd_G1, G0=move.cmd_G1)
+        return applied, handlers
+
+    def test_qidis_g0_and_g1_go_to_the_fix(self) -> None:
+        for loaded in (True, False):
+            with self.subTest(gcode_move_loaded_before_the_fix=loaded):
+                applied, handlers = self.installed(loaded=loaded)
+                self.assertTrue(applied)
+                for cmd in ("G0", "G1"):
+                    self.assertIs(handlers[cmd].__func__, klipper_fixes._cmd_G1)
+
+    def test_a_g1_another_module_took_isnt_counted_as_fixed(self) -> None:
+        """A wrapper calls whatever it saved; the fix can't say it is in use."""
+        applied, handlers = self.installed(wrap="other method")
+        self.assertFalse(applied)
+        with self.assertLogs(level="INFO") as logs:
+            applied, handlers = self.installed(wrap="G1")
+        self.assertFalse(applied)
+        self.assertTrue(any("G1 isn't gcode_move's own" in line for line in logs.output))
+        self.assertIs(handlers["G0"].__func__, klipper_fixes._cmd_G1)
+
+
+class PressureAdvanceTest(unittest.TestCase):
+    """Slicers send SET_PRESSURE_ADVANCE at every layer, each a klippy.log line and a console reply."""
+
+    def test_only_changes_and_requests_are_written(self) -> None:
+        applied, logged = [], []
+        stepper = types.SimpleNamespace(name="extruder", pressure_advance=0., pressure_advance_smooth_time=.04)
+
+        def set_pressure_advance(pa, smooth_time):
+            applied.append((pa, smooth_time))
+            stepper.pressure_advance, stepper.pressure_advance_smooth_time = pa, smooth_time
+        stepper._set_pressure_advance = set_pressure_advance
+        rollover = {}
+
+        def set_rollover_info(name, info, log=True):
+            rollover[name] = info
+            if log:
+                logged.append(info)
+        stepper.printer = types.SimpleNamespace(set_rollover_info=set_rollover_info)
+        replies, headers = [], []
+        # The first is the config's value: a new klippy.log still has to start with it.
+        for params in ({"ADVANCE": 0.}, {"ADVANCE": .034}, {"ADVANCE": .034}, {"SMOOTH_TIME": .04}, {},
+                       {"ADVANCE": .03}):
+            gcmd = types.SimpleNamespace(
+                replies=[], get_command_parameters=lambda params=params: params,
+                get_float=lambda name, default, minval=None, maxval=None, params=params: params.get(name, default))
+            gcmd.respond_info = lambda msg, log=True, gcmd=gcmd: gcmd.replies.append(msg)
+            klipper_fixes._cmd_SET_PRESSURE_ADVANCE(stepper, gcmd)
+            replies.append(len(gcmd.replies))
+            headers.append(rollover.get("extruder"))
+        self.assertEqual(replies, [0, 1, 0, 0, 1, 1])
+        self.assertEqual(len(applied), 6)
+        self.assertEqual(len(logged), 3)
+        self.assertEqual(headers[0], "extruder: pressure_advance: 0.000000\npressure_advance_smooth_time: 0.040000")
+        self.assertEqual(headers[-1], "extruder: pressure_advance: 0.030000\npressure_advance_smooth_time: 0.040000")
 
 
 if __name__ == "__main__":

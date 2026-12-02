@@ -15,21 +15,34 @@ CHUTE_WIPES = ("DROP_TRASH", "WIPE_NOZZLE_DROP")
 
 def part_fan_at_wipes(printer, before):
     """The part fan's speed when each chute wipe in the trace starts its own commands, and its speed at the end,
-    starting from BEFORE. The trace has a command before what it runs."""
-    speed, at_wipes, wipe = before, [], None
-    for command in printer.trace:
-        words = command.line.split()
-        if command.name == "SET_FAN_SPEED" and "FAN=cooling_fan" in words:
-            speed = float(next(w for w in words if w.startswith("SPEED=")).split("=")[1])
+    starting from BEFORE. The trace has a command before what it runs; a wipe's own commands start after the fan
+    commands Valve Oil runs ahead of them."""
+    trace = printer.trace
+    fan = printer.lookup_object("fan_generic cooling_fan")
+    index = {id(command): i for i, command in enumerate(trace)}
+    # The fan's speed after each trace entry that changed it.
+    after = {}
+    for command, speed in fan.changes:
+        if command is not None and id(command) in index:
+            after[index[id(command)]] = speed
+
+    def speed_before(position):
+        speed = before
+        for i in sorted(after):
+            if i < position:
+                speed = after[i]
+        return speed
+
+    at_wipes = []
+    for i, command in enumerate(trace):
+        if command.name not in CHUTE_WIPES:
             continue
-        if wipe is not None:
-            at_wipes.append((wipe, speed))
-            wipe = None
-        if command.name in CHUTE_WIPES:
-            wipe = command.name
-    if wipe is not None:
-        at_wipes.append((wipe, speed))
-    return at_wipes, speed
+        start = i + 1
+        while start < len(trace) and trace[start].name == "SET_FAN_SPEED" \
+                and "FAN=cooling_fan" in trace[start].line.split():
+            start += 1
+        at_wipes.append((command.name, speed_before(start)))
+    return at_wipes, speed_before(len(trace))
 
 
 def part_fan(printer):
