@@ -298,11 +298,12 @@ Valve Oil's macros SHALL keep external-spool runout policy independent from vend
 
 #### Scenario: Use QIDI Box on with no Box attached prints from the external spool
 - **WHEN** a print starts with the Box enabled and no Box attached, by the Box-availability definition
-- **THEN** print start turns the Box off, records that print start turned it off, says that no Box is attached, and prepares the external spool without `BOX_PRINT_START`
+- **THEN** print start turns the Box off, says that no Box is attached, and prepares the external spool without `BOX_PRINT_START`
+- **AND** the Box stays off after the print, and any record that print start turned it off for a tool is cleared, so neither the print end nor a later print start turns it back on
 - **AND** the start tool change and the rest of the print take their external-spool paths
 
 #### Scenario: The Box returns after an external-spool tool print
-- **WHEN** print start turned the Box off for a tool on no connected Box, or for a print with no Box attached
+- **WHEN** print start turned the Box off for a tool on no connected Box
 - **THEN** normal slicer end G-code turns the Box back on
 - **AND** a later print start whose tool is on a connected Box slot turns it back on when an interruption skipped the end
 - **AND** any client that sets whether to use the Box in the meantime keeps its choice
