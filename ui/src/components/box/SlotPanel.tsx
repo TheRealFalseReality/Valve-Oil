@@ -6,7 +6,7 @@ import { Spool } from '../Spool'
 import { SLOT_SPOOL } from './BoxUnits'
 import { send } from '../control/common'
 import { TagWriteDialog, WriteTagIcon } from '../TagWriteDialog'
-import { boxCommands, externalSpoolLoads, reloadText, slotActions, slotOverline, QIDI_BOX_EXTERNAL_SLOT, type BoxState, type QidiBoxSlot } from '../../state/box'
+import { boxCommands, externalSpoolLoads, externalSpoolUnloadsWithBox, reloadText, slotActions, slotOverline, QIDI_BOX_EXTERNAL_SLOT, type BoxState, type QidiBoxSlot } from '../../state/box'
 import { FilamentDialog } from './FilamentDialog'
 import { t } from '../../i18n'
 
@@ -37,9 +37,10 @@ function SlotActions({ box, slot }: { box: BoxState; slot: QidiBoxSlot }) {
   const a = slotActions(box, slot)
   const [cutting, setCutting] = useState(false)
   const isBox = slot.index !== QIDI_BOX_EXTERNAL_SLOT
-  // With a Box, the external spool has only Cut, and only while it's the filament loaded to the toolhead. With no Box,
-  // it loads and unloads too.
+  // With no Box, the external spool loads and unloads. With a Box, it unloads filament at the toolhead while the hub is
+  // clear, and has Cut while it's the filament loaded to the toolhead.
   const loads = isBox || externalSpoolLoads(box)
+  const unloads = loads || (!isBox && externalSpoolUnloadsWithBox(box))
   const showCut = box.canCut && (isBox || box.loadedSlot === slot.index)
   const cut = async () => {
     setCutting(true)
@@ -47,18 +48,18 @@ function SlotActions({ box, slot }: { box: BoxState; slot: QidiBoxSlot }) {
     setCutting(false)
   }
   return (
-    <div className={loads || showCut ? 'mt-3.5' : ''}>
-      {(loads || showCut) && (
+    <div className={unloads || showCut ? 'mt-3.5' : ''}>
+      {(unloads || showCut) && (
         <div className="flex flex-wrap items-center gap-1.5">
           {loads && (
-            <>
-              <button className={`btn btn-sm ${a.load ? 'btn-primary' : ''}`} disabled={!a.load} onClick={() => send(boxCommands.load(box, slot.index))}>
-                {t('box.slot.load')}
-              </button>
-              <button className="btn btn-sm" disabled={!a.unload} onClick={() => send(boxCommands.unload(box, slot.index))}>
-                {t('box.slot.unload')}
-              </button>
-            </>
+            <button className={`btn btn-sm ${a.load ? 'btn-primary' : ''}`} disabled={!a.load} onClick={() => send(boxCommands.load(box, slot.index))}>
+              {t('box.slot.load')}
+            </button>
+          )}
+          {unloads && (
+            <button className="btn btn-sm" disabled={!a.unload} onClick={() => send(boxCommands.unload(box, slot.index))}>
+              {t('box.slot.unload')}
+            </button>
           )}
           {isBox && (
             <button className="btn btn-sm" disabled={!a.eject} onClick={() => send(boxCommands.eject(box, slot.index))}>

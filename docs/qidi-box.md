@@ -373,6 +373,12 @@ The slot is the one that last fed filament to the hub, or the one QIDI last load
 
 Unload of a slot whose filament isn't past the hub doesn't run. The console says so, instead of QIDI parking the toolhead and reporting success.
 
+### Unloading the external spool with a Box attached
+
+With a Box attached, the external spool's **Unload**, in Fluidd's and Valve Oil UI's Box cards, is there while the toolhead's filament sensor detects filament, the Box hub sensor detects none, and no print is running or paused. Filament at the toolhead with the hub clear can't have come from the Box, so it's the external spool's. **Unload** heats the nozzle, cuts the filament, and pulls it back out of the extruder, as the touchscreen's external spool unload does. The external spool's **Load** still goes through the Box's own flows.
+
+QIDI keeps a record of the slot it last loaded. When the external spool was fed by hand after a Box slot's load, that record still named the Box slot. QIDI's unload, from the touchscreen too, then did nothing and said `传感器状态错误，请先清理耗材。` ("sensor state error, clear the filament first"), and the filament had to be pulled out by hand with the nozzle hot. The unload now records the external spool as loaded first, and the console says so. This needs a USB Box; with an RS-485 Box, QIDI's unload runs as before.
+
 ## Resuming a paused print
 
 Pausing turns the nozzle off. With the Box, **Resume** first moves the toolhead to the waste chute and heats the nozzle back to the temperature it had when the print paused, then runs QIDI's resume, which reloads the filament and carries on printing. QIDI's resume cuts before it heats, so after a pause long enough for the nozzle to cool below 135 °C it stopped with `Extrude below minimum temp`, and the print stayed paused until the nozzle was heated by hand.
