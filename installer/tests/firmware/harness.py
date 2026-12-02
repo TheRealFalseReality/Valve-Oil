@@ -95,6 +95,9 @@ class Host:
         if command[:2] == ["systemctl", "enable"]:
             self.enabled.add(command[2])
             return result()
+        if command[:2] == ["systemctl", "disable"]:
+            self.enabled.discard(command[2])
+            return result()
         if command[:2] == ["systemctl", "is-active"]:
             state = self.states.get(command[2], "inactive")
             return result(0 if state == "active" else 3, state + "\n")

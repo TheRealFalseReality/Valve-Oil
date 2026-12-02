@@ -63,7 +63,7 @@ Rescue waits for the Box's bootloader, flashes QIDI's stock firmware from the ba
 
 Rescue flashes only with a backup of a validated bootloader. If every backup of that Box is from a bootloader the script doesn't recognize, rescue changes nothing. If a pending record exists and the Box is still running its firmware, rescue starts Klipper and the touchscreen again and clears the record.
 
-Uninstall and `restore.sh` do not change Box firmware. Use `./box-firmware.sh restore`. A Box restored this way stays on QIDI's firmware through installs and update checks until the next Valve Oil release is installed, which flashes it again, or until `./box-firmware.sh install` runs for it.
+[Uninstall](../docs/install.md#uninstall) runs `./box-firmware.sh restore` first for each Box on Valve Oil's firmware. `restore.sh` does not change Box firmware. A Box restored with `./box-firmware.sh restore` while Valve Oil stays installed stays on QIDI's firmware through installs and update checks until the next Valve Oil release is installed, which flashes it again, or until `./box-firmware.sh install` runs for it.
 
 ## Checks for developers
 
