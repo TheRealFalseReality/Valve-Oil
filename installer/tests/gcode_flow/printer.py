@@ -365,6 +365,10 @@ class FlowPrinter:
             elif module == "vo_background_save_config":
                 # Its save runs SAVE_CONFIG's write on a thread; the mesh and offsets it saves aren't read back here.
                 self.gcode.register_command("VO_SAVE_CONFIG_QD", lambda gcmd: None)
+            elif module == "vo_homing_guard":
+                # Homing marks and reports how far each X/Y home moved the toolhead position; it only logs.
+                for command in ("_VO_HOME_SHIFT_MARK", "_VO_HOME_SHIFT_REPORT"):
+                    self.gcode.register_command(command, lambda gcmd: None)
         elif self.vendor.load(config, section):
             pass
         elif module == "printer":
