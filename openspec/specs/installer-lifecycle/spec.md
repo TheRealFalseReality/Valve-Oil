@@ -15,6 +15,12 @@ The installer SHALL identify the printer from its detected supported firmware, s
 - **AND** configuration, managed-source expectations, and stock snapshots come from that printer's baseline
 - **AND** the managed macro tree is the common Valve Oil macros plus that printer's macro folder, which provides the same macro names on every printer and no file that the common macros also provide
 
+#### Scenario: A printer declares its stock preflight layout
+- **WHEN** a supported printer declares a complete preflight file, section and line set
+- **THEN** installation validates that set for every firmware of that printer instead of the shared set
+- **AND** other printers retain the shared checks unless they declare their own set
+- **AND** alternate paths receive the same containment and symlink safety checks, while guarded patch validation remains active
+
 #### Scenario: Firmware naming another printer is refused
 - **WHEN** the firmware manifest's SOC file name does not carry the model prefix of a printer that lists the detected firmware under its key
 - **THEN** the firmware is treated as unsupported

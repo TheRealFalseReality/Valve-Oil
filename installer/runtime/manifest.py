@@ -112,31 +112,7 @@ def parse_manifest(raw: Any) -> Manifest:
         )
     )
 
-    preflight_raw = _require_mapping(raw, "preflight")
-    preflight = PreflightSpec(
-        required_files=tuple(
-            _validate_relative_path(item, allowed_roots=("config",))
-            for item in _require_list_of_str(preflight_raw, "required_files")
-        ),
-        required_sections=tuple(
-            SectionSpec(
-                file=_validate_relative_path(
-                    _require_str(item, "file"), allowed_roots=("config",)
-                ),
-                section=_require_str(item, "section"),
-            )
-            for item in _require_list_of_mapping(preflight_raw, "required_sections")
-        ),
-        required_lines=tuple(
-            LineSpec(
-                file=_validate_relative_path(
-                    _require_str(item, "file"), allowed_roots=("config",)
-                ),
-                line=_require_str(item, "line"),
-            )
-            for item in _require_list_of_mapping(preflight_raw, "required_lines")
-        ),
-    )
+    preflight = _parse_preflight(_require_mapping(raw, "preflight"))
 
     install_raw = _require_mapping(raw, "install")
     if "managed_trees" in install_raw:
@@ -307,6 +283,34 @@ def parse_manifest(raw: Any) -> Manifest:
 PRINTER_SUPPORT_LEVELS = ("official", "community")
 
 
+def _parse_preflight(raw: dict[str, Any]) -> PreflightSpec:
+    return PreflightSpec(
+        required_files=tuple(
+            _validate_relative_path(item, allowed_roots=("config",))
+            for item in _require_list_of_str(raw, "required_files")
+        ),
+        required_sections=tuple(
+            SectionSpec(
+                file=_validate_relative_path(
+                    _require_str(item, "file"), allowed_roots=("config",)
+                ),
+                section=_require_str(item, "section"),
+            )
+            for item in _require_list_of_mapping(raw, "required_sections")
+        ),
+        required_lines=tuple(
+            LineSpec(
+                file=_validate_relative_path(
+                    _require_str(item, "file"), allowed_roots=("config",)
+                ),
+                line=_require_str(item, "line"),
+            )
+            for item in _require_list_of_mapping(raw, "required_lines")
+        ),
+    )
+
+
+
 # Firmware keys identify the printer, so no key may belong to two printers. A printer whose SOC versions repeat
 # another printer's gives its keys a firmware_key_prefix. The firmware manifest's SOC file name (QD_MAX4_SOC_...,
 # QD_PLUS5_SOC_..., S5_SOC_...) picks between printers that share a version at runtime.
@@ -356,6 +360,7 @@ def _parse_printers(raw: dict[str, Any]) -> tuple[PrinterSpec, ...]:
             restore_sets=_parse_restore_sets(item, printer_id, soc_file_prefix, firmware, key_prefix,
                                              target_firmware),
             support=support,
+            preflight=_parse_preflight(_require_mapping(item, "preflight")) if "preflight" in item else None,
         )
         ids.add(printer.id)
         prefixes.add(printer.soc_file_prefix)

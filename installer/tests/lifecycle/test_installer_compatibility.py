@@ -31,6 +31,9 @@ from installer.runtime.models import (
     PatchLedgerEntry,
     SourcePatchState,
 )
+from installer.runtime.errors import PathSafetyError
+from installer.runtime.path_safety import ensure_install_paths_safe
+from installer.runtime.preflight import build_install_preflight_report
 from installer.runtime.reporter import PlainReporter
 from installer.runtime.runner import run_install
 from installer.runtime.source_patches import SourcePatchError, validate_source_state
@@ -45,6 +48,70 @@ class InstallerCompatibilityTests(unittest.TestCase):
         self.envelope = load_supported_upgrade_sources(
             REPO_ROOT / "installer/supported_upgrade_sources.yaml"
         )
+
+    def test_printer_preflight_is_scoped_and_keeps_shared_defaults(self) -> None:
+        raw = yaml.safe_load((REPO_ROOT / "installer/package.yaml").read_text())
+        override = {
+            "required_files": ["config/monolithic.cfg"],
+            "required_sections": [{"file": "config/monolithic.cfg", "section": "gcode_macro PRINT_START"}],
+            "required_lines": [{"file": "config/monolithic.cfg", "line": "description: stock start"}],
+        }
+        raw["printers"][0]["preflight"] = override
+        manifest = parse_manifest(raw)
+        self.assertEqual(manifest.preflight_for_firmware(None), self.manifest.preflight)
+        for printer in manifest.printers:
+            for firmware in printer.firmware:
+                with self.subTest(printer=printer.id, firmware=firmware):
+                    selected = manifest.preflight_for_firmware(firmware)
+                    if printer.id == manifest.printers[0].id:
+                        self.assertEqual(selected.required_files, ("config/monolithic.cfg",))
+                    else:
+                        self.assertEqual(selected, self.manifest.preflight)
+        with self.assertRaises(ValueError):
+            manifest.preflight_for_firmware("09.09.09.09")
+
+        root, paths = _runtime_paths()
+        firmware = "01.01.06.03"
+        report = build_install_preflight_report(paths=paths, manifest=manifest, detected_firmware=firmware)
+        self.assertEqual(report.missing_files, ("config/monolithic.cfg",))
+        self.assertEqual(len(report.missing_sections), 1)
+        self.assertEqual(len(report.missing_lines), 1)
+        target = root / "config/monolithic.cfg"
+        target.write_text("[gcode_macro PRINT_START]\ndescription: stock start\ngcode:\n  G4 P0\n")
+        self.assertTrue(build_install_preflight_report(
+            paths=paths, manifest=manifest, detected_firmware=firmware).is_empty())
+        # A different preflight layout must not disable the existing guarded patch targets.
+        printer_cfg = root / "config/printer.cfg"
+        printer_cfg.write_text(printer_cfg.read_text().replace("[stepper_x]", "[renamed_stepper_x]"))
+        report = build_install_preflight_report(paths=paths, manifest=manifest, detected_firmware=firmware)
+        self.assertTrue(report.patch_target_issues)
+
+    def test_printer_preflight_paths_cannot_bypass_symlink_guard(self) -> None:
+        raw = yaml.safe_load((REPO_ROOT / "installer/package.yaml").read_text())
+        raw["printers"][0]["preflight"] = {
+            "required_files": ["config/alternate.cfg"], "required_sections": [], "required_lines": []}
+        manifest = parse_manifest(raw)
+        root, paths = _runtime_paths()
+        (root / "config/alternate.cfg").symlink_to(root / "config/printer.cfg")
+        with self.assertRaises(PathSafetyError):
+            ensure_install_paths_safe(paths=paths, manifest=manifest)
+
+    def test_printer_preflight_rejects_partial_and_unsafe_checks(self) -> None:
+        baseline = yaml.safe_load((REPO_ROOT / "installer/package.yaml").read_text())
+        checks = baseline["preflight"]
+        invalid = [None, {}, {k: v for k, v in checks.items() if k != "required_sections"}]
+        for field, value in [
+            ("required_files", ["config/../../outside.cfg"]),
+            ("required_sections", [{"file": "/etc/passwd", "section": "server"}]),
+            ("required_lines", [{"file": "config/../outside.cfg", "line": "unsafe"}]),
+        ]:
+            invalid.append({**copy.deepcopy(checks), field: value})
+        for override in invalid:
+            with self.subTest(override=override):
+                raw = copy.deepcopy(baseline)
+                raw["printers"][0]["preflight"] = override
+                with self.assertRaises(ManifestValidationError):
+                    parse_manifest(raw)
 
     def test_cumulative_envelope_matches_captured_old_profile_union(self) -> None:
         canonical = {

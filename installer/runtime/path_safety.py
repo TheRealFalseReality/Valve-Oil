@@ -103,9 +103,12 @@ def _manifest_runtime_targets(*, paths: RuntimePaths, manifest: Manifest) -> set
     }
     targets.update(paths.printer_data_root / path for path in manifest.install.ensure_directories)
     targets.update(paths.printer_data_root / spec.file for spec in manifest.install.ensure_lines)
-    targets.update(paths.printer_data_root / path for path in manifest.preflight.required_files)
-    targets.update(paths.printer_data_root / spec.file for spec in manifest.preflight.required_sections)
-    targets.update(paths.printer_data_root / spec.file for spec in manifest.preflight.required_lines)
+    preflights = (manifest.preflight, *(printer.preflight for printer in manifest.printers
+                                      if printer.preflight is not None))
+    for preflight in preflights:
+        targets.update(paths.printer_data_root / path for path in preflight.required_files)
+        targets.update(paths.printer_data_root / spec.file for spec in preflight.required_sections)
+        targets.update(paths.printer_data_root / spec.file for spec in preflight.required_lines)
     targets.update(paths.printer_data_root / spec.file for spec in manifest.postflight.verify_lines)
     targets.update(paths.printer_data_root / patch.file for patch in manifest.patches.set_options)
     targets.update(paths.printer_data_root / patch.file for patch in manifest.patches.delete_sections)

@@ -1,6 +1,6 @@
 # Q2 .04 stock macro integration map
 
-Config-confirmed against the pinned public snapshot in [README.md](README.md), at Valve Oil development base `5441c4850ca150ad15c2fc56c17afc7ba7ab2534`. This is a source review, not a claim that a Valve Oil Q2 macro has run on hardware. No installer behavior changes are included.
+Config-confirmed against the pinned public snapshot in [README.md](README.md), at Valve Oil development base `5441c4850ca150ad15c2fc56c17afc7ba7ab2534`. This is a source review, not a claim that a Valve Oil Q2 macro has run on hardware. Implementation progress is recorded below.
 
 ## Stock locations
 
@@ -48,3 +48,7 @@ These are config-confirmed facts, not permission to execute the moves without co
 The next change should define explicit printer-scoped preflight and patch-target selection, with existing models retaining their exact current targets. Exercise missing, ambiguous and user-modified Q2 targets, partial installation, uninstall and restore using the existing lifecycle test suite before enabling Q2 admission. This map does not choose a new manifest schema or waive hash guards.
 
 After that, add the Q2 profile, dependency/rename coverage, both slicer packs and Q2 G-code path/flow tests. Keep QIDI's original settings as the initial motion baseline; qualify optimizations separately under the printer-behavior rules. Mainboard physical admission evidence and the owner acceptance matrix remain outstanding. No installation, firmware flashing or live motion was performed for this mapping.
+
+## Preparation progress
+
+The optional `printers[].preflight` set now replaces shared file/section/line checks for that printer's firmware. Omission keeps the shared defaults. The paths use the same containment and symlink guards; patch validation is separate and unchanged. No Q2 printer entry or alternate checks are activated yet. Patch-target location selection and the other integration gaps above remain outstanding.
