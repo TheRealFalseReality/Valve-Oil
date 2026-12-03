@@ -50,9 +50,9 @@ export function OutputsDeck() {
           <Fan size={14} /> {t('control.screen.tab_outputs')}
         </PhoneFoldTitle>
         {fold.open && (
-          <span className="aside flex items-center gap-1.5">
-            {tab === 'fans' && running.length > 0 && (
-              <button type="button" className="btn btn-sm px-2! py-0.5! text-[11.5px]" onClick={fansOff}>
+          <span className="aside flex max-w-full flex-wrap items-center justify-end gap-1.5">
+            {tab === 'fans' && settable.length > 0 && (
+              <button type="button" className="btn btn-sm px-2! py-0.5! text-[11.5px]" disabled={running.length === 0} onClick={fansOff}>
                 {t('home.outputs.fans_off')}
               </button>
             )}

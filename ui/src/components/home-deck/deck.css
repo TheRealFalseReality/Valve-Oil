@@ -285,6 +285,7 @@
 
 /* ---- Fans and lights ---- */
 .oc-card { container-type: inline-size; }
+.oc-card .card-title .seg > button { height: auto; min-height: 30px; white-space: normal; }
 .oc-quick { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .oc-quick .choice { min-height: 30px; padding: 0 12px 0 10px; font-size: 12.5px; }
 /* Both tabs in one cell: the card keeps the taller one's height, so switching tabs never moves the page. */
