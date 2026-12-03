@@ -15,6 +15,7 @@
 - [x] 3.1 Run the UI type check, tests, and production build; verify 962 tests pass and inspect the built UI in the browser rather than only the development server.
 - [x] 3.2 Run `python3 scripts/check_identifiers.py` and `git diff --check`.
 - [x] 3.3 Validate the OpenSpec change and the repository with `openspec validate --all --strict`.
+- [x] 3.4 Advance the package version with the repository's bump script, add the matching changelog section, and verify `python3 scripts/check_installer_known_versions.py` against the published release tags.
 
 ## Workflow follow-up
 

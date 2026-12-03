@@ -23,4 +23,4 @@ None. The existing specifications cover printer and installer behavior rather th
 
 ## Impact
 
-Only the Home screen, OutputsDeck, and its local styles change. No new dependencies, firmware changes, command changes, or stored-setting migrations are required.
+UI changes are limited to the Home screen, OutputsDeck, and its local styles. Package version metadata and the changelog advance together because the release bundle differs from the published version. No new dependencies, firmware changes, command changes, or stored-setting migrations are required.
