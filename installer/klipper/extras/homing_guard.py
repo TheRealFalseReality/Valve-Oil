@@ -204,6 +204,7 @@ class HomingGuard:
         self.printer.register_event_handler(
             "homing:homing_move_end", self._move_end)
         self.printer.register_event_handler("klippy:ready", self._ready)
+        self.home_shift = HomeShift(self.printer)
 
     def _ready(self):
         cl = self.printer.lookup_object("cl_interface", None)
@@ -577,7 +578,7 @@ class HomingGuard:
                  else "first reply %.0f ms" % (touch.first_reply * 1000.,))
         baseline = "none" if touch.baseline is None else "%d" % touch.baseline
         travel = ("" if touch.travel is None
-                  else " after %.1f mm" % (touch.travel,))
+                  else " after %.2f mm" % (touch.travel,))
         return ("%s homing move %s%s: %d %s position error reads, %d unanswered,"
                 " %s, baseline %s, peak %+d counts (%s)" % (
                     touch.name.upper(),
@@ -590,6 +591,100 @@ class HomingGuard:
                     touch.reads, touch.driver.upper(), touch.unanswered, first,
                     baseline,
                     touch.peak, self._behind(touch)))
+
+
+class HomeShift:
+    """How far each X/Y home moves Klipper's idea of where the toolhead is.
+
+    `_VO_HOME_SHIFT_MARK AXES=… [MADE_UP=…]`, run before an X/Y home changes
+    any position, keeps the toolhead's position and the X/Y motors' step
+    counts. `_VO_HOME_SHIFT_REPORT AXIS=…`, run once that axis is homed and
+    its moves are done, works out where the new home puts the marked spot:
+    the step counts say how far the toolhead was driven since the mark,
+    through the homing touches and back-offs, whatever positions homing set
+    on the way. klippy.log gets one line per axis with the marked position,
+    where this home puts it, and the difference: how far the toolhead was
+    from where Klipper had it, from a slip since the last home, from the
+    motors moving while homing turns them off, and from home-to-home
+    scatter. Nothing moves and nothing waits.
+
+    Only an axis whose position came from a home is compared. AXES are the
+    axes about to be homed: until their report, a home that fails part way
+    leaves them at a made-up position Klipper still calls homed. MADE_UP
+    are axes the home sets to a made-up position whether or not it homes
+    them, as the Max 4's `_VO_PREP_XY_HOME` sets both X and Y to 150, so
+    after an X-only home there Y isn't compared at the next home. An axis
+    whose motors were turned off since its home isn't compared either."""
+
+    def __init__(self, printer):
+        self.printer = printer
+        # Axes whose position came from a home since the last mark.
+        self.homed = set()
+        # (axes compared, X/Y position, X/Y from step counts) at the mark.
+        self.mark = None
+        gcode = printer.lookup_object("gcode")
+        gcode.register_command(
+            "_VO_HOME_SHIFT_MARK", self.cmd_MARK,
+            desc="Keeps the toolhead position before an X/Y home")
+        gcode.register_command(
+            "_VO_HOME_SHIFT_REPORT", self.cmd_REPORT,
+            desc="Logs how far an X/Y home moved the toolhead position")
+
+    def _positions(self):
+        """The toolhead's X/Y, and its X/Y worked out from the motors' step
+        counts, which no position Klipper sets changes."""
+        toolhead = self.printer.lookup_object("toolhead")
+        toolhead.flush_step_generation()
+        kin = toolhead.get_kinematics()
+        steps = kin.calc_position({
+            stepper.get_name():
+                stepper.get_mcu_position() * stepper.get_step_dist()
+            for stepper in kin.get_steppers()})
+        return toolhead, toolhead.get_position()[:2], steps[:2]
+
+    def _axes(self, gcmd, name, default):
+        axes = set(gcmd.get(name, default).lower())
+        if not axes <= set(STEPPERS):
+            raise gcmd.error("%s must be X, Y, or XY" % (name,))
+        return axes
+
+    def cmd_MARK(self, gcmd):
+        homing = self._axes(gcmd, "AXES", "XY")
+        made_up = self._axes(gcmd, "MADE_UP", "")
+        homed, self.mark = set(self.homed), None
+        self.homed -= homing | made_up
+        try:
+            toolhead, position, steps = self._positions()
+            status = toolhead.get_status(
+                self.printer.get_reactor().monotonic())
+            homed &= set(status.get("homed_axes", ""))
+            self.mark = (homed & homing, position, steps)
+        except Exception:
+            logging.exception("vo_homing_guard: home shift mark failed")
+
+    def cmd_REPORT(self, gcmd):
+        axis = gcmd.get("AXIS", "").lower()
+        if axis not in STEPPERS:
+            raise gcmd.error("AXIS must be X or Y")
+        self.homed.add(axis)
+        if self.mark is None:
+            return
+        homed, marked, marked_steps = self.mark
+        if axis not in homed:
+            logging.info("vo_homing_guard: %s home, no earlier %s home to"
+                         " compare with", axis.upper(), axis.upper())
+            return
+        try:
+            _, position, steps = self._positions()
+        except Exception:
+            logging.exception("vo_homing_guard: home shift report failed")
+            return
+        index = STEPPERS.index(axis)
+        found = position[index] - (steps[index] - marked_steps[index])
+        logging.info("vo_homing_guard: %s home found the toolhead at"
+                     " %s=%.3f where Klipper had %s=%.3f, %+.3f mm off",
+                     axis.upper(), axis.upper(), found, axis.upper(),
+                     marked[index], found - marked[index])
 
 
 def load_config(config):

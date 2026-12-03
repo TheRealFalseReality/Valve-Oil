@@ -151,7 +151,7 @@ describe('parseVoStatus', () => {
       updated_at: null,
       release: { installed: null, channel: null, commit: null },
       printer: { id: null, name: null, firmware: null, target_firmware: null },
-      auto_update: { enabled: null, scheduled: null, window: null },
+      auto_update: { enabled: null, experimental: null, installed_build: null, available_build: null, source_checked: null, scheduled: null, window: null },
       check: { at: null, result: null, message: '', next_at: null },
       pending: [],
       boards: [],
@@ -180,6 +180,7 @@ describe('parseVoStatus', () => {
 
     expect(status?.pending).toEqual([{
       ...firmware,
+      source_change: false,
       blocked_by: [heaters, { code: 'free_space', message: 'free_space' }]
     }])
   })
@@ -300,6 +301,45 @@ describe('voIssueUrlValid', () => {
 })
 
 describe('voStatusView', () => {
+  it('offers Update now right after experimental updates are turned on, before a check reads the dev feed', () => {
+    const status = parseVoStatus({ ...base, release: { ...base.release, channel: 'release' },
+      auto_update: { ...base.auto_update, experimental: true, installed_build: 'a'.repeat(64), available_build: null, source_checked: false } })!
+    expect(voStatusView(status).sourceChanged).toBe(true)
+    expect(voStatusView(status).updateNow).toMatchObject({ offered: true, action: 'install', allowed: true })
+    // Once a check has read the dev feed, what it found waiting decides, as a dev build older than the installed release isn't.
+    status.auto_update.source_checked = true
+    expect(voStatusView(status).sourceChanged).toBe(false)
+    expect(voStatusView(status).updateNow.offered).toBe(false)
+  })
+
+  it.each([
+    ['a fresh install before its first check', { experimental: false, source_checked: null }, 'release'],
+    ['a stable install with no build recorded yet', { experimental: false, source_checked: true, available_build: null }, 'release'],
+    ['a dev build just after experimental updates were turned off', { experimental: false, source_checked: false }, 'dev']
+  ])('offers nothing for %s', (_, autoUpdate, channel) => {
+    const status = parseVoStatus({ ...base, release: { ...base.release, channel },
+      auto_update: { ...base.auto_update, installed_build: 'a'.repeat(64), ...autoUpdate } })!
+    expect(voStatusView(status).sourceChanged).toBe(false)
+    expect(voStatusView(status).updateNow.offered).toBe(false)
+  })
+
+  it('says a dev build with experimental updates off stays until a stable release at least as new', () => {
+    const status = parseVoStatus({ ...base, release: { ...base.release, channel: 'dev' },
+      auto_update: { ...base.auto_update, experimental: false, source_checked: true } })!
+    expect(voStatusView(status).leavingDev).toBe(true)
+    status.pending = [{ kind: 'release', version: '26.11.30.1', current: '26.11.30.1', board: null, reinstall: false,
+      source_change: true, blocked_by: [] }]
+    expect(voStatusView(status).leavingDev).toBe(false)
+    expect(voStatusView(status).updateNow.offered).toBe(true)
+  })
+
+  it('shows experimental feed failures when the printer supports feed selection', () => {
+    const status = parseVoStatus({ ...base, release: { ...base.release, channel: 'dev' },
+      auto_update: { ...base.auto_update, experimental: true },
+      check: { ...base.check, result: 'failed', message: 'Checksum fetch failed' } })!
+    expect(voStatusView(status).checkFailed).toBe('Checksum fetch failed')
+  })
+
   it.each([
     ['nothing waiting', {}, { notice: 'none', reasons: [], firmwareWaiting: false }],
     [

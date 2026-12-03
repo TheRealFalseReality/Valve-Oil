@@ -17,6 +17,7 @@ import { BoxDeck } from '../components/home-deck/BoxDeck'
 import { ExternalSpoolDeck } from '../components/home-deck/ExternalSpoolDeck'
 import { ToolheadCard } from '../components/home-deck/ToolheadCard'
 import { TempsCard } from '../components/home-deck/TempsCard'
+import { PhoneFoldTitle, usePhoneFold } from '../components/home-deck/fold'
 import { attempt } from '../components/toast'
 import { client, onKlippyReady, runGcode, useConnected } from '../state/printer'
 import { useBoxPresent } from '../state/box'
@@ -354,20 +355,27 @@ export function RecentFiles({ jobs, className = '' }: { jobs: HistoryJob[] | nul
     if (files) saveLocal(RECENT_ROWS_KEY, String(recent.length))
   }, [files, recent.length])
   const reserved = files ? undefined : Math.min(Number(readLocal(RECENT_ROWS_KEY)) || 0, 20) * RECENT_ROW_PX
+  const fold = usePhoneFold('recent')
   return (
-    <section className={`card grow ${className}`}>
+    <section className={fold.open ? `card grow ${className}` : 'card folded'}>
       <h3 className="card-title">
-        <Folder size={14} /> {t('home.recent.title')}
-        <a href={href('files')} className="aside inline-flex items-center gap-1">
-          {t('home.recent.all')} <ChevronRight size={13} />
-        </a>
+        <PhoneFoldTitle fold={fold}>
+          <Folder size={14} /> {t('home.recent.title')}
+        </PhoneFoldTitle>
+        {fold.open && (
+          <a href={href('files')} className="aside inline-flex items-center gap-1">
+            {t('home.recent.all')} <ChevronRight size={13} />
+          </a>
+        )}
       </h3>
-      <div className="grow-body -mx-1.5 max-wide:max-h-[340px] max-wide:overflow-auto" style={reserved ? { minHeight: Math.min(reserved, 340) } : undefined}>
-        {recent.map((f) => (
-          <FileRow key={f.path} path={f.path} last={f.history?.last} count={f.history?.count ?? 0} onOpen={() => setOpen(f.path)} />
-        ))}
-        {files && files.length === 0 && <div className="px-1.5 text-ink-3">{t('home.recent.none')}</div>}
-      </div>
+      {fold.open && (
+        <div className="grow-body -mx-1.5 max-wide:max-h-[340px] max-wide:overflow-auto" style={reserved ? { minHeight: Math.min(reserved, 340) } : undefined}>
+          {recent.map((f) => (
+            <FileRow key={f.path} path={f.path} last={f.history?.last} count={f.history?.count ?? 0} onOpen={() => setOpen(f.path)} />
+          ))}
+          {files && files.length === 0 && <div className="px-1.5 text-ink-3">{t('home.recent.none')}</div>}
+        </div>
+      )}
       {open && <PrintDialog filename={open} onClose={() => setOpen(null)} />}
     </section>
   )

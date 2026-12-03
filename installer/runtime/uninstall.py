@@ -14,11 +14,13 @@ from .auto_update import (
     enrollment_path,
     remove_auto_update_units,
     remove_state as remove_auto_update_state,
+    set_experimental_updates,
 )
 from . import update_check, update_window
 from .box_enablement import saved_variable_verify_marker_path
 from . import firmware_update, thr_firmware
 from .board_firmware import ADMISSION_FILE
+from .board_restore import restore_board_firmware
 from .box_firmware import HOLD_FILE
 from .sudo import SudoError, authenticate_sudo
 from .valve_oil_status import remove_status
@@ -344,6 +346,10 @@ def run_uninstall(
         reporter.debug(event="uninstall.complete", dry_run=True, backup_label=plan.backup_label)
         return result
 
+    # Before anything else changes, while Klipper and Valve Oil's board tools are as the install left them; a write that
+    # wasn't verified stops the uninstall here.
+    restore_board_firmware(paths=paths, reporter=reporter, input_stream=input_stream, environ=env, run=run,
+                           urlopen=urlopen)
     result = _execute_uninstall(
         paths=paths,
         manifest=manifest,
@@ -617,6 +623,10 @@ def _remove_update_check(*, paths: RuntimePaths, reporter, input_stream, environ
     remove_auto_update_state(paths)
     update_check.remove_files(paths)
     update_window.remove_settings(paths)
+    try:
+        set_experimental_updates(paths, False)
+    except OSError:
+        pass
     if not auto_updates_configured(environ):
         return
     password = None
@@ -632,7 +642,8 @@ def _remove_update_check(*, paths: RuntimePaths, reporter, input_stream, environ
 
 def _remove_firmware_delivery_state(*, paths: RuntimePaths, reporter, input_stream, environ, run) -> None:
     """Board admission, Box holds, the last firmware update's result, and the firmware update's unit go too, so a
-    later install counts as a new one and reads every board again. Board firmware stays as it is."""
+    later install counts as a new one and reads every board again. The boards' firmware was put back first
+    (board_restore)."""
     for name in (ADMISSION_FILE, HOLD_FILE):
         try:
             atomic_delete(paths.printer_data_root / name)

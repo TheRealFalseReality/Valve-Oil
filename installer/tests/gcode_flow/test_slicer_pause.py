@@ -110,6 +110,75 @@ class SlicerPauseTests(checks.FlowTestCase):
                             self.assertEqual(printer.status("extruder")["target"], PRINT_TEMPERATURE)
 
 
+class StepLossMonitor:
+    """vo_step_loss_monitor as RESUME reads it: the step cycles each X/Y motor slipped since X and Y were last homed,
+    which homing both clears. Notes how many moves the toolhead had queued when the first axis homed."""
+
+    def __init__(self, printer, slipped):
+        self.toolhead = printer.toolhead
+        self.slipped = dict(slipped)
+        self.rehomed = set()
+        self.moves_at_home = None
+        printer.register_event_handler("homing:home_axes", self._homed)
+
+    def _homed(self, homing_state):
+        if self.moves_at_home is None:
+            self.moves_at_home = len(self.toolhead.moves)
+        self.rehomed.update(homing_state.get_axes())
+        if {0, 1} <= self.rehomed:
+            self.slipped = {}
+
+    def get_status(self, eventtime=None):
+        return {"slipped_cycles": dict(self.slipped)}
+
+
+class ResumeAfterASlipTests(checks.FlowTestCase):
+    def homes(self, printer):
+        return [c.line for c in printer.trace if c.name == "G28" and "O" not in c.line.split()[1:]]
+
+    def test_a_resume_after_a_slip_homes_x_and_y_before_it_moves(self):
+        """A Max 4 paused by the step-loss monitor after X and Y slipped 8 and 2 step cycles was resumed without a
+        home. With the Box on, RESUME went into the chute with Klipper about 4 mm off, X slipped again there, and the
+        print carried on about 2 mm shifted (field log, 26.11.29.1, 2026-11-30). Every resume path moves to the
+        chute or back to the print, so X and Y are homed first, whatever the Box setup."""
+        for printer_id in FIRMWARE:
+            for case, box in CASES.items():
+                with self.subTest(printer=printer_id, case=case):
+                    printer = FlowPrinter(printer_id, box=box)
+                    job = slicer.print_with_pause("orca", printer_id)
+                    printer.start_print(job.text, nozzle=PRINT_TEMPERATURE)
+                    monitor = StepLossMonitor(printer, {"x": -8, "y": -2})
+                    printer.add_object("vo_step_loss_monitor", monitor)
+                    printer.set_filament_detected(True)
+                    paused_at = len(printer.toolhead.moves)
+                    printer.trace.clear()
+                    printer.run("RESUME")
+                    printer.reactor.advance(printer.reactor.monotonic())
+
+                    checks.assert_no_errors(self, printer)
+                    self.assertEqual(printer.status("print_stats")["state"], "complete")
+                    self.assertEqual(self.homes(printer), ["G28 X Y"])
+                    # The toolhead didn't move between the pause and the home.
+                    self.assertEqual(monitor.moves_at_home, paused_at)
+                    self.assertEqual(monitor.slipped, {})
+
+    def test_a_resume_without_a_slip_does_not_home(self):
+        for printer_id in FIRMWARE:
+            with self.subTest(printer=printer_id):
+                printer = FlowPrinter(printer_id, box=CASES["Box on"])
+                job = slicer.print_with_pause("orca", printer_id)
+                printer.start_print(job.text, nozzle=PRINT_TEMPERATURE)
+                printer.add_object("vo_step_loss_monitor", StepLossMonitor(printer, {}))
+                printer.set_filament_detected(True)
+                printer.trace.clear()
+                printer.run("RESUME")
+                printer.reactor.advance(printer.reactor.monotonic())
+
+                checks.assert_no_errors(self, printer)
+                self.assertEqual(printer.status("print_stats")["state"], "complete")
+                self.assertEqual(self.homes(printer), [])
+
+
 class PauseInsideACancelledPartTests(checks.FlowTestCase):
     def test_the_operator_can_move_and_retract_while_paused_inside_a_cancelled_part(self):
         """Klipper drops every move inside a cancelled part, extruder moves included. An operator's print paused

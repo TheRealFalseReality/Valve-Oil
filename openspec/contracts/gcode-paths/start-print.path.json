@@ -249,7 +249,7 @@
     {
       "name": "start_tool_without_usb_box_slot",
       "source_macro": "OPTIMIZED_START_PRINT_FILAMENT_PREP",
-      "condition": "USB Box stack loaded, Box enabled, and the start tool's slot is on no connected USB Box (prints from the external spool); a later start on a Box slot or normal end turns the Box back on",
+      "condition": "Box enabled and either no Box attached (prints from the external spool and leaves the Box off) or the USB Box stack loaded with the start tool's slot on no connected USB Box (prints from the external spool; a later start on a Box slot or normal end turns the Box back on)",
       "slice": {
         "start": "{% set usb_box_slots",
         "end": "_VO_ENSURE_TOOL_MAPPINGS"
@@ -257,9 +257,14 @@
       "must_include_order": [
         "if 'box_extras' in printer else -1",
         "{% set tool_on_box = usb_box_slots < 0 or (tool_slot_index >= 0 and tool_slot_index < usb_box_slots) %}",
+        "{% set no_box = box_on and not box_available %}",
         "{% set external_tool = box_on and box_available and not tool_on_box %}",
         "{% set box_enabled = (box_on or restore_box) and box_available and tool_on_box %}",
-        "{% if external_tool %}",
+        "{% if no_box %}",
+        "M118 No QIDI Box is attached, so Use QIDI Box is now off and T{tool} prints from the external spool",
+        "_VO_SAVE_VARIABLE_BASE VARIABLE=enable_box VALUE=0",
+        "_VO_SAVE_VARIABLE_BASE VARIABLE=vo_box_off_for_external_tool VALUE=0",
+        "{% elif external_tool %}",
         "_VO_SAVE_VARIABLE_BASE VARIABLE=enable_box VALUE=0",
         "_VO_SAVE_VARIABLE_BASE VARIABLE=vo_box_off_for_external_tool VALUE=1",
         "{% elif restore_box %}",
@@ -348,7 +353,7 @@
     {
       "name": "no_box_external_spool",
       "source_macro": "OPTIMIZED_START_PRINT_FILAMENT_PREP",
-      "condition": "!box_available || !enable_box || start tool on no connected USB Box",
+      "condition": "!box_available || !enable_box || start tool on no connected USB Box; Use QIDI Box on with no Box attached reaches it with the Box turned off and left off",
       "slice": {
         "start": "{% else %}"
       },

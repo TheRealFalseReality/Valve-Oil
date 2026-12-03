@@ -60,10 +60,11 @@ Forbidden patterns:
 
 Condition: `the print is paused`
 
-Source: `installer/klipper/macros/filament.cfg:471-491`
+Source: `installer/klipper/macros/filament.cfg:482-508`
 
 Direct visible macro calls in branch slice:
 
+- `g28`
 - `OPTIMIZED_MOVE_TO_TRASH`
 - `m109`
 - `RESUME_PRINT`

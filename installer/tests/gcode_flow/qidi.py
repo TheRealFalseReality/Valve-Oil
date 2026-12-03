@@ -71,6 +71,8 @@ CODES = {
     # 01.01.07.02 sends it where 01.01.07.01 responded `can not recognize the loaded filament` (static-recovered).
     "QDE_004_021": "Unable to recognize loaded filament.",
     "QDE_004_027": "",
+    # From 01.01.07.02's RS-485 tool change with no Box attached (BoxAdapterV2.filament_printing_manager).
+    "QDE_004_029": "Unable to recognize the loaded filament.",
 }
 # The module builds whose stand-in behaviour differs from the recorded one (the Max 4 01.01.07.02's), by path under
 # klippy/; Vendor reads which the printer has from its firmware's pins in installer/package.yaml.
@@ -760,6 +762,18 @@ class BoxAdapterV2:
     def flow_decision_func(self, action, slot):
         raise HarnessGap("QIDI's RS-485 adapter's flow decisions have no stand-in")
 
+    def filament_printing_manager(self, tool):
+        """T_MANAGER's tool change through the RS-485 adapter. On 01.01.07.02 with no Box attached it sends
+        `!! Code:QDE_004_029; Message:Unable to recognize the loaded filament.` and PAUSE, then box2base logs its
+        last sensor state (toolhead switch 1, the buffer sensors 0, last_load_slot slot16), which isn't modelled
+        (runtime, a Max 4 on 01.01.07.02 with no Box and Use QIDI Box on, operator klippy.log, 2026-12-01: the
+        print paused right after print start's bed mesh, at the start G-code's T0). Other builds, and an attached
+        RS-485 Box, aren't recorded."""
+        if not self.vendor.controller_0702:
+            raise HarnessGap("QIDI's RS-485 tool change before 01.01.07.02 has no stand-in")
+        self.vendor.report("QDE_004_029")
+        self.vendor.script("PAUSE")
+
 
 class MultiColorController:
     """multi_color_controller.so's MultiColorController: its status, task queue, adapters, and commands.
@@ -864,8 +878,10 @@ class MultiColorController:
         return self.vendor.variables().get("box_count", 0) if isinstance(self.box_adapter, BoxAdapterV1) else 0
 
     def cmd_T_MANAGER(self, gcmd):
-        """T_MANAGER returns without a flow when saved enable_box is not 1 (harness, 2026-10-29). On printers without
-        a Box, and in issue #397's klippy.log (Max 4, no Box, 2026-11-23), no Box activity was logged either.
+        """T_MANAGER returns without a flow when saved enable_box is not 1 (harness, 2026-10-29; the 01.01.07.02 build
+        too, harness, 2026-12-01). On printers without a Box, and in issue #397's klippy.log (Max 4, no Box,
+        2026-11-23), no Box activity was logged either. With enable_box 1 it goes to the adapter's tool change, the
+        RS-485 adapter's when no USB Box is configured, whether or not a Box is attached.
 
         On 01.01.07.02 (static-recovered, multi_color_controller.so f87e3141...) it then looks the toolhead sensor
         up with a None default and, when its status reads enabled, sends DISABLE_ALL_SENSOR before the tool change
@@ -882,9 +898,10 @@ class MultiColorController:
                 vendor.script("DISABLE_ALL_SENSOR")
                 disabled = True
         try:
-            if not isinstance(self.box_adapter, BoxAdapterV1):
-                raise HarnessGap("QIDI's RS-485 tool change has no stand-in")
-            vendor.box_extras.filament_printing_manager_box1(gcmd.get_int("T"))
+            if isinstance(self.box_adapter, BoxAdapterV1):
+                vendor.box_extras.filament_printing_manager_box1(gcmd.get_int("T"))
+            else:
+                self.box_adapter.filament_printing_manager(gcmd.get_int("T"))
         finally:
             if disabled:
                 vendor.script("ENABLE_ALL_SENSOR")

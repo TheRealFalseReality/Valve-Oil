@@ -607,6 +607,23 @@ The update check SHALL be scheduled on every installation. Installing a release,
 - **THEN** the printer warnings, Fluidd, and Valve Oil UI stop listing every waiting release no newer than the installed one, without waiting for the next check
 - **AND** a newer waiting release stays listed
 
+#### Scenario: Experimental updates follow the dev prerelease
+- **WHEN** the operator turns on experimental updates in Valve Oil UI
+- **THEN** the update check and Update now fetch the dev prerelease instead of the latest release, and the check finds a new prerelease by its archive checksum even when its package version is unchanged
+- **AND** the setting is recorded outside firmware-cleaned configuration, kept by updates and reinstalls, and removed by uninstall
+- **AND** a manual install, which records no archive checksum, is not taken for a new release by the next check when the latest release is its version
+
+#### Scenario: Leaving experimental updates installs nothing older
+- **WHEN** the operator turns experimental updates off on a printer running a dev build
+- **THEN** no stable release older than the installed version is listed as waiting or installed
+- **AND** the first stable release at least as new is listed as waiting, although its version can be the installed one, until a build from the stable feed is installed
+
+#### Scenario: An older release is refused before it replaces the installed bundle
+- **WHEN** an update check or Update now downloads a release whose version is older than the installed one
+- **THEN** it is refused before it replaces the installed bundle, and nothing is installed
+- **AND** the same archive is not downloaded again until the feed publishes another or the installed release changes
+- **AND** a child installer that fails before it changes the installed state gets the previous bundle back, and one that fails after leaves its own bundle in place
+
 #### Scenario: Automatic updates are switched on or off
 - **WHEN** the operator switches automatic updates in Fluidd, in Valve Oil UI, or with `auto-update.sh`
 - **THEN** only the enrollment changes, without a password, and it takes effect at the next check
@@ -662,7 +679,7 @@ The THR transfer SHALL require supported firmware, idle ready state, zero heater
 - **WHEN** firmware admission fails or firmware work does not reach verified readback
 - **THEN** no unknown image is programmed and verified configuration installation is preserved
 - **AND** potentially changed or unverified firmware retains recovery evidence, stopped serial-owning services, and a durable record against later installer operations until a rescue verifies the THR
-- **AND** configuration restore and uninstall never claim to revert MCU firmware
+- **AND** configuration restore never claims to revert MCU firmware
 
 #### Scenario: A transfer that doesn't reach verified readback is rescued
 - **WHEN** the transfer fails or its readback doesn't verify
@@ -1602,6 +1619,21 @@ Every install, whether started from a USB drive, over SSH, or as an automatic up
 #### Scenario: Uninstall
 - **WHEN** the package is uninstalled
 - **THEN** the published progress is removed with the status file
+
+### Requirement: Uninstall puts QIDI's board firmware back
+Uninstall, from SSH or Valve Oil UI, SHALL put QIDI's stock firmware back on each board this release manages that reports firmware Valve Oil built, before it changes anything else, through that board's `restore` without the `FLASH` prompt. It SHALL leave the QIDI firmware version, and any board firmware Valve Oil didn't build, as they are.
+
+#### Scenario: Boards on Valve Oil's firmware
+- **WHEN** the operator uninstalls and the THR, the mainboard, or a USB Box reports Valve Oil's firmware
+- **THEN** each of them holds QIDI's stock image, verified by readback, before the uninstall removes anything
+
+#### Scenario: A board can't be restored
+- **WHEN** Klipper isn't ready or doesn't report a board, no copy of QIDI's image is found, or the board isn't recognized
+- **THEN** that board keeps its firmware, and the uninstall carries on and names the board and the command that restores it
+
+#### Scenario: A write isn't verified
+- **WHEN** a board's restore leaves its unverified-write record
+- **THEN** the uninstall stops with nothing else changed, until that board's rescue has run
 
 ### Requirement: Uninstall from the browser
 The status service SHALL start the installed bundle's uninstall when the operator asks from Valve Oil UI, with every question answered by the request, and SHALL refuse while the uninstall would refuse or stop at once. The uninstall SHALL run detached from the service, so it goes on when it stops and removes the service.

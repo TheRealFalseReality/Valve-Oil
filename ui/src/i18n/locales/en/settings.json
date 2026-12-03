@@ -511,6 +511,8 @@
     "vo_staggered_start_heating_dwell_seconds_sub": "How long staggered heating waits before it starts the next heater.",
     "vo_pause_timeout_hours": "Longest pause",
     "vo_pause_timeout_hours_sub": "A print paused this long is cancelled.",
+    "vo_bed_mesh_fade_end": "Bed mesh fade height",
+    "vo_bed_mesh_fade_end_sub": "The bed mesh is applied in full up to 1 mm and fades out by this height. 0 applies it at every height.",
     "vo_keep_loaded_between_prints": "Keep Box filament loaded after a print",
     "vo_keep_loaded_between_prints_sub": "Off cuts and unloads the filament when a print ends.",
     "vo_homing_guard": "X/Y homing guard",

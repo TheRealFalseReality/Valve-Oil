@@ -3,10 +3,11 @@
 #
 # QIDI's Klipper is upstream Klipper from August 2024 with QIDI's changes.
 # Upstream has since fixed bugs in code QIDI left as it was. This module
-# applies those fixes, a fix for QIDI's own early stepper enable, and two
-# cheaper versions of main-loop code, to QIDI's classes when Klipper loads
-# it, each only when the function it replaces is exactly the one it was
-# written for; otherwise that change is skipped and klippy.log says so.
+# applies those fixes, a fix for QIDI's own early stepper enable, and
+# cheaper versions of main-loop and G-code handling, to QIDI's classes when
+# Klipper loads it, each only when the function it replaces is exactly the
+# one it was written for; otherwise that change is skipped and klippy.log
+# says so.
 #
 # - Homing endstop sync (upstream 8e6e467eb): MCU_trsync.start scheduled
 #   the trsync start and timeout messages for the time they take effect
@@ -100,6 +101,24 @@
 #   until 2025, so a request also waits until it is REQUEST_AHEAD from
 #   taking effect, and a timer sends it then. QIDI's own fan and pin code
 #   still sets the pin, with its kick start and tachometer check.
+# - Command parameters: Klipper split every extended command's parameters
+#   with Python's shlex, about 16-20 us each on a Mac and ten times that on
+#   the printer, and a command a Valve Oil wrapper passes on to the handler
+#   it replaced was split twice. Parameters without quotes or a backslash
+#   are now split on spaces, tabs, and line ends, which gives shlex's words
+#   for them, and a command is split once. Others go through shlex as before.
+# - Blank script lines: a macro's blank lines each went to Klipper's default
+#   handler, which ignores them. While the printer is ready they're skipped
+#   before that; the "not ready" error and the serial "ok" are unchanged.
+# - Speed-only moves: a G0/G1 with no axis, such as a slicer's "G1 F3000",
+#   went through every move transform to build a move of no length that the
+#   toolhead dropped. It now only sets the speed when G-code's position and
+#   the toolhead's are where the last G0/G1 left them; otherwise it moves
+#   the toolhead back to G-code's position, as before.
+# - Pressure advance messages: SET_PRESSURE_ADVANCE wrote klippy.log and the
+#   console each time, and slicers send it at every layer. It still applies
+#   the values every time, but writes them only when they change or when
+#   it's sent without ADVANCE or SMOOTH_TIME.
 
 import gc
 import hashlib
@@ -107,14 +126,18 @@ import inspect
 import json
 import logging
 import math
+import re
+import shlex
 import time
 
+import gcode
 import mcu
 import reactor
 import serialhdl
 import toolhead
 import webhooks
-from . import fan, heaters, output_pin, probe, stepper_enable, tmc
+from kinematics import extruder
+from . import fan, gcode_move, heaters, output_pin, probe, stepper_enable, tmc
 
 try:
     # Klipper 0.14 and later
@@ -198,6 +221,14 @@ ORIGINALS = {
         "15ebf889ab7e1472e8267ef5a9b7f68e2abfc48b6354e441724f47172f13854f",
     "PrinterOutputPin._set_pin":
         "98178f5f38d49f2227c8e2cb0ef31af343eff69cd1c1909fc496de1237858a01",
+    "GCodeDispatch._get_extended_params":
+        "9e4ce9f06cf2a01561592ef5e4c5cd74864dabfd8a551efb91c55b868be2ed12",
+    "GCodeDispatch._process_commands":
+        "42766fbdbca9d6f974275862b7f5c4cc61881e2ec1e15a4a7c39bffbc07b61b8",
+    "GCodeMove.cmd_G1":
+        "5fb24a425e118522eaa1c6d8e430a89c2705bb668a8c1b3b2b1fb0c425c3b061",
+    "ExtruderStepper.cmd_SET_PRESSURE_ADVANCE":
+        "8868f2e266f0721b3242e7ace333bac3a2335642b46a5bb609a163c84d0d6d55",
 }
 
 
@@ -684,6 +715,232 @@ def _fix_pin_requests():
             "PrinterOutputPin._set_pin", _pin_set_pin)))
 
 
+# ------------------------------------------------------ command parameters
+# Parameter text with none of these splits as shlex.split splits it: QIDI's
+# pattern has already cut the line at "#", "*", or ";".
+_SHLEX_SPECIAL = re.compile(r"[\"'\\]")
+# Words between runs of shlex's whitespace; str.split() would also split on
+# whitespace shlex keeps in a word.
+_plain_words = re.compile(r"[^ \t\r\n]+").findall
+
+
+def _get_extended_params(self, gcmd):
+    if gcmd._vo_extended:
+        # A wrapper passing the command on to the handler it replaced.
+        # Parameters are parsed once, so a change a wrapper makes to them
+        # reaches that handler; build a new command (create_gcode_command)
+        # to pass on different parameters.
+        return gcmd
+    m = self.extended_r.match(gcmd.get_commandline())
+    if m is None:
+        raise self.error("Malformed command '%s'"
+                         % (gcmd.get_commandline(),))
+    eargs = m.group('args')
+    try:
+        if _SHLEX_SPECIAL.search(eargs) is None:
+            words = _plain_words(eargs)
+        else:
+            words = shlex.split(eargs)
+        eparams = [earg.split('=', 1) for earg in words]
+        eparams = {k.upper(): v for k, v in eparams}
+        gcmd._params.clear()
+        gcmd._params.update(eparams)
+    except ValueError as e:
+        raise self.error("Malformed command '%s'"
+                         % (gcmd.get_commandline(),))
+    gcmd._vo_extended = True
+    return gcmd
+
+
+def _fix_extended_params():
+    if not _replace(gcode.GCodeDispatch, "_get_extended_params",
+                    "GCodeDispatch._get_extended_params",
+                    _get_extended_params):
+        return False
+    # Commands start unparsed; set before the first command can arrive.
+    gcode.GCodeCommand._vo_extended = False
+    return True
+
+
+# ------------------------------------------------------- blank script lines
+def _process_commands(self, commands, need_ack=True):
+    # 使用本地世代值以支持外部中断（如取消打印）后跳出循环
+    local_epoch = self.abort_epoch
+    for line in commands:
+        if self.abort_epoch != local_epoch:
+            break
+        # Ignore comments and leading/trailing spaces
+        line = origline = line.strip()
+        if not line and not need_ack and self.is_printer_ready:
+            # A blank script line, which cmd_default ignores.
+            continue
+        cpos = line.find(';')
+        if cpos >= 0:
+            line = line[:cpos]
+        # Break line into parts and determine command
+        parts = self.args_r.split(line.upper())
+        numparts = len(parts)
+        cmd = ""
+        if numparts >= 3 and parts[1] != 'N':
+            cmd = parts[1] + parts[2].strip()
+        elif numparts >= 5 and parts[1] == 'N':
+            # Skip line number at start of command
+            cmd = parts[3] + parts[4].strip()
+        # Build gcode "params" dictionary
+        params = {parts[i]: parts[i+1].strip()
+                  for i in range(1, numparts, 2)}
+        gcmd = gcode.GCodeCommand(self, cmd, origline, params, need_ack)
+        # Invoke handler for command
+        handler = self.gcode_handlers.get(cmd, self.cmd_default)
+        try:
+            handler(gcmd)
+        except self.error as e:
+            self._respond_error(str(e))
+            self.printer.send_event("gcode:command_error")
+            if not need_ack:
+                raise
+        except:
+            msg = 'Internal error on command:"%s"' % (cmd,)
+            logging.exception(msg)
+            self.printer.invoke_shutdown(msg)
+            self._respond_error(msg)
+            if not need_ack:
+                raise
+        gcmd.ack()
+
+
+# ------------------------------------------------------- speed-only moves
+def _cmd_G1(self, gcmd):
+    # Move
+    params = gcmd.get_command_parameters()
+    moves = False
+    try:
+        for pos, axis in enumerate('XYZ'):
+            if axis in params:
+                moves = True
+                v = float(params[axis])
+                if not self.absolute_coord:
+                    # value relative to position of last move
+                    self.last_position[pos] += v
+                else:
+                    # value relative to base coordinate position
+                    self.last_position[pos] = v + self.base_position[pos]
+        if 'E' in params:
+            moves = True
+            v = float(params['E']) * self.extrude_factor
+            if not self.absolute_coord or not self.absolute_extrude:
+                # value relative to position of last move
+                self.last_position[3] += v
+            else:
+                # value relative to base coordinate position
+                self.last_position[3] = v + self.base_position[3]
+        if 'F' in params:
+            gcode_speed = float(params['F'])
+            if gcode_speed <= 0.:
+                raise gcmd.error("Invalid speed in '%s'"
+                                 % (gcmd.get_commandline(),))
+            self.speed = gcode_speed * self.speed_factor
+    except ValueError as e:
+        raise gcmd.error("Unable to parse move '%s'"
+                         % (gcmd.get_commandline(),))
+    th = self._vo_toolhead
+    if th is None:
+        th = self._vo_toolhead = self.printer.lookup_object('toolhead', None)
+        if th is None:
+            self.move_with_transform(self.last_position, self.speed)
+            return
+        self._vo_exclude = self.printer.lookup_object('exclude_object', None)
+    sent = self._vo_sent
+    exclude = self._vo_exclude
+    # sent[2] is the position list the last move was sent from; only
+    # reset_last_position replaces it, after asking the transforms for the
+    # position, and one may apply something it picked up then, as
+    # z_thermal_adjust does a temperature change.
+    if (not moves and sent is not None and self.last_position is sent[2]
+            and self.last_position == sent[0]
+            and th.commanded_pos == sent[1]
+            and not getattr(th, 'e_enable', False)
+            and (exclude is None or exclude.next_transform is None)):
+        # Nothing has moved since the last G0/G1, so this one would queue a
+        # move of no length, which the toolhead drops. QIDI's small-extrusion
+        # accumulator (e_enable) resets on one, so it still gets it. Once a
+        # part is cancelled, exclude_object enters or leaves it on any move
+        # and sets its retract compensation from it, so it gets every one
+        # until the next print.
+        return
+    position = self.last_position
+    self.move_with_transform(position, self.speed)
+    if getattr(th, 'e_enable', False) or self.last_position is not position:
+        # The accumulator can drop a small extrusion's whole move, leaving
+        # the toolhead short of G-code's position. A position reset while
+        # the move waited for queue space has to count too.
+        self._vo_sent = None
+        return
+    self._vo_sent = (list(self.last_position), list(th.commanded_pos),
+                     self.last_position)
+
+
+def _fix_speed_only_moves(printer):
+    original = gcode_move.GCodeMove.__dict__.get("cmd_G1")
+    if not _replace(gcode_move.GCodeMove, "cmd_G1", "GCodeMove.cmd_G1",
+                    _cmd_G1):
+        return False
+    gcode_move.GCodeMove._vo_toolhead = None
+    gcode_move.GCodeMove._vo_exclude = None
+    gcode_move.GCodeMove._vo_sent = None
+    move = printer.lookup_object("gcode_move", None)
+    if move is None:
+        # The toolhead loads gcode_move once every config section has
+        # loaded, unless a section before this one needed it; its G0 and G1
+        # will then be the fixed method.
+        return True
+    # A section before this one loaded gcode_move, which registered QIDI's
+    # G0 and G1 then.
+    dispatch = printer.lookup_object("gcode")
+    taken = []
+    for cmd in ("G1", "G0"):
+        handler = dispatch.ready_gcode_handlers.get(cmd)
+        func = getattr(handler, "__func__", None)
+        if getattr(handler, "__self__", None) is not move \
+                or func not in (original, _cmd_G1):
+            taken.append(cmd)
+            continue
+        if func is original:
+            dispatch.register_command(cmd, None)
+            dispatch.register_command(cmd, move.cmd_G1,
+                                      desc=dispatch.gcode_help.get(cmd))
+    if taken:
+        # Another module has these commands; what it calls isn't known.
+        logging.info("vo_klipper_fixes: %s isn't gcode_move's own",
+                     " and ".join(taken))
+        return False
+    return True
+
+
+# ------------------------------------------------ pressure advance messages
+def _cmd_SET_PRESSURE_ADVANCE(self, gcmd):
+    before = (self.pressure_advance, self.pressure_advance_smooth_time)
+    pressure_advance = gcmd.get_float('ADVANCE', self.pressure_advance,
+                                      minval=0.)
+    smooth_time = gcmd.get_float('SMOOTH_TIME',
+                                 self.pressure_advance_smooth_time,
+                                 minval=0., maxval=.200)
+    self._set_pressure_advance(pressure_advance, smooth_time)
+    msg = ("pressure_advance: %.6f\n"
+           "pressure_advance_smooth_time: %.6f"
+           % (pressure_advance, smooth_time))
+    params = gcmd.get_command_parameters()
+    if (pressure_advance, smooth_time) == before and (
+            'ADVANCE' in params or 'SMOOTH_TIME' in params):
+        # The same values again, as slicers send at every layer. A new log
+        # file still starts with them.
+        self.printer.set_rollover_info(
+            self.name, "%s: %s" % (self.name, msg), log=False)
+        return
+    self.printer.set_rollover_info(self.name, "%s: %s" % (self.name, msg))
+    gcmd.respond_info(msg, log=False)
+
+
 # ------------------------------------------------------------ probe retries
 def _run_probe(self, gcmd):
     if not self.multi_probe_pending:
@@ -892,6 +1149,16 @@ class KlipperFixes:
                 "ProbeSessionHelper.run_probe", _run_probe)),
             ("G-code time slices", _fix_move_slices),
             ("fan and pin requests", _fix_pin_requests),
+            ("command parameters", _fix_extended_params),
+            ("blank script lines", lambda: _replace(
+                gcode.GCodeDispatch, "_process_commands",
+                "GCodeDispatch._process_commands", _process_commands)),
+            ("speed-only moves",
+             lambda: _fix_speed_only_moves(self.printer)),
+            ("pressure advance messages", lambda: _replace(
+                extruder.ExtruderStepper, "cmd_SET_PRESSURE_ADVANCE",
+                "ExtruderStepper.cmd_SET_PRESSURE_ADVANCE",
+                _cmd_SET_PRESSURE_ADVANCE)),
         ]
         if msgspec is None:
             logging.info("vo_klipper_fixes: msgspec isn't installed for "

@@ -17,6 +17,8 @@
     "move_z": "Mover Z",
     "home_xy": "Hacer home en X e Y",
     "home_z": "Hacer home en Z",
+    "bed_down": "Cama abajo",
+    "bed_up": "Cama arriba",
     "z_up": "Z+: la cama baja",
     "z_down": "Z−: la cama sube",
     "step": "Paso (mm)",
@@ -34,7 +36,9 @@
     "relative": "Relativo",
     "live_position": "Posición actual",
     "move_to": "Mover {{axis}} a",
-    "position_note": "Escribe una posición y pulsa Enter para mover el cabezal allí. Los números pequeños indican dónde está el cabezal ahora."
+    "position_note": "Escribe una posición y pulsa Enter para mover el cabezal allí. Los números pequeños indican dónde está el cabezal ahora.",
+    "z_top": "Z hasta arriba (cama a Z {{z}} mm)",
+    "z_bottom": "Z hasta abajo (cama a Z {{z}} mm)"
   },
   "tools": {
     "title": "Herramientas",

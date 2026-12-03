@@ -51,6 +51,12 @@
 # behavior stay QIDI's. Boxes on any other firmware keep QIDI's read. The tag
 # layouts are in openspec/observations/qidi-box/material-metadata.md.
 #
+# Each of QIDI's slot reads (a spool inserted, or READ_RFID) ends with the
+# SLOT_READ_EVENT Klipper event: the slot, and a short hash of the UID of the
+# tag QIDI accepted for it, or None when QIDI accepted no tag or its two
+# confirming reads came from different tags. vo_spoolman uses it to give the
+# slot the Spoolman spool that tag belongs to.
+#
 # QIDI's INIT_GLOBALS runs INIT_RFID_READ 5 s into Klipper's ready callbacks.
 # QIDI's controller takes its saved variables and Box adapter in its own
 # ready callback, one of the last, and INIT_RFID_READ uses both unchecked.
@@ -95,6 +101,7 @@ WRITE_TURN = 800.  # a little over one turn of a full spool (450-650 mm on a Plu
 WRITE_SECONDS = 60.  # turning by hand
 WRITE_TIMEOUT = 10  # reader timer units for write frames; tags take up to 10 ms to program
 INIT_READ = "INIT_RFID_READ"
+SLOT_READ_EVENT = "vo_box_rfid:slot_read"
 INIT_READ_POLL, INIT_READ_WAIT = 0.25, 60.
 ANYCUBIC_HEADER = b"\x7b\x00\x65\x00"
 ELEGOO_HEADER = b"\x36\xee\xee\xee"
@@ -664,6 +671,9 @@ class TagReader:
         self.select, self.transceive, self.original = select, transceive, original
         self.mutex = owner.reactor.mutex()
         self.last, self.last_tag = {}, {}  # latest poll, and latest poll that found a tag
+        # QIDI's polls so far and the hashed UID of the latest one's tag (None without one), for BoxRfid's read
+        # sessions; kept out of the status.
+        self.polls, self.uid = 0, None
 
     def _select(self):
         params = self.select.send([self.rfid.oid])
@@ -780,6 +790,8 @@ class TagReader:
     def send(self, data, *args, **kwargs):
         oid = data[0]
         with self.mutex:
+            self.polls += 1
+            self.uid = None
             try:
                 return self._read(oid)
             except Exception:
@@ -791,6 +803,7 @@ class TagReader:
         if status != 1:
             self._record(tag=None, status=status)
             return self._empty(status, oid)
+        self.uid = tag_id(ident)
         sak = tag_sak(ident)
         if sak & 0x08:
             block = None
@@ -1075,6 +1088,14 @@ def slot_label(slot):
     return "%d%s" % (slot // 4 + 1, "ABCD"[slot % 4])
 
 
+def _stepper_slot(stepper):
+    """The slot number of QIDI's box_stepper object (stepper_name 'slotN'), or None."""
+    name = getattr(stepper, "stepper_name", None)
+    if isinstance(name, str) and name.startswith("slot") and name[4:].isdigit() and int(name[4:]) < 16:
+        return int(name[4:])
+    return None
+
+
 def redacted_ident(ident):
     """ATQA, UID length, and SAKs; never UID bytes."""
     levels = next((i + 1 for i in range(3) if not ident[17 + i] & 0x04), 3)
@@ -1158,7 +1179,45 @@ class BoxRfid:
             reader = TagReader(self, name.split()[-1], rfid, select, transceive, query)
             rfid.fm17550_read_card = reader
             self.readers[reader.name] = reader
+            self._follow_reads(reader)
         logging.info("vo_box_rfid: tag reading on %s", sorted(self.readers) or "no reader (stock Box firmware)")
+
+    def _follow_reads(self, reader):
+        """Wrap QIDI's poll timer for READER's slot reads (box_rfid.so, harness 2026-12-03): start_rfid_read(stepper)
+        saves the slot's box_stepper as rfid.stepper and the start time as rfid_read_start_time, then registers
+        _schedule_rfid_read, looked up on the instance, which polls the reader. Two identical blocks in a row set
+        had_get_value, save the slot's filament, and clear read_rfid_timer; a read that runs out clears it with
+        had_get_value still False. Without those names QIDI's read is left as it is and no slot read is reported."""
+        rfid = reader.rfid
+        schedule = getattr(rfid, "_schedule_rfid_read", None)
+        if schedule is None or not all(hasattr(rfid, name) for name in ("read_rfid_timer", "had_get_value")):
+            logging.info("vo_box_rfid: %s's slot reads aren't followed; Spoolman spools won't follow its tags",
+                         reader.name)
+            return
+        session = {"start": None, "uids": []}
+
+        def follow(eventtime):
+            start = getattr(rfid, "rfid_read_start_time", None)
+            if start != session["start"]:
+                session.update(start=start, uids=[])
+            slot = _stepper_slot(getattr(rfid, "stepper", None))
+            polls = reader.polls
+            result = schedule(eventtime)
+            if reader.polls != polls:
+                session["uids"].append(reader.uid)
+            if getattr(rfid, "read_rfid_timer", None) is None and slot is not None:
+                uids, accepted = session["uids"], getattr(rfid, "had_get_value", False) is True
+                session.update(start=None, uids=[])
+                uid = uids[-1] if accepted and len(uids) >= 2 and uids[-1] is not None and uids[-1] == uids[-2] \
+                    else None
+                if accepted and uid is None:
+                    logging.info("vo_box_rfid: slot %s's read wasn't confirmed by one tag", slot_label(slot))
+                try:
+                    self.printer.send_event(SLOT_READ_EVENT, slot, uid)
+                except Exception:
+                    logging.exception("vo_box_rfid: slot %s's read handlers failed", slot_label(slot))
+            return result
+        rfid._schedule_rfid_read = follow
 
     def _write_report(self, prefix, label, report):
         report = dict(report, created=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))

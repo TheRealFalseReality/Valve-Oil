@@ -6,6 +6,11 @@
   cursor: pointer;
 }
 .vo-range:disabled { opacity: 0.45; cursor: not-allowed; }
+/* The slider's pointer handling (Slider in common.tsx): the input only draws and takes the keyboard, and the box around it
+   takes the pointer, leaving upright finger moves to scroll the page. */
+.vo-range-hit { touch-action: pan-y; cursor: pointer; }
+.vo-range-hit.disabled { cursor: not-allowed; }
+.vo-range-hit > .vo-range { display: block; pointer-events: none; }
 .vo-range::-webkit-slider-runnable-track {
   height: 6px;
   border-radius: 99px;
@@ -27,8 +32,12 @@
 
 /* The jog pad's buttons: thumb-sized squares. */
 .jog { width: 52px; height: 52px; padding: 0 !important; display: grid; place-items: center; border-radius: 12px; line-height: 1; }
-.jog .ax { font-size: 10px; font-weight: 700; color: var(--ink-3); }
+.jog .ax { white-space: nowrap; font-size: 10px; font-weight: 700; color: var(--ink-3); }
 .jog.home { color: var(--accent-ink); }
+/* The Z buttons say which way the bed moves, so they widen to fit the words. */
+.jog-z .jog { width: 100%; min-width: 52px; padding: 0 8px !important; }
+/* The ends of the Z column, "Z all the way up" and "down": shorter than the jogs. */
+.jog-z .jog.end { height: 40px; gap: 1px; }
 @media (min-width: 640px) {
   .jog { width: 58px; height: 58px; }
 }
@@ -39,3 +48,4 @@
 /* A slider's value as a button that opens its presets. */
 .slider-value { width: 52px; flex: none; justify-content: flex-end; border: 0; background: none; padding: 2px 4px; border-radius: 6px; text-align: right; font-weight: 600; display: inline-flex; }
 .slider-value:hover { background: var(--hover); }
+

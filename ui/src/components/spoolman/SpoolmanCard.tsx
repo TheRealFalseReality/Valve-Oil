@@ -8,9 +8,10 @@ import { usePrinter } from '../../state/printer'
 import { QIDI_BOX_EXTERNAL_SLOT, qidiBoxSlotLabel } from '../../state/box'
 import { ensureSpool, startSpoolman, useSpoolman, type SocketDiagnostic } from './store'
 import { SpoolIcon } from './SpoolIcon'
-import { SpoolSelectionDialog } from './SpoolSelectionDialog'
+import { SpoolSelectionDialog, type SlotChoice } from './SpoolSelectionDialog'
 import { fmtLength, fmtWeight, slotSpools, spoolPageUrl, toSpool, type Spool } from './spoolman'
 import { t, type MessageKey } from '../../i18n'
+import { usePhoneFold } from '../home-deck/fold'
 
 // Fluidd's wording, with the page named for this UI instead of Fluidd.
 const LIVE_UPDATES: Record<SocketDiagnostic, MessageKey> = {
@@ -52,6 +53,9 @@ function SpoolmanCardBody({ className, showSlots }: { className: string; showSlo
   const spools = useMemo(() => new Map(raw.map((s) => [s.id, toSpool(s)])), [raw])
   const active = connected && activeId != null ? spools.get(activeId) : undefined
   const [open, setOpen] = useState(false)
+  // Set when a slot's row opened the selection, for that slot's spool rather than the active one.
+  const [choice, setChoice] = useState<SlotChoice | null>(null)
+  const fold = usePhoneFold('spoolman')
 
   // The active spool or a slot's spool may be archived, so missing from the list; read those one by one.
   useEffect(() => {
@@ -61,16 +65,32 @@ function SpoolmanCardBody({ className, showSlots }: { className: string; showSlo
 
   // With vo_spoolman, Change spool sets the loaded slot's spool (Valve Oil's Moonraker patch passes it on).
   const target = klippyReady && perSlot?.loadedSlot != null ? slotTarget(perSlot.loadedSlot) : null
-  // With no slot spools set the active spool doesn't follow the loaded slot, so there's nothing per slot to show.
-  const slotRows = showSlots && perSlot?.spools.size ? [...new Set([...perSlot.spools.keys(), ...(perSlot.loadedSlot != null ? [perSlot.loadedSlot] : [])])].sort((a, b) => a - b) : []
+  // With no slot spools set the active spool doesn't follow the loaded slot, so there's nothing per slot to show. A slot
+  // whose spool tag belongs to no spool yet is listed to be given one.
+  const slotRows =
+    showSlots && perSlot && (perSlot.spools.size || perSlot.needsSpool.size)
+      ? [...new Set([...perSlot.spools.keys(), ...perSlot.needsSpool, ...(perSlot.loadedSlot != null ? [perSlot.loadedSlot] : [])])].sort((a, b) => a - b)
+      : []
+  const pick = (slot: number) => {
+    setChoice({ slot, spool: perSlot?.spools.get(slot) ?? null, loaded: perSlot?.loadedSlot === slot })
+    setOpen(true)
+  }
 
   return (
     <Card
       className={className}
+      fold={fold}
       title="Spoolman"
       icon={<Disc3 size={14} />}
       aside={
-        <button className="btn btn-sm" disabled={!connected} onClick={() => setOpen(true)}>
+        <button
+          className="btn btn-sm"
+          disabled={!connected}
+          onClick={() => {
+            setChoice(null)
+            setOpen(true)
+          }}
+        >
           {t('spoolman.change_spool')}
         </button>
       }
@@ -91,12 +111,20 @@ function SpoolmanCardBody({ className, showSlots }: { className: string; showSlo
           <SectionLabel className="mb-1.5">{t('spoolman.box_slots')}</SectionLabel>
           <div className="grid gap-0.5">
             {slotRows.map((slot) => (
-              <SlotRow key={slot} slot={slot} spoolId={perSlot!.spools.get(slot) ?? null} spool={spools.get(perSlot!.spools.get(slot) ?? -1)} loaded={perSlot!.loadedSlot === slot} />
+              <SlotRow
+                key={slot}
+                slot={slot}
+                spoolId={perSlot!.spools.get(slot) ?? null}
+                spool={spools.get(perSlot!.spools.get(slot) ?? -1)}
+                loaded={perSlot!.loadedSlot === slot}
+                newTag={perSlot!.needsSpool.has(slot)}
+                onPick={klippyReady ? () => pick(slot) : undefined}
+              />
             ))}
           </div>
         </div>
       )}
-      <SpoolSelectionDialog open={open} onClose={() => setOpen(false)} target={target} />
+      <SpoolSelectionDialog open={open} onClose={() => setOpen(false)} target={choice ? slotTarget(choice.slot) : target} slot={choice} />
     </Card>
   )
 }
@@ -181,19 +209,28 @@ function Amount({ value, of, sub }: { value: string; of: string; sub?: boolean }
   )
 }
 
-function SlotRow({ slot, spoolId, spool, loaded }: { slot: number; spoolId: number | null; spool: Spool | undefined; loaded: boolean }) {
+/** A slot and its spool; tapping it chooses the slot's spool. */
+function SlotRow({ slot, spoolId, spool, loaded, newTag, onPick }: { slot: number; spoolId: number | null; spool: Spool | undefined; loaded: boolean; newTag: boolean; onPick?: () => void }) {
   return (
-    <div className={`flex min-w-0 items-center gap-2.5 rounded-lg px-2 py-1 ${loaded ? 'bg-accent-tint' : ''}`}>
+    <button
+      type="button"
+      disabled={!onPick}
+      onClick={onPick}
+      title={t('spoolman.choose_for', { slot: qidiBoxSlotLabel(slot) })}
+      className={`flex w-full min-w-0 items-center gap-2.5 rounded-lg border-0 px-2 py-1 text-left text-inherit disabled:cursor-default ${loaded ? 'bg-accent-tint' : 'bg-transparent enabled:hover:bg-hover'}`}
+    >
       <span className={`w-7 flex-none text-[13px] font-bold ${loaded ? 'text-accent-ink' : 'text-ink-2'}`}>{qidiBoxSlotLabel(slot)}</span>
       <SpoolIcon spool={spool} size={32} />
-      <div className="min-w-0 flex-1">
-        <div className="truncate font-semibold">
-          {spoolId == null ? <span className="text-ink-3">{t('spoolman.no_spool')}</span> : (spool?.filament_name ?? t('spoolman.spool_n', { id: spoolId }))}
-        </div>
-        <div className="truncate text-[12px] text-ink-3">{sentence([slot === QIDI_BOX_EXTERNAL_SLOT ? t('box.external_spool') : null, loaded ? t('spoolman.loaded') : null, spoolId != null ? `#${spoolId}` : null])}</div>
-      </div>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-semibold">
+          {newTag ? <span className="text-warn">{t('spoolman.new_spool')}</span> : spoolId == null ? <span className="text-ink-3">{t('spoolman.no_spool')}</span> : (spool?.filament_name ?? t('spoolman.spool_n', { id: spoolId }))}
+        </span>
+        <span className="block truncate text-[12px] text-ink-3">
+          {newTag ? t('spoolman.new_spool_hint') : sentence([slot === QIDI_BOX_EXTERNAL_SLOT ? t('box.external_spool') : null, loaded ? t('spoolman.loaded') : null, spoolId != null ? `#${spoolId}` : null])}
+        </span>
+      </span>
       {spool && <span className="num flex-none text-[12.5px] font-semibold">{fmtWeight(spool.remaining_weight, 0)}</span>}
-    </div>
+    </button>
   )
 }
 

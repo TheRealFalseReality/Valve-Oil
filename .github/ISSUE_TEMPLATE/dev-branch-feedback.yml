@@ -62,6 +62,7 @@ body:
         - Filament changes
         - QIDI Box loads and unloads
         - End of print
+        - Valve Oil UI
         - Fluidd
         - Other
     validations:

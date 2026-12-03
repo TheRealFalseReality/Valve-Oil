@@ -654,16 +654,26 @@ class ForceMove:
 
 
 class Fan:
-    """fan_generic, heater_fan, controller_fan: a speed, and SET_FAN_SPEED for fan_generic."""
+    """fan_generic, heater_fan, controller_fan: a speed, and SET_FAN_SPEED for fan_generic. Klipper's fan_generic
+    sets its fan (`fan`) with set_speed_from_command, which vo_part_fan calls for M106 and M107; this is both. Each
+    change is noted with the trace entry running when it was made, for part_fan_at_wipes."""
 
     def __init__(self, config, settable):
+        self.printer = config.get_printer()
         self.speed = 0.
+        self.fan = self
+        self.changes = []
         if settable:
-            config.get_printer().lookup_object("gcode").register_mux_command(
+            self.printer.lookup_object("gcode").register_mux_command(
                 "SET_FAN_SPEED", "FAN", config.get_name().split()[-1], self.cmd_SET_FAN_SPEED)
 
     def cmd_SET_FAN_SPEED(self, gcmd):
-        self.speed = gcmd.get_float("SPEED", 0.)
+        self.set_speed_from_command(gcmd.get_float("SPEED", 0.))
+
+    def set_speed_from_command(self, value):
+        self.speed = value
+        trace = self.printer.trace
+        self.changes.append((trace[-1] if trace else None, value))
 
     def get_status(self, eventtime):
         return {"speed": self.speed, "rpm": None}

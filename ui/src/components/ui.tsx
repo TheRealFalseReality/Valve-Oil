@@ -1,22 +1,30 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { CircleAlert, CircleCheck, Info, TriangleAlert, X } from 'lucide-react'
 import { t } from '../i18n'
+import { PhoneFoldTitle, type PhoneFold } from './home-deck/fold'
 
 const dialogStack: HTMLElement[] = []
 // Everything Tab can land on inside a dialog, for keeping Tab within it.
 const FOCUSABLE = 'a[href], area[href], button, input, select, textarea, summary, iframe, audio[controls], video[controls], [contenteditable]:not([contenteditable="false"]), [tabindex]'
 
-export function Card({ title, icon, aside, children, className = '' }: { title?: ReactNode; icon?: ReactNode; aside?: ReactNode; children: ReactNode; className?: string }) {
+/** A card with a title. With `fold` (a Home card's usePhoneFold), the title folds it on a phone. */
+export function Card({ title, icon, aside, children, className = '', fold }: { title?: ReactNode; icon?: ReactNode; aside?: ReactNode; children: ReactNode; className?: string; fold?: PhoneFold }) {
+  const open = fold?.open ?? true
+  const heading = (
+    <>
+      {icon}
+      {title}
+    </>
+  )
   return (
-    <section className={`card ${className}`}>
+    <section className={`card ${open ? '' : 'folded'} ${className}`}>
       {title && (
         <h3 className="card-title">
-          {icon}
-          {title}
-          {aside && <span className="aside">{aside}</span>}
+          {fold ? <PhoneFoldTitle fold={fold}>{heading}</PhoneFoldTitle> : heading}
+          {aside && open && <span className="aside">{aside}</span>}
         </h3>
       )}
-      {children}
+      {open && children}
     </section>
   )
 }
@@ -156,7 +164,20 @@ export function Dialog({ open, onClose, title, children, footer, size }: { open:
   if (!open) return null
   return (
     <div className="dialog-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) { e.preventDefault(); onClose() } }}>
-      <div ref={dialogRef} className={`dialog ${size ?? ''}`} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
+      <div
+        ref={dialogRef}
+        className={`dialog ${size ?? ''}`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        // A field that acts on Enter can close the dialog, and focus goes back to its opener before the browser
+        // delivers the same Enter to it as a click, so a still-open menu's "Add directory" opened a fresh prompt.
+        // Fields in a form keep Enter, which submits the form.
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && e.target instanceof HTMLInputElement && !e.target.form) e.preventDefault()
+        }}
+      >
         <div className="flex items-center gap-3 border-b border-line px-5 py-4">
           <div id={titleId} className="min-w-0 flex-1 text-[15px] font-semibold">{title}</div>
           <button className="iconbtn" onClick={onClose} aria-label={t('common.close')}>

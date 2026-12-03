@@ -6,26 +6,34 @@ import { SlotPanel } from '../box/SlotPanel'
 import { slotByIndex, useBox, QIDI_BOX_EXTERNAL_SLOT } from '../../state/box'
 import { href } from '../../lib/router'
 import { t } from '../../i18n'
+import { PhoneFoldTitle, usePhoneFold } from './fold'
 
 export function ExternalSpoolDeck() {
   const box = useBox()
   const slot = slotByIndex(box, QIDI_BOX_EXTERNAL_SLOT)
+  const fold = usePhoneFold('external-spool')
   if (!box.hasController || !slot) return null
   return (
-    <section className="card">
+    <section className={`card ${fold.open ? '' : 'folded'}`}>
       <h3 className="card-title">
-        <CircleDot size={14} />
-        {t('box.external_spool')}
-        <span className="aside flex items-center gap-0.5">
-          <a href={href('filaments')} className="iconbtn h-7 w-7" title={t('home.box.filament_library')} aria-label={t('home.box.filament_library')}>
-            <Disc3 size={15} />
-          </a>
-        </span>
+        <PhoneFoldTitle fold={fold}>
+          <CircleDot size={14} />
+          {t('box.external_spool')}
+        </PhoneFoldTitle>
+        {fold.open && (
+          <span className="aside flex items-center gap-0.5">
+            <a href={href('filaments')} className="iconbtn h-7 w-7" title={t('home.box.filament_library')} aria-label={t('home.box.filament_library')}>
+              <Disc3 size={15} />
+            </a>
+          </span>
+        )}
       </h3>
-      <div className="grid gap-3">
-        {box.task && <Operation box={box} />}
-        <SlotPanel box={box} slot={slot} />
-      </div>
+      {fold.open && (
+        <div className="grid gap-3">
+          {box.task && <Operation box={box} />}
+          <SlotPanel box={box} slot={slot} />
+        </div>
+      )}
     </section>
   )
 }

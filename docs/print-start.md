@@ -40,6 +40,18 @@ SAVE_VARIABLE VARIABLE=vo_start_bed_mesh_profile VALUE='""'
 
 This works with files you've already sliced. The console says which one the start is using. The profile must exist, or Klipper stops the print start.
 
+## Bed mesh fade
+
+The bed mesh follows the bed in full up to 1 mm and fades out by 10 mm. Above 10 mm the toolhead moves flat, at the mesh's average height, and Klipper no longer splits each move along the mesh, which took time on every move of a print. QIDI's configuration applied the mesh at every height. This is Klipper's own `fade_start` and `fade_end`.
+
+Set the height with `vo_bed_mesh_fade_end`, or **Bed mesh fade height** in Valve Oil UI's [Settings → Printer](valve-oil-ui.md#printer-settings). It takes effect when Klipper next restarts. `0` applies the mesh at every height again:
+
+```gcode
+SAVE_VARIABLE VARIABLE=vo_bed_mesh_fade_end VALUE=0
+```
+
+Heights above `0` and below `5` count as `5`. Klipper refuses to load a mesh with a point further from Z0 than the fade distance, and a print start's mesh would fail. A `fade_start`, `fade_end`, or `fade_target` set in `printer.cfg`'s `[bed_mesh]` leaves the fade as `printer.cfg` has it, and the setting isn't used.
+
 ## Minimum chamber temperature
 
 Needs OrcaSlicer 2.4.2 or later with this project's start G-code.
@@ -58,11 +70,13 @@ Turning on the exhaust fan (`M106 P3`) no longer turns off the chamber heater. Q
 
 `WARNING: Exhaust fan turned on at 40% while the chamber heater is set to 60°C. The heater stays on. If your filament profile turned it on, turn off the profile's exhaust fan (air filtration) to heat the chamber fully.`
 
-The exhaust pulls heat out of the chamber. If the chamber stays more than 5 °C below its target for long, or stops gaining while it heats, Klipper stops the print with `Heater chamber not heating at expected rate`. Before that can happen, the exhaust fan is turned off for the rest of the print, and the console warns:
+The exhaust pulls heat out of the chamber. If the chamber stays more than 5 °C below its target for long, or stops gaining while it heats, Klipper stops the print with `Heater chamber not heating at expected rate`. Before that can happen, the exhaust fan is turned off, and the console warns:
 
-`WARNING: Exhaust fan turned off for the rest of the print. The chamber is at 56°C against its 60°C target and isn't keeping up; if it stays more than 5°C below for long, Klipper stops the print with 'Heater chamber not heating at expected rate'.`
+`WARNING: Exhaust fan turned off. The chamber is at 54°C against its 60°C target and isn't keeping up; if it stays more than 5°C below for long, Klipper stops the print with 'Heater chamber not heating at expected rate'. The print file can't turn it back on during this print; the console, Fluidd, Valve Oil UI, or the touchscreen can.`
 
-The fan is turned off when a chamber that had reached its target falls back to 4 °C below it, or when one that's still heating has gone 4 minutes without gaining 1 °C, half the 8 minutes Klipper allows. Later requests to turn the exhaust on during that print are ignored while the chamber heater is on, with a console note; the end-of-print exhaust still runs, since the chamber heater is off by then. The next print starts fresh. For filaments that need a heated chamber, turn off the exhaust fan in the filament profile.
+The fan is turned off when a chamber that had held at 4 °C below its target or warmer stays colder than that for 10 seconds, when the chamber has been far enough below the 5 °C band for long enough to use half of what Klipper allows, or when one that's still heating has gone 4 minutes without gaining 1 °C, half the 8 minutes Klipper allows. The chamber sensor wanders by about a tenth of a degree between readings, so a chamber sitting at the edge of the band, or at 4 °C below its target, doesn't turn the fan off.
+
+For the rest of that print, the print file's requests to turn the exhaust on are skipped while the chamber heater is on, with a console note. Those come from the filament profile's air filtration, which doesn't know the chamber fell behind. The end-of-print exhaust still runs, since the chamber heater is off by then. The exhaust slider in Valve Oil UI or Fluidd, `M106 P3` in the console, and the touchscreen still turn it on, and it's turned off again if the chamber falls behind. The next print starts fresh. For filaments that need a heated chamber, turn off the exhaust fan in the filament profile.
 
 ## Staggered heating
 
@@ -107,7 +121,7 @@ When you stop or cancel a print from Fluidd, the touchscreen, or the console (`C
 
 A cancel never homes. It moves only the axes Klipper has homed, so if X and Y aren't homed the toolhead stays where it is, and if Z isn't homed the bed stays put and the toolhead goes to the chute at its current height, which can take the nozzle across the top of the print. A print resumed after a power loss counts as homed, so cancelling it drops the bed and parks at the chute too. QIDI's park on the Plus 5 and Smart 5 skipped its lift after a power-loss resume and left the nozzle sitting on the print.
 
-If a new print starts while the nozzle cools, or you turn the part fan off or change its speed, the fan is left as the print or you set it.
+If a new print starts while the nozzle cools, or you turn the part fan off or change its speed, from the console or with a fan slider in Fluidd or Valve Oil UI, the fan is left as the print or you set it.
 
 Cancelling from Fluidd or Valve Oil UI while print start meshes the bed ends the mesh before its next probe touch, within a few seconds, and the cancel then parks as above. The mesh used to run to its last point first, minutes on a large mesh, with the nozzle still touching down on the bed. Heating in print start already stopped at once. `CANCEL_PRINT` typed in the console still waits for the command running to finish.
 
@@ -122,6 +136,12 @@ SAVE_VARIABLE VARIABLE=vo_pause_timeout_hours VALUE=24
 ```
 
 It applies from the next pause.
+
+When a paused print's time runs out, or the printer has sat idle for 12 hours with no print paused, QIDI's idle timeout turns the heaters and the part fan off. The console now says `Nothing has run for 12 hours, so the heaters and the part fan are off.`, with the hours it waited, and `klippy.log` records it. QIDI's message, `Pause Timeout: Turn off heaters`, read as if a print had been paused even when the printer was just idle.
+
+## Cleaning the nozzle outside a print
+
+QIDI's `CLEAR_NOZZLE` heats the nozzle, purges at the chute, and wipes it, and leaves the nozzle at 140 °C for the print start or bed calibration that called it. Run on its own, from Fluidd's macros or the console, it now turns the nozzle heater off when it ends, or when it stops with an error, and the console says so. Inside a print, print start, or calibration it keeps QIDI's 140 °C. Before, the nozzle stayed at 140 °C until something turned it off or the 12-hour idle timeout did.
 
 ## Z offset
 

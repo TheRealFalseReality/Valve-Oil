@@ -5,6 +5,7 @@ flowchart TD
   VO_FILAMENT_SENSOR_RUNOUT --> branch_runout_pause_then_recovery["runout_pause_then_recovery"]
   branch_runout_pause_then_recovery --> pause["pause"]
   RESUME --> branch_resume_by_filament_source["resume_by_filament_source"]
+  branch_resume_by_filament_source --> g28["g28"]
   branch_resume_by_filament_source --> OPTIMIZED_MOVE_TO_TRASH["OPTIMIZED_MOVE_TO_TRASH"]
   branch_resume_by_filament_source --> m109["m109"]
   branch_resume_by_filament_source --> RESUME_PRINT["RESUME_PRINT"]

@@ -79,6 +79,20 @@
 # when commands sent to it stay unacknowledged for COMMAND_STALL seconds, the
 # console and klippy.log say so, and again with the stall's length when it
 # takes commands again or Klipper shuts down first.
+#
+# Main-loop blocks: Klipper sends the boards their steps from its main loop,
+# at most 0.7 s ahead of the moves. When one callback holds the loop longer
+# than that, the motion queue runs dry, the toolhead stops, and it restarts
+# with a jolt once the loop catches up. On the Max 4 that slips the closed-
+# loop X/Y motors (issue #454; a field print slipped right after a 0.71 s
+# block, its only stall in an hour). Klipper's own "Reactor ... busy" line
+# names the callback, such as the G-code reader, but not what inside it took
+# the time. A thread here watches when the loop last went round, and while
+# it hasn't for BLOCK_SAMPLE_AFTER seconds, samples the main thread's Python
+# stack every BLOCK_SAMPLE_INTERVAL. A block of BLOCK_REPORT seconds or more
+# then goes to klippy.log with the stacks it spent its time in, most
+# frequent first. This needs a Klipper that records when its loop last went
+# round (Valve Oil's, upstream v0.14); on QIDI's it does nothing.
 
 import collections
 import copy
@@ -154,6 +168,24 @@ LATE_COMMAND_STACK = 8
 # A board acknowledges within milliseconds, and Klipper's resends start after
 # 25 ms; counters read once a second can overstate a stall by up to a second.
 COMMAND_STALL = 3.
+# Main-loop blocks: how long the loop has to be stuck before its stack is
+# sampled, how often it is sampled then, how often the loop is checked
+# otherwise, and the shortest block reported. Upstream Klipper v0.14 flushes
+# steps when 0.45 s of them are left, so a block from about 0.45 s on can run
+# the motion queue dry; Valve Oil's Klipper keeps 1.95 s and QIDI's 2 s or
+# more, and a block this long still shows what holds the loop.
+BLOCK_SAMPLE_AFTER = 0.1
+BLOCK_SAMPLE_INTERVAL = 0.02
+BLOCK_CHECK_INTERVAL = 0.05
+BLOCK_REPORT = 0.4
+# Python calls kept per sample, innermost first, and how many different
+# stacks a report lists.
+BLOCK_STACK = 12
+BLOCK_STACKS_LOGGED = 3
+# Reports come at most this often; the next one counts the blocks between.
+BLOCK_REPEAT = 10.
+# The reactor function the main thread waits in while the loop is idle.
+REACTOR_WAIT = "_check_fd_activity"
 
 # The KlipperHealth of the running Klipper; the endstop wrapper outlives a
 # RESTART, which creates a new one.
@@ -855,7 +887,115 @@ class CommandStall:
                    _clock_time(self.progress_wall), self._resent(stats)))
 
 
+class LoopBlockWatcher:
+    """Samples the main thread's stack while Klipper's main loop is stuck in
+    one callback, and logs the stacks of each block of BLOCK_REPORT seconds
+    or more."""
+
+    def __init__(self, reactor, main_ident, frames=sys._current_frames,
+                 log=logging.warning):
+        self.reactor = reactor
+        self.main_ident = main_ident
+        self.frames = frames
+        self.log = log
+        # The loop's last pass when the current block's samples started.
+        self.block_from = None
+        self.samples = collections.Counter()
+        self.lines = {}
+        self.busy_at = None
+        self.slept = False
+        self.last_report = None
+        self.skipped = 0
+        self.stop = threading.Event()
+        self.thread = None
+
+    @staticmethod
+    def supported(reactor):
+        return isinstance(getattr(reactor, "_recent_eventtime", None), float)
+
+    def start(self):
+        self.thread = threading.Thread(target=self._run, daemon=True,
+                                       name="vo-loop-block-watcher")
+        self.thread.start()
+
+    def _run(self):
+        interval = BLOCK_CHECK_INTERVAL
+        while not self.stop.wait(interval):
+            try:
+                interval = self.check(self.reactor.monotonic())
+            except Exception:
+                logging.exception("vo_klipper_health: loop block watcher")
+                interval = 1.
+
+    def check(self, now):
+        """One look at the main loop; returns the time until the next."""
+        last = self.reactor._recent_eventtime
+        if self.block_from is not None and last != self.block_from:
+            self._ended(last)
+        if now - last < BLOCK_SAMPLE_AFTER:
+            return BLOCK_CHECK_INTERVAL
+        frame = self.frames().get(self.main_ident)
+        if frame is None:
+            return BLOCK_CHECK_INTERVAL
+        if frame.f_code.co_name == REACTOR_WAIT:
+            # Asleep until a timer or a board needs it. The loop notes its
+            # pass only once it wakes, so a block that ends in a sleep ends
+            # at its last busy sample.
+            if self.block_from is not None:
+                self.slept = True
+            return BLOCK_CHECK_INTERVAL
+        self.block_from = last
+        self.busy_at = now
+        stack = self._stack(frame)
+        # Samples in the same functions count together; the report shows the
+        # lines seen most often.
+        key = tuple(call.split(":", 1)[0] + " " + call.split(" ", 1)[1]
+                    for call in stack)
+        self.samples[key] += 1
+        self.lines.setdefault(key, collections.Counter())[stack] += 1
+        return BLOCK_SAMPLE_INTERVAL
+
+    @staticmethod
+    def _stack(frame):
+        calls = []
+        while frame is not None and len(calls) < BLOCK_STACK:
+            code = frame.f_code
+            calls.append("%s:%d %s" % (os.path.basename(code.co_filename),
+                                       frame.f_lineno, code.co_name))
+            frame = frame.f_back
+        return tuple(calls)
+
+    def _ended(self, resumed):
+        end = self.busy_at if self.slept else resumed
+        duration = end - self.block_from
+        samples, self.samples = self.samples, collections.Counter()
+        lines, self.lines = self.lines, {}
+        self.block_from = None
+        self.slept = False
+        if duration < BLOCK_REPORT or not samples:
+            return
+        if self.last_report is not None \
+                and end - self.last_report < BLOCK_REPEAT:
+            self.skipped += 1
+            return
+        self.last_report = end
+        skipped, self.skipped = self.skipped, 0
+        total = sum(samples.values())
+        stacks = "; ".join(
+            "%d%% in %s" % (round(100. * count / total), " < ".join(
+                lines[key].most_common(1)[0][0]))
+            for key, count in samples.most_common(BLOCK_STACKS_LOGGED))
+        self.log("vo_klipper_health: Klipper's main loop was blocked for "
+                 "%s%.2f s%s; %d stack samples, innermost call first: %s"
+                 % ("at least " if end != resumed else "", duration,
+                    " (%d more since the last report)" % (skipped,)
+                    if skipped else "", total, stacks))
+
+
 class KlipperHealth:
+    # The LoopBlockWatcher, started at the first klippy:ready.
+    block_watcher = None
+
     def __init__(self, config):
         self.printer = config.get_printer()
         self.reactor = self.printer.get_reactor()
@@ -890,6 +1030,8 @@ class KlipperHealth:
         self.printer.register_event_handler("klippy:ready", self._ready)
         self.printer.register_event_handler("klippy:shutdown",
                                             self._shutdown)
+        self.printer.register_event_handler("klippy:disconnect",
+                                            self._disconnect)
 
     def _connect(self):
         air = sys.modules.get("extras.air")
@@ -919,6 +1061,19 @@ class KlipperHealth:
                 continue
             self.command_stalls.append(CommandStall(mcu.get_name(), serial))
         self.reactor.register_timer(self._sample, self._waketime)
+        if self.block_watcher is None:
+            if LoopBlockWatcher.supported(self.reactor):
+                self.block_watcher = LoopBlockWatcher(
+                    self.reactor, threading.get_ident())
+                self.block_watcher.start()
+            else:
+                logging.info("vo_klipper_health: this Klipper doesn't record"
+                             " its main loop's passes; long blocks are not"
+                             " sampled")
+
+    def _disconnect(self):
+        if self.block_watcher is not None:
+            self.block_watcher.stop.set()
 
     def _shutdown(self):
         eventtime = self.reactor.monotonic()

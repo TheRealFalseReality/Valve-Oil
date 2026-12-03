@@ -59,7 +59,7 @@ Rescue flashes only with a backup of a validated bootloader. If every backup is 
 
 During a QIDI firmware update, the update stops with only Moonraker running and says to run rescue; rescue can run once the update has stopped. Then run `./install.sh` to finish the update.
 
-Uninstall and `restore.sh` do not change mainboard firmware. Use `./mainboard-firmware.sh restore`. While Valve Oil is installed, the next install, or the next update check with automatic updates on, flashes the pinned image again.
+[Uninstall](../docs/install.md#uninstall) runs `./mainboard-firmware.sh restore` first. `restore.sh` does not change mainboard firmware. While Valve Oil is installed, the next install, or the next update check with automatic updates on, flashes the pinned image again.
 
 ## Checks for developers
 

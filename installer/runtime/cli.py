@@ -20,6 +20,7 @@ from .auto_update import (
     current_auto_update_checksum,
     disable_auto_updates,
     enable_auto_updates,
+    selected_update_channel,
     prefetch_latest_release,
     newer_release,
     run_auto_update_check,
@@ -64,7 +65,7 @@ DEFAULT_PRINTER_DATA_ROOT = Path("/home/qidi/printer_data")
 USB_ORIGIN_ENV = "VO_USB_INSTALL"  # set by the USB installer for the runs it starts (usb_install.py)
 DEFAULT_FIRMWARE_MANIFEST = Path("/home/qidi/update/firmware_manifest.json")
 DEFAULT_MOONRAKER_URL = "http://127.0.0.1:7125/printer/objects/query?print_stats"
-FIRMWARE_MODES = {"box-firmware", "mainboard-firmware"}
+FIRMWARE_MODES = {"box-firmware", "mainboard-firmware", "thr-firmware"}
 AUTO_UPDATE_SWITCH_MODES = {"enable-auto-updates", "disable-auto-updates", "auto-update-status"}
 # --window not given: the saved window stays as it is.
 _UNCHANGED = object()
@@ -258,6 +259,9 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
             reporter.debug(event="cli.complete", mode=args.mode, return_code=rc)
             return rc
 
+        if args.mode == "thr-firmware" and args.box_action == "status":
+            return thr_firmware.run_thr_firmware(paths=paths, reporter=reporter, action="status", environ=env)
+
         if (not args.dry_run and not checking_only and not in_firmware_update
                 and (paths.printer_data_root / safety.THR_RECOVERY_MARKER).exists()):
             # A THR flash an earlier run left unfinished is finished first, as vo-thr-firmware.service does at boot.
@@ -267,6 +271,14 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                 except InstallerError as exc:
                     reporter.line(exc.message)
         safety.ensure_no_pending_firmware(paths.recovery_sentinel_path)
+
+        if args.mode == "thr-firmware":
+            # After any THR flash an earlier run left unfinished, finished just above.
+            with acquire(paths.lock_path):
+                rc = thr_firmware.run_thr_firmware(paths=paths, reporter=reporter, action=args.box_action,
+                                                   input_stream=input_stream, environ=env)
+            reporter.debug(event="cli.complete", mode=args.mode, return_code=rc)
+            return rc
 
         if args.mode == "complete-host-reboot":
             with acquire(paths.lock_path):
@@ -310,7 +322,8 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
 
         if args.mode == "auto-update-check":
             # Fetched before the lock: an exclusive hold stops print starts, and the network may be slow.
-            latest = prefetch_latest_release(env)
+            channel = selected_update_channel(paths)
+            latest = prefetch_latest_release(env, channel=channel)
             with ExitStack() as held:
                 try:
                     held.enter_context(acquire_shared(paths.lock_path) if checking_only else acquire(paths.lock_path))
@@ -325,6 +338,9 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                     mode=args.mode,
                     lock_path=paths.lock_path,
                 )
+                if channel != selected_update_channel(paths):
+                    reporter.line("The update source changed during the check; try again.")
+                    return 0
                 enrolled = not checking_only and auto_update_enrolled(paths)
                 if not enrolled:
                     # Only check and publish: no recovery, reconciliation, install, board flash, service change, or
@@ -896,10 +912,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "complete-host-reboot",
             "box-firmware",
             "mainboard-firmware",
+            "thr-firmware",
             "usb",
         ],
     )
-    parser.add_argument("box_action", nargs="?", choices=["status", "install", "restore", "rescue"], help="box-firmware or mainboard-firmware action: status, install, restore, or rescue.")
+    parser.add_argument("box_action", nargs="?", choices=["status", "install", "restore", "rescue"], help="box-firmware, mainboard-firmware, or thr-firmware action: status, install, restore, or rescue (box and mainboard only).")
     parser.add_argument("--box", type=int, action="append", metavar="N", help="box-firmware: limit install or restore to Box N (repeatable); rescue needs exactly one.")
     parser.add_argument("-v", "--version", dest="show_version", action="store_true", help="Show the installer package version and exit.")
     parser.add_argument("--plain", action="store_true", help="Use plain text output instead of the rich terminal UI.")
@@ -987,7 +1004,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     if args.flash_thr_fifo and args.mode != "install":
         parser.error("--flash-thr-fifo is only supported with install.")
     if (args.mode in FIRMWARE_MODES) != (args.box_action is not None):
-        parser.error("box-firmware and mainboard-firmware need one of status, install, restore, or rescue; other modes take no action.")
+        parser.error("box-firmware, mainboard-firmware, and thr-firmware need one of status, install, restore, or rescue; other modes take no action.")
+    if args.mode == "thr-firmware" and args.box_action == "rescue":
+        parser.error("thr-firmware has no rescue: turn the printer off and on, or run ./thr-firmware.sh restore, and an unfinished THR flash is finished first.")
     if args.box and args.mode != "box-firmware":
         parser.error("--box is only supported with box-firmware.")
     if args.reboot_host and args.mode not in {"install", "uninstall"}:

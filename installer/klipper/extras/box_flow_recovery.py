@@ -30,6 +30,17 @@
 # filament at its inlet; anything else is refused with the reason. Whenever
 # neither QIDI nor this module would move anything, the console says why.
 #
+# The external spool's unload with a Box attached: QIDI's unload decision
+# reads the toolhead sensor, the Box hub sensor, and last_load_slot. With
+# filament at the toolhead, the hub clear, and last_load_slot still naming a
+# Box slot, as after filament from the external spool was fed by hand over a
+# Box slot's load, it runs no flow and says `传感器状态错误，请先清理耗材。`
+# ("sensor state error, clear the filament first"), so the external spool
+# could only be pulled out by hand. Filament at the toolhead with the hub
+# clear can't be the Box's, so outside a print UNLOAD_FILAMENT_CONTROL SLOT=16
+# first saves last_load_slot as slot16, the external spool, and QIDI then
+# runs its external-spool unload (heat, cut, pull back).
+#
 # Tool changes outside a print: T0-T15 call T_MANAGER, QIDI's print-time tool
 # change, whose flow cuts, unloads, and loads without heating the nozzle.
 # Outside a print, such as from Fluidd's tool buttons, it ran with the nozzle
@@ -470,11 +481,21 @@ class _ChuteExit:
     Max 4's cable meets the cable chain's mount; the slicer's straight exit
     from the chute is dropped with the rest of a change between two tools on
     one Box slot, and a travel after a pause or a cancelled part comes from
-    wherever the toolhead was. Moves a cancelled part drops never get here."""
+    wherever the toolhead was. Moves a cancelled part drops never get here.
 
-    def __init__(self, gcode_move, rear_y):
+    Asking the next transform for its position costs Klipper's bed mesh a Z
+    lookup, so when only the bed mesh, which changes Z alone, is below, the
+    toolhead's Y is checked first and most moves never ask."""
+
+    def __init__(self, gcode_move, rear_y, toolhead=None):
         self.rear_y = rear_y
         self.next_transform = gcode_move.set_move_transform(self, force=True)
+        # The toolhead, when its Y is the next transform's.
+        self.toolhead = None
+        if toolhead is not None and (
+                self.next_transform is toolhead
+                or type(self.next_transform).__name__ == "BedMesh"):
+            self.toolhead = toolhead
 
     @classmethod
     def install(cls, printer):
@@ -488,12 +509,18 @@ class _ChuteExit:
             return None
         if gcode_move is None:
             return None
-        return cls(gcode_move, rear_y)
+        return cls(gcode_move, rear_y,
+                   printer.lookup_object("toolhead", None))
 
     def get_position(self):
         return self.next_transform.get_position()
 
     def move(self, newpos, speed):
+        toolhead = self.toolhead
+        if toolhead is not None \
+                and not toolhead.commanded_pos[1] > self.rear_y >= newpos[1]:
+            self.next_transform.move(newpos, speed)
+            return
         pos = self.next_transform.get_position()
         if pos[1] > self.rear_y >= newpos[1] and newpos[0] != pos[0]:
             # The exit pushes no filament; the move keeps all of its own,
@@ -1425,8 +1452,13 @@ class BoxFlowRecovery:
                 self._restore_fan()
 
     def _set_part_fan(self, speed):
-        self.gcode.run_script_from_command(
-            "SET_FAN_SPEED FAN=%s SPEED=%.3f" % (PART_FAN, speed))
+        # A cancel's nozzle cooldown, which any other part fan command ends
+        # (vo_part_fan), goes on through a wipe and the fan put back after.
+        part_fan = self.printer.lookup_object("vo_part_fan", None)
+        keep = getattr(part_fan, "keep_cooldown", contextlib.nullcontext)
+        with keep():
+            self.gcode.run_script_from_command(
+                "SET_FAN_SPEED FAN=%s SPEED=%.3f" % (PART_FAN, speed))
 
     def _part_fan_speed(self):
         fan = self.printer.lookup_object("fan_generic " + PART_FAN, None)
@@ -1605,6 +1637,11 @@ class BoxFlowRecovery:
 
     def _filament_command(self, action, gcmd):
         original = self.originals[action + "_FILAMENT_CONTROL"]
+        try:
+            self._record_external_spool(action, gcmd)
+        except Exception:
+            logging.exception("vo_box_flow_recovery: external spool check "
+                              "failed")
         cold = self._cold_request(action, gcmd)
         try:
             plan = self._plan(action, gcmd)
@@ -1631,6 +1668,37 @@ class BoxFlowRecovery:
             return None
         self._retract(action, slot, detail, gcmd, original)
         return None
+
+    def _record_external_spool(self, action, gcmd):
+        """Before an unload of the external spool whose filament is at the
+        toolhead with the Box hub clear, outside a print and a running flow,
+        saves last_load_slot as the external spool when it names a Box
+        slot, so QIDI unloads the external spool instead of refusing."""
+        if action != "UNLOAD" or gcmd.get_int("SLOT", None) != 16:
+            return
+        # Recorded for QIDI's USB Box adapter only.
+        adapter = getattr(self.controller, "box_adapter", None)
+        if type(adapter).__name__ != "BoxAdapterV1":
+            return
+        tracker = self._tracker()
+        if tracker is None or self._print_state() in ("printing", "paused"):
+            return
+        if self._task() is not None and not self._flow_paused():
+            return
+        if tracker.toolhead_filament() is not True \
+                or tracker.hub_occupied() is not False:
+            return
+        last = tracker.variables().get("last_load_slot", EXTERNAL_SLOT)
+        if not last or last == EXTERNAL_SLOT:
+            return
+        message = ("Box: filament is at the toolhead and the Box hub is "
+                   "clear, so it's the external spool's, not %s's. Unloading "
+                   "the external spool." % slot_label(last))
+        logging.info("vo_box_flow_recovery: %s", message)
+        self.gcode.run_script_from_command(
+            "SAVE_VARIABLE VARIABLE=last_load_slot VALUE='\"%s\"'"
+            % EXTERNAL_SLOT)
+        gcmd.respond_info(message)
 
     def _cold_request(self, action, gcmd):
         """The cold request: "asked" for COLD=1, "default" for a Box slot's unload or eject
