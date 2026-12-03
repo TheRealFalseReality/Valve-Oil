@@ -24,6 +24,12 @@
 - [x] 4.3 Give the pending-save notice a full-width heading and retain its description/button below; verify containment at 320, 375, 780 and 1440 px, printing/paused disabling, and idle confirmation without saving.
 - [x] 4.4 Reconcile proposal, design, both capability specs, changelog and PR description with the accepted UI fixes; rerun strict OpenSpec validation and relevant repository checks before publication.
 
+## 5. Accurate pending configuration status
+
+- [x] 5.1 Add regression tests for unchanged and reverted values, new/deleted sections, durable background/native saves, failures, and edits during saving on both supported configfile layouts.
+- [x] 5.2 Reconcile native pending state in Valve Oil’s owned save module; preserve background I/O, command guards and newer edits.
+- [x] 5.3 Run focused regressions and the installer core suite, update the changelog, and strictly validate OpenSpec against the final implementation.
+
 ## Review
 
 Keep the change open with PR #487 until accepted; archive only after acceptance. Browser checks use fake Moonraker, not a physical printer.

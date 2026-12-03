@@ -288,11 +288,40 @@ class PrinterConfig:
 
     def __init__(self, pending, folder):
         self.autosave = parse_config(pending, folder)
+        regular, saved = split_autosave((folder / "printer.cfg").read_text(encoding="utf-8"))
+        loaded = parse_config(regular + "\n" + saved, folder).fileconfig
+        self.loaded_fileconfig = loaded
+        self.status_raw_config = {s: dict(loaded.items(s)) for s in loaded.sections()}
+        self.status_save_pending = {s: dict(self.autosave.fileconfig.items(s)) for s in self.autosave.fileconfig.sections()}
+        self.save_config_pending = bool(self.status_save_pending)
         self.klipper_thread = threading.current_thread()
         self.threads = set()
         self.reading = threading.Event()
         self.release = threading.Event()
         self.release.set()
+
+    # The pending-state API on pre-split Klipper PrinterConfig (v0.12.0).
+    def get_status(self, eventtime):
+        return {"config": self.status_raw_config,
+                "save_config_pending": self.save_config_pending,
+                "save_config_pending_items": self.status_save_pending}
+
+    def set(self, section, option, value):
+        if not self.autosave.fileconfig.has_section(section):
+            self.autosave.fileconfig.add_section(section)
+        self.autosave.fileconfig.set(section, option, str(value))
+        pending = dict(self.status_save_pending)
+        values = dict(pending.get(section) or {})
+        values[option] = str(value)
+        pending[section] = values
+        self.status_save_pending = pending
+        self.save_config_pending = True
+
+    def remove_section(self, section):
+        if self.autosave.fileconfig.has_section(section):
+            self.autosave.fileconfig.remove_section(section)
+            self.status_save_pending = dict(self.status_save_pending, **{section: None})
+            self.save_config_pending = True
 
     def _read_config_file(self, filename):
         self.threads.add(threading.current_thread())
@@ -331,6 +360,7 @@ class Klipper:
         self.cfg = cfg
         self.reactor = Reactor()
         self.configfile = PrinterConfig(PENDING, cfg.parent)
+        self.fileconfig = self.configfile.loaded_fileconfig
         self.console = []
         self.saving = lambda: False
         self.qidi_saves_during_a_background_save = []
@@ -362,7 +392,7 @@ class Klipper:
         # QIDI renames printer.cfg to a backup and the new file into its place, with no fsync.
         self.qidi_saves_during_a_background_save.append(self.saving())
         new = self.cfg.with_name("printer_new.cfg")
-        new.write_text(self.cfg.read_text(encoding="utf-8") + "#*# saved by QIDI\n", encoding="utf-8")
+        new.write_text(self.cfg.read_text(encoding="utf-8") + "#*# # saved by QIDI\n", encoding="utf-8")
         os.replace(self.cfg, self.cfg.with_name("printer-qidi.cfg"))
         os.replace(new, self.cfg)
 

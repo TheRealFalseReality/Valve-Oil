@@ -1,6 +1,7 @@
 # Changelog
 
 ## 26.12.03.1
+- Pending configuration changes now track values against confirmed saved state. Repeating or reverting a value no longer leaves a false warning, and a successful background mesh save clears its saved changes. Newer edits remain pending; failed writes, flushes or read-back keep the warning until saving is confirmed.
 - Calibration no longer claims the printer is ready merely because its axes are homed. Russian labels clarify bed-soak completion and mesh lines. The unsaved-changes notice gives its heading a full-width row above the description and save button; saving remains disabled during a print or pause.
 - On Valve Oil UI's Home, print action buttons now make room for their full labels and wrap when the card is too narrow. Longer labels, including Russian, could overlap adjacent buttons. **Fans off** now stays beside the **Fans and lights** title when space permits, disabled when no controllable fan is running, with the tabs below. Starting or stopping a fan no longer shifts those controls.
 

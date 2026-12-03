@@ -8,7 +8,7 @@ Home uses equal-width print actions and combines fan actions with navigation. Ca
 
 **Goals:** Keep localized controls contained and status truthful, using existing components and state owners. Give the save notice a full-width heading and a lower description/action row.
 
-**Non-Goals:** Change cancellation gestures, printer commands, calibration or save eligibility, firmware behavior, phone-fold persistence, or shared button sizing. Do not rewrite other languages.
+**Non-Goals:** Change cancellation gestures, printer commands, calibration or save eligibility, restart behavior, phone-fold persistence, or shared button sizing. Do not rewrite other languages.
 
 ## Decisions
 
@@ -25,6 +25,13 @@ Home uses equal-width print actions and combines fan actions with navigation. Ca
 - A homed badge does not mean the printer is idle. Check printing, paused, idle-homed and unhomed states separately.
 - Longer Russian labels need rendered checks; catalog parity alone does not establish fit.
 
+## Pending configuration state
+
+- Keep native `configfile.save_config_pending` and its pending items authoritative for every consumer. The owned background-save module wraps the supported native setters and section removal; it compares current autosave values with the loaded persisted configuration, including values outside the autosave block. Repeating a value or reverting an edit does not leave a pending flag.
+- Read back a durable write before adopting its baseline. Background I/O stays off the reactor thread; completion reconciles on the reactor against current values, not a blanket flag reset. A monotonically ordered completion prevents a delayed background callback from replacing a newer save baseline.
+- On write, flush or read-back failure, retain the previous confirmed baseline and mark persistence unconfirmed until a later save succeeds. Even an edit reverted to the prior baseline cannot clear that uncertainty: a failed flush may follow an already-replaced file. Deleted saved sections remain pending until absent on disk; an added then removed section is not pending. Allow the existing background writer to persist an empty autosave block.
+- Preserve existing native save commands and restart behavior. Cover the bundled split ConfigAutoSave API and the older PrinterConfig API without changing vendored sources or hiding warnings in the UI.
+
 ## Migration Plan
 
-Use the existing UI build and release path; no configuration or data migration. Reverting the presentation and locale changes restores the previous UI without changing printer state.
+Use the existing package and UI release path; no configuration or data migration. The owned Klipper module takes effect when the updated package is installed and Klipper restarts. Reverting the presentation changes restores the previous UI; reverting the save-module change restores the prior pending-state behavior without rewriting operator settings.
