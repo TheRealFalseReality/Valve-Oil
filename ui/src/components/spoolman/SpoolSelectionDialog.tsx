@@ -1,5 +1,6 @@
 // Fluidd's SpoolSelectionDialog: search, sort, and filter the unarchived spools, then make one the active spool. With
-// Valve Oil's Moonraker patch the active spool also becomes the loaded Box slot's spool.
+// Valve Oil's Moonraker patch the active spool also becomes the loaded Box slot's spool. Opened for a slot, it gives that
+// slot its spool through vo_spoolman instead, loaded or not.
 import { useEffect, useMemo, useState } from 'react'
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, ExternalLink, Search } from 'lucide-react'
 import { CancelButton, Choices, Dialog, Empty, confirm } from '../ui'
@@ -8,12 +9,14 @@ import { fmtAgo } from '../../lib/format'
 import { printer } from '../../state/printer'
 import { fetchMeta } from '../../state/files'
 import { FLUIDD, useDbItem } from '../../state/database'
-import { setActiveSpool, useSpoolman } from './store'
+import { setActiveSpool, setSlotSpool, useSpoolman } from './store'
 import { SpoolIcon } from './SpoolIcon'
 import { CHECK_TEXT, DEFAULT_SORT, SORT_KEYS, fileFilamentTypes, fmtLength, fmtWeight, materials, selectableSpools, spoolChecks, toSpool, type SortOrder, type Spool } from './spoolman'
 import { t } from '../../i18n'
 
-export function SpoolSelectionDialog({ open, onClose, target }: { open: boolean; onClose: () => void; target: string | null }) {
+export type SlotChoice = { slot: number; spool: number | null; loaded: boolean }
+
+export function SpoolSelectionDialog({ open, onClose, target, slot = null }: { open: boolean; onClose: () => void; target: string | null; slot?: SlotChoice | null }) {
   const raw = useSpoolman((s) => s.spools)
   const active = useSpoolman((s) => s.activeSpool)
   const url = useSpoolman((s) => s.url)
@@ -28,10 +31,10 @@ export function SpoolSelectionDialog({ open, onClose, target }: { open: boolean;
   const [selected, setSelected] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
 
-  // Opens on the active spool, as Fluidd does.
+  // Opens on the active spool, as Fluidd does, or on the slot's own.
   useEffect(() => {
     if (!open) return
-    setSelected(active)
+    setSelected(slot ? slot.spool : active)
     setBusy(false)
   }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -44,9 +47,9 @@ export function SpoolSelectionDialog({ open, onClose, target }: { open: boolean;
     const spool = spools.find((s) => s.id === selected)
     if (!spool) {
       if (!(await confirm({ title: t('spoolman.select.confirm'), body: t(CHECK_TEXT.no_spool), confirm: t('spoolman.select.continue') }))) return
-    } else if (!(await checksPass(spool, { mismatch: warnMismatch, notEnough: warnNotEnough }))) return
+    } else if ((!slot || slot.loaded) && !(await checksPass(spool, { mismatch: warnMismatch, notEnough: warnNotEnough }))) return
     setBusy(true)
-    const ok = await attempt(() => setActiveSpool(spool?.id ?? null).then(() => true))
+    const ok = await attempt(() => (slot ? setSlotSpool(slot.slot, spool?.id ?? null) : setActiveSpool(spool?.id ?? null)).then(() => true))
     setBusy(false)
     if (ok) onClose()
   }

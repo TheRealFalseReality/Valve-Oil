@@ -926,16 +926,16 @@ When parts were cancelled before a power loss, optimized configuration SHALL, af
 - **THEN** the toolhead lifts and goes to the chute before the rest of the filament change, which moves the toolhead and extruder, and the cancelled part's lines after `TOOL_CHANGE_END` are dropped
 
 ### Requirement: Spoolman spools follow the loaded QIDI Box slot
-Valve Oil's configuration SHALL keep an operator-assigned Spoolman spool for each QIDI Box slot and the external spool, and SHALL make the loaded slot's spool Moonraker's active spool whenever the slot recorded as loaded changes.
+Valve Oil's configuration SHALL keep an operator-assigned Spoolman spool for each QIDI Box slot and the external spool, SHALL keep each spool in at most one slot, and SHALL make the loaded slot's spool Moonraker's active spool whenever the slot recorded as loaded changes.
 
 #### Scenario: A slot is loaded
-- **WHEN** at least one slot has a spool and the slot recorded as loaded changes
+- **WHEN** at least one slot or tag has a spool and the slot recorded as loaded changes
 - **THEN** that slot's spool becomes the active spool, or no spool is active when that slot has none
 - **AND** the external spool's spool applies when no Box slot is loaded or the Box is disabled
 
 #### Scenario: No slot spools are assigned
-- **WHEN** no slot has a spool
-- **THEN** the active spool is never changed
+- **WHEN** no slot and no tag has a spool
+- **THEN** the active spool is never changed, and tag reads print nothing to the console
 
 #### Scenario: Moonraker is unavailable
 - **WHEN** Moonraker is not connected or has no Spoolman section
@@ -944,7 +944,23 @@ Valve Oil's configuration SHALL keep an operator-assigned Spoolman spool for eac
 #### Scenario: Assigning spools
 - **WHEN** the operator runs `VO_SPOOLMAN_SLOT` with a slot number and spool ID, with only a spool ID, or with `RESET=1`
 - **THEN** the named slot, the loaded slot, or every slot is assigned or cleared, the assignment is saved, and the active spool is updated immediately
+- **AND** a spool assigned to a slot leaves any other slot, and `RESET=1` also forgets every tag's spool
 - **AND** without parameters the command lists the assignments and the loaded slot, and names a missing Moonraker Spoolman connection
+
+### Requirement: Spoolman spools follow spool tags
+On USB Boxes running the Valve Oil Box firmware, a spool assigned to a slot SHALL become the spool of the tag last read in that slot, a tag read in a slot SHALL give the slot that tag's spool, and tags SHALL be told apart by their UIDs without the UIDs being recorded.
+
+#### Scenario: A tagged spool is inserted
+- **WHEN** QIDI's read of a slot accepts a tag that has a spool
+- **THEN** that spool becomes the slot's spool and leaves any other slot
+
+#### Scenario: A spool with a new tag replaces a slot's spool
+- **WHEN** QIDI's read of a slot accepts a tag that has no spool, while any slot or tag has one
+- **THEN** the slot's spool is cleared so the spool it held is not charged, the console says how to choose one, and Valve Oil UI lists the slot as needing a spool until one is given
+
+#### Scenario: A read finds no tag
+- **WHEN** QIDI's read of a slot ends without accepting a tag, or its two confirming reads came from different tags
+- **THEN** no slot's spool changes
 
 ### Requirement: QIDI Box processor temperature
 Valve Oil's configuration SHALL provide a temperature sensor named `BoxN_MCU` for the processor of each USB QIDI Box Klipper is configured with, numbered as that Box's MCU, and none when no Box is configured. These sensors SHALL set no temperature limits.
