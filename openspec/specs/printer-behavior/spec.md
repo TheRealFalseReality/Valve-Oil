@@ -1109,16 +1109,28 @@ On printers with QIDI's closed-loop X/Y drivers, while the X/Y homing guard is o
 - **THEN** homing fails before the toolhead moves, with an error saying a motor firmware upgrade is running
 
 ### Requirement: QIDI RS-485 device evidence
-Valve Oil's configuration SHALL detect QIDI RS-485 Boxes, buffers, and racks, and evidence that one was attached, without changing how QIDI's code talks to them. Once detected, it SHALL record RS-485 frames in both directions, QIDI's RS-485 log lines, and status changes outside `klippy.log`, keep a shareable report current, and ask once per Klipper start for an issue. Chip ids and USB serial numbers SHALL be salted hashes. `VO_RS_BOX_REPORT` SHALL write the report on demand.
+Valve Oil's configuration SHALL detect QIDI RS-485 Boxes, buffers, and racks without changing how QIDI's code talks to them. Once detected, it SHALL record RS-485 frames in both directions, QIDI's RS-485 log lines, and status changes outside `klippy.log`, keep a shareable report current, and ask once per Klipper start for an issue. Chip ids and USB serial numbers SHALL be salted hashes. `VO_RS_BOX_REPORT` SHALL write the report on demand.
 
 #### Scenario: Printer without RS-485 hardware
-- **WHEN** no RS-485 adapter, device, or saved RS-485 Box id is present
+- **WHEN** no RS-485 adapter, device, or non-Klipper USB serial adapter is present
 - **THEN** no RS-485 log, report, or salt file is written unless `VO_RS_BOX_REPORT` runs
 - **AND** QIDI's code retries its missing adapter every 30 s instead of every 2 s, and detection runs every minute instead of every 10 s, until RS-485 hardware is seen
 
 #### Scenario: RS-485 hardware is attached
-- **WHEN** QIDI's RS-485 code opens its adapter or an RS-485 device or saved RS-485 Box id appears
+- **WHEN** QIDI's RS-485 code opens its adapter, an RS-485 device registers or sends traffic, or a non-Klipper USB serial adapter appears
 - **THEN** every frame in both directions is recorded with its time, address, command, and payload, identical repeats are counted rather than repeated, and the console asks once for an issue with the report and log
+
+#### Scenario: Only saved RS-485 Box ids or leases
+- **WHEN** saved variables hold RS-485 Box ids or address leases and nothing else points to RS-485 hardware
+- **THEN** nothing is recorded and the console asks for nothing, and a report written by `VO_RS_BOX_REPORT` lists them with the ids as salted hashes
+
+### Requirement: RS-485 report keeps Klipper's main loop free
+Keeping the RS-485 report current SHALL hold Klipper's main loop only to read the printer's state. Hashing QIDI's modules, reading the kernel log, and writing the report SHALL happen outside it, and the hashes and kernel log SHALL be read again only when the modules or the USB serial devices change.
+
+#### Scenario: Report rewritten while recording
+- **WHEN** RS-485 hardware is being recorded and the report is due
+- **THEN** Klipper's main loop reads the printer's state and moves on, and the report file is written without holding it
+- **AND** `VO_RS_BOX_REPORT`, and the report at shutdown, read the kernel log again and are written before they return
 
 ### Requirement: QIDI RS-485 code stays off Klipper MCU ports
 Valve Oil's configuration SHALL keep QIDI's RS-485 code from opening a serial port that belongs to a Klipper MCU, and SHALL say in the console how to fix `[box485] serial_port`.
