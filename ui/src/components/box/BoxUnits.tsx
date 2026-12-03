@@ -69,24 +69,30 @@ function SlotTile({ box, slot, selected, onSelect, onTool }: { box: BoxState; sl
   const title = slot.present ? [slot.label, slot.vendor, slot.name, loaded ? t('box.slot.loaded') : null].filter(Boolean).join(' · ') : t('box.units.empty_title', { slot: slot.label })
   // The slot's one control for keyboards and screen readers: supplement its visible text with the slot identity and tag state.
   const details = [title, box.fromTag[slot.index] ? t('box.units.from_tag') : null, turning ? t('box.units.turning') : null].filter(Boolean).join(' · ')
+  const toolButtons = (cls: string) => (
+    <div className={cls}>
+      {tools.map((tool) => (
+        <button key={tool} type="button" className={`min-h-6 min-w-6 rounded-[5px] border-0 px-1 py-px text-[10.5px] font-semibold ${loaded ? 'bg-accent text-on-accent' : 'tone-muted'}`} title={`${tool} → ${slot.label}`} aria-label={`${tool} → ${slot.label}`} onClick={() => onTool(Number(tool.slice(1)), slot.index)}>
+          {tool}
+        </button>
+      ))}
+    </div>
+  )
   return (
     <div className={`tile box-selectable flex! flex-col items-center gap-0.5! px-1! pt-1.5! pb-2! text-center @container ${selected ? 'bg-accent-tint!' : ''}`} style={selected ? SELECTED : undefined}>
-      {/* The slot and its tag mark at the left of the top line, its tools and auto-reload group at the right. Where the
-          tile is wide enough, 100 px (92 inside its padding) for a two-digit tool beside the spool, they sit in the
-          top corners, the tag mark under the slot and the group under the tools, and the spool comes up between. */}
-      <div className="pointer-events-none flex w-full min-w-0 flex-wrap items-center gap-0.5 pl-1 *:pointer-events-auto @min-[92px]:absolute @min-[92px]:inset-x-0 @min-[92px]:top-1.5 @min-[92px]:z-1 @min-[92px]:flex-nowrap @min-[92px]:items-start @min-[92px]:px-1.5">
+      {/* The slot and its tag mark at the left of the top line, its auto-reload group at the right, on one line so every
+          tile's spool sits at the same height. Where the tile is wide enough, 100 px (92 inside its padding) for a
+          two-digit tool beside the spool, they sit in the top corners with the tools above the group, the tag mark
+          under the slot, and the spool comes up between. In narrower tiles the tools go in a row along the bottom. */}
+      <div className="pointer-events-none flex w-full min-w-0 items-center gap-0.5 pl-1 *:pointer-events-auto @min-[92px]:absolute @min-[92px]:inset-x-0 @min-[92px]:top-1.5 @min-[92px]:z-1 @min-[92px]:items-start @min-[92px]:px-1.5">
         {/* A second tap target for the same slot; the button below is the one keyboards and screen readers use. */}
-        <button type="button" tabIndex={-1} aria-hidden="true" title={title} onClick={() => onSelect(slot.index)} className="flex min-h-6 items-center gap-0.5 border-0 bg-transparent p-0 text-inherit @min-[92px]:flex-col @min-[92px]:items-start @min-[92px]:pt-1">
+        <button type="button" tabIndex={-1} aria-hidden="true" title={title} onClick={() => onSelect(slot.index)} className="flex min-h-6 min-w-0 items-center gap-0.5 border-0 bg-transparent p-0 text-inherit @min-[92px]:flex-col @min-[92px]:items-start @min-[92px]:pt-1">
           <span className="text-[11px] font-bold text-ink-3">{slot.label}</span>
-          {box.fromTag[slot.index] && <Tag size={11} className="ml-0.5 text-ink-3 @min-[92px]:ml-0" aria-label={t('box.units.from_tag')} />}
+          {box.fromTag[slot.index] && <Tag size={11} className="ml-0.5 shrink-0 text-ink-3 @min-[92px]:ml-0" aria-label={t('box.units.from_tag')} />}
         </button>
         <span className="flex-1" />
-        <div className="flex flex-wrap items-center justify-end gap-0.5 @min-[92px]:flex-col @min-[92px]:items-end">
-          {tools.map((tool) => (
-            <button key={tool} type="button" className={`min-h-6 min-w-6 rounded-[5px] border-0 px-1.5 py-px text-[10.5px] font-semibold @min-[92px]:px-1 ${loaded ? 'bg-accent text-on-accent' : 'tone-muted'}`} title={`${tool} → ${slot.label}`} aria-label={`${tool} → ${slot.label}`} onClick={() => onTool(Number(tool.slice(1)), slot.index)}>
-              {tool}
-            </button>
-          ))}
+        <div className="flex shrink-0 flex-col items-end gap-0.5">
+          {toolButtons('hidden flex-col items-end gap-0.5 @min-[92px]:flex')}
           {group && (
             <span className="tone-warn rounded-[5px] px-1.5 py-px text-[10.5px] font-semibold" title={t('box.units.reload_group', { group })}>
               {group}
@@ -107,6 +113,7 @@ function SlotTile({ box, slot, selected, onSelect, onTool }: { box: BoxState; sl
         {status && <span className={`mt-0.5 text-[10px] font-bold tracking-[0.07em] uppercase ${status.cls}`}>{t(status.textKey)}</span>}
         <span className="sr-only">{details}</span>
       </button>
+      {tools.length > 0 && toolButtons('mt-1 flex flex-wrap justify-center gap-0.5 @min-[92px]:hidden')}
     </div>
   )
 }
