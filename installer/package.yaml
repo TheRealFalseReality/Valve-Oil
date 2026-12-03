@@ -647,7 +647,8 @@ patches:
 
     # At 0.857 A the Plus 5's extruder driver gave overheat warnings in a hot chamber (issue #417). The Max 4 runs
     # the same extruder gearing at 0.428 A, and Plus 5 Box loads and unloads ran cleanly at 0.428 A. The Smart 5
-    # ships the same 0.857 A.
+    # ships the same 0.857 A. 26.11.23.3 to 26.11.29.1 set 0.6 A, and installer/runtime/patches.py moves that to
+    # 0.7 A, which leaves the extruder more torque for retractions and Box loads.
     - id: extruder_run_current
       file: "config/printer.cfg"
       section: "tmc2209 extruder"
@@ -655,7 +656,7 @@ patches:
       variants:
         - firmwares: ["01.01.02.01", "01.01.02.02", "smart5-01.01.02.01"]
           expected: "0.857"
-          desired: "0.6"
+          desired: "0.7"
 
     - id: timelapse_take_frame_verbose
       file: "config/timelapse.cfg"
