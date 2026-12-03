@@ -2,25 +2,28 @@
 
 ## Why
 
-Home's print controls assign equal widths to unequal labels, so Russian text can paint over adjacent buttons. The Fans and lights card also changes its header layout when the fan shutdown button appears, and its controls can exceed the card width.
+Home's localized print actions can overlap, and fan status changes shift the card controls. Calibration also shows misleading readiness and Russian labels, while the pending-save heading competes with its description and button for width.
 
 ## What Changes
 
-- Size print actions to their complete labels and wrap them when the card cannot hold one row.
-- Keep fan shutdown visible but disabled when no controllable fan is running, so status updates do not shift the controls.
-- Place fan shutdown beside the card title when space permits, with the Fans/Light control selector on its own row below.
-- Preserve translations, print cancellation confirmation/hold behavior, fan commands, and phone folding.
+- Size Home print actions to their complete labels and wrap them when needed.
+- Keep fan shutdown visible but disabled when no controllable fan runs, beside the title when it fits, with tabs below.
+- Remove the calibration readiness claim; retain homing status, the prerequisite hint for unhomed axes, and existing busy-state disabling.
+- Clarify the Russian bed-soak completion and mesh wireframe labels without changing their behavior.
+- Label the Russian pending-save notice as unsaved changes; give its heading a full-width row with the description and save button below.
+- Preserve print cancellation, fan and calibration commands, save confirmation and printing safeguards, and phone folding.
 
 ## Capabilities
 
 ### New Capabilities
 
-- `valve-oil-home-controls`: Readable, contained print actions and stable fan controls on the Valve Oil Home screen.
+- `valve-oil-home-controls`: Readable, contained print actions and stable fan controls on Home.
+- `valve-oil-calibration-controls`: Accurate calibration status and labels, with a readable pending-save notice.
 
 ### Modified Capabilities
 
-None. The existing specifications cover printer and installer behavior rather than these Home control layouts.
+None. Existing printer-behavior requirements own homing, bed-soak measurements and configuration persistence; this change adjusts their UI presentation, not those underlying contracts.
 
 ## Impact
 
-UI changes are limited to the Home screen, OutputsDeck, and its local styles. Package version metadata and the changelog advance together because the release bundle differs from the published version. No new dependencies, firmware changes, command changes, or stored-setting migrations are required.
+Home, OutputsDeck and its local styles, calibration homing and save-notice components, and Russian calibration messages. The unused readiness key is removed from all catalogs to preserve catalog parity. Package version metadata and the changelog advance together because the release bundle differs from the published version. No new dependencies, firmware behavior, printer commands, or stored-setting migrations.

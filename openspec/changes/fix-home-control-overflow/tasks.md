@@ -17,6 +17,13 @@
 - [x] 3.3 Validate the OpenSpec change and the repository with `openspec validate --all --strict`.
 - [x] 3.4 Advance the package version with the repository's bump script, add the matching changelog section, and verify `python3 scripts/check_installer_known_versions.py` against the published release tags.
 
-## Workflow follow-up
+## 4. Calibration presentation
 
-- Keep the change open for review with the draft PR; archive after acceptance.
+- [x] 4.1 Remove the false readiness text, preserve the unhomed hint and busy-state disabling; verify homed printing, paused, idle-homed and unhomed states on fake Moonraker.
+- [x] 4.2 Clarify the Russian bed-soak completion and wireframe labels; verify both render completely and remain bound to their existing controls.
+- [x] 4.3 Give the pending-save notice a full-width heading and retain its description/button below; verify containment at 320, 375, 780 and 1440 px, printing/paused disabling, and idle confirmation without saving.
+- [x] 4.4 Reconcile proposal, design, both capability specs, changelog and PR description with the accepted UI fixes; rerun strict OpenSpec validation and relevant repository checks before publication.
+
+## Review
+
+Keep the change open with PR #487 until accepted; archive only after acceptance. Browser checks use fake Moonraker, not a physical printer.
