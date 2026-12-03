@@ -104,7 +104,6 @@
     "homed": "Home hecho",
     "homed_axes": "Home hecho en {{axes}}",
     "not_homed": "Sin home",
-    "ready": "Lista para las herramientas de abajo.",
     "need_home": "La mayoría de estas herramientas necesitan que la impresora haga home.",
     "leveling": "Nivelación de la cama",
     "z_tilt": "Inclinación Z",

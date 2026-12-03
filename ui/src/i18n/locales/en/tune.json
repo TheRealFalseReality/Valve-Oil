@@ -104,7 +104,6 @@
     "homed": "Homed",
     "homed_axes": "Homed {{axes}}",
     "not_homed": "Not homed",
-    "ready": "Ready for the tools below.",
     "need_home": "Most of these tools need the printer homed.",
     "leveling": "Bed leveling",
     "z_tilt": "Z tilt",
