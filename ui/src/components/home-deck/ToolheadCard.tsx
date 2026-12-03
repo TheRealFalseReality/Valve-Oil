@@ -1,12 +1,12 @@
 // Mockup B's toolhead card: one position line, then Move, Extrude, and Tune sections that fold to a one-line summary.
 // Which sections start open depends on whether a print is running; a section the user opens or closes stays that way.
 import { useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowUp, ChevronRight, ChevronsDown, ChevronsUp, Ellipsis, House, Move3d, Lock, LockOpen, Pipette, Power, SlidersHorizontal, Snowflake } from 'lucide-react'
+import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, ChevronRight, ChevronsDown, ChevronsUp, Ellipsis, House, Move3d, Lock, LockOpen, Pipette, Power, SlidersHorizontal, Snowflake } from 'lucide-react'
 import { MenuButton, Stepper, confirm } from '../ui'
 import { NumberInput, Slider, jog as jogAxis, send, useHomedAxes, usePercent, useZOffset } from '../control/common'
 import { usePrinting } from '../../state/job'
 import { extrudeGcode, gcode, moveGcode } from '../control/gcode'
-import { Z_SPEED, Z_STEPS, axisSpeed, useClientMacro, useSteppersOn, useToolItems, useZUp } from '../control/Move'
+import { Z_SPEED, Z_STEPS, axisSpeed, useClientMacro, useSteppersOn, useToolItems, useZEnds, useZUp, type ZEnd } from '../control/Move'
 import { BoxTools } from '../box/BoxTools'
 import { printer, useHasCommand, usePrinter } from '../../state/printer'
 import { useUiSetting } from '../settings/fluidd'
@@ -147,6 +147,13 @@ function MoveBody({ homed, free, onFree }: { homed: string; free: boolean; onFre
       {icon} {Math.abs(d)}
     </button>
   )
+  const ends = useZEnds()
+  const zEnd = (end: ZEnd, icon: ReactNode) =>
+    end && (
+      <button className="end" disabled={end.disabled} onClick={end.go} title={end.title} aria-label={end.title}>
+        {icon} Z {end.z}
+      </button>
+    )
   return (
     <div className="grid gap-3">
       <div className={`th-move ${free ? 'free' : ''}`}>
@@ -190,6 +197,7 @@ function MoveBody({ homed, free, onFree }: { homed: string; free: boolean; onFre
         <JogWheel small={small} big={big} canX={can('x')} canY={can('y')} canHome={!printing} onJog={move} onHome={() => tracked('G28 X Y')} hotX={free && !homed.includes('x')} hotY={free && !homed.includes('y')} />
         <div className="zrock" role="group" aria-label={t('control.toolhead.move_z')}>
           {zCap(zUp > 0)}
+          {zEnd(zUp > 0 ? ends.down : ends.up, <ArrowUpToLine size={14} />)}
           {jogZ(zUp * big, <ChevronsUp size={15} />, zTitle(zUp * big))}
           {jogZ(zUp * small, <ArrowUp size={14} />, zTitle(zUp * small))}
           <button className="home" disabled={printing} onClick={() => tracked('G28 Z')} title={t('control.toolhead.home_z')}>
@@ -197,6 +205,7 @@ function MoveBody({ homed, free, onFree }: { homed: string; free: boolean; onFre
           </button>
           {jogZ(-zUp * small, <ArrowDown size={14} />, zTitle(-zUp * small))}
           {jogZ(-zUp * big, <ChevronsDown size={15} />, zTitle(-zUp * big))}
+          {zEnd(zUp > 0 ? ends.up : ends.down, <ArrowDownToLine size={14} />)}
           {zCap(zUp < 0)}
         </div>
       </div>

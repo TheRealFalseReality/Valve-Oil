@@ -140,3 +140,15 @@ export function clampJog(position: number | undefined, distance: number, min: nu
   if (min != null && target < min) target = min
   return Math.round((target - position) * 1000) / 1000
 }
+
+/** How far short of each end of Z travel the "Z all the way" buttons stop. */
+export const Z_END_MARGIN = 10
+
+/**
+ * Where "Z all the way up" and "Z all the way down" send the bed: up to Z 10 and down to 10 mm short of max Z (Klipper's
+ * toolhead.axis_maximum). Down is null when the printer doesn't report a max Z with room for it.
+ */
+export function zEnds(maxZ: number | undefined) {
+  const bottom = maxZ != null && maxZ - Z_END_MARGIN > Z_END_MARGIN ? Math.round((maxZ - Z_END_MARGIN) * 1000) / 1000 : null
+  return { top: Z_END_MARGIN, bottom }
+}

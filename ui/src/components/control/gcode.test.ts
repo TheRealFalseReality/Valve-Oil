@@ -9,6 +9,7 @@ import {
   gcodeMacroParams,
   misreadGcodeNumber,
   moveGcode,
+  zEnds,
 } from './gcode'
 
 // Ported from Fluidd's gcode-command-builder.spec.ts and gcode-macro-params.spec.ts.
@@ -184,5 +185,19 @@ describe('excludeObjectGcode', () => {
   it('quotes a name that would otherwise end the parameter or start another command', () => {
     expect(excludeObjectGcode('part;M112')).toBe(`EXCLUDE_OBJECT NAME=${JSON.stringify('PART;M112')}`)
     expect(excludeObjectGcode('a"b')).toBe('EXCLUDE_OBJECT NAME="A\\"B"')
+  })
+})
+
+describe('zEnds', () => {
+  it('sends the bed up to Z 10 and down to 10 mm short of max Z', () => {
+    expect(zEnds(342)).toEqual({ top: 10, bottom: 332 })
+    expect(zEnds(310)).toEqual({ top: 10, bottom: 300 })
+    expect(moveGcode({ Z: zEnds(342).bottom! }, 10, true, '_CLIENT_LINEAR_MOVE')).toBe('_CLIENT_LINEAR_MOVE Z=332 F=600 ABSOLUTE=1')
+    expect(moveGcode({ Z: zEnds(342).top }, 10, true, null)).toBe('SAVE_GCODE_STATE NAME=_ui_movement\nG90\nG1 Z10 F600\nRESTORE_GCODE_STATE NAME=_ui_movement')
+  })
+
+  it('has no way down without a max Z with room past Z 10', () => {
+    expect(zEnds(undefined).bottom).toBeNull()
+    expect(zEnds(20).bottom).toBeNull()
   })
 })

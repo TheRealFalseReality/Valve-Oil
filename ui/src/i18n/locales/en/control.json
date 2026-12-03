@@ -36,7 +36,9 @@
     "relative": "Relative",
     "live_position": "Live position",
     "move_to": "Move {{axis}} to",
-    "position_note": "Enter a position and press Enter to move there. The small numbers are where the toolhead is right now."
+    "position_note": "Enter a position and press Enter to move there. The small numbers are where the toolhead is right now.",
+    "z_top": "Z all the way up (bed to Z {{z}} mm)",
+    "z_bottom": "Z all the way down (bed to Z {{z}} mm)"
   },
   "tools": {
     "title": "Tools",
