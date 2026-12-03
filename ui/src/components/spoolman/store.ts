@@ -195,7 +195,10 @@ export function startSpoolman() {
   if (client.state === 'open') init()
   client.onState((st) => {
     if (st === 'open') init()
-    else closeSocket()
+    else {
+      closeSocket()
+      patch({ connected: false, error: null, activeSpool: null, spools: [], info: null, url: null })
+    }
   })
   client.on('notify_active_spool_set', (p) => {
     const id = (p[0] as { spool_id?: number | null } | undefined)?.spool_id ?? null

@@ -6,6 +6,8 @@ Add-ons are optional programs that Valve Oil installs, updates, and removes for 
 
 The add-ons are [OctoEverywhere](#octoeverywhere), [Obico](#obico), [Tailscale](#tailscale), and [ZeroTier](#zerotier).
 
+Valve Oil's Add-ons page also lets you [connect to Spoolman](spoolman.md#setting-it-up). It does not install Spoolman on the printer.
+
 OctoEverywhere and Obico both give remote access to Fluidd and the camera, print notifications, and AI failure detection, so only one of them can be installed at a time. To switch, remove the one you have first. Fluidd's **Install** for the other says which one to remove.
 
 Tailscale and ZeroTier each put the printer on your own private network, so your devices reach it from anywhere as if they were at home. Either or both can be installed alongside OctoEverywhere or Obico.

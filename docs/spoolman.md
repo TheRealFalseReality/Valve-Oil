@@ -6,13 +6,17 @@
 
 ## Setting it up
 
-1. Run Spoolman on another computer on your network, for example with Docker. So that Fluidd's Spoolman card updates live, allow the address you open Fluidd at in Spoolman's `SPOOLMAN_CORS_ORIGIN` setting, for example `SPOOLMAN_CORS_ORIGIN=http://192.168.1.50`. Separate several addresses with commas. Without it, the card shows `Spoolman is blocking Fluidd's browser origin`; filament use is still recorded.
-2. In Fluidd, open **Configuration**, edit `moonraker.conf`, and add:
-   ```ini
-   [spoolman]
-   server: http://<spoolman computer's address>:7912
-   ```
-3. Restart Moonraker from Fluidd's power menu. The **Spoolman** card appears on the dashboard.
+1. Run Spoolman on a computer the printer can reach. For live browser updates, allow the addresses you open Valve Oil or Fluidd at in Spoolman's `SPOOLMAN_CORS_ORIGIN`, separated by commas. Filament use is recorded even without this browser setting.
+2. In Valve Oil, open **Settings → Add-ons → Spoolman**. With the printer idle, enter the Spoolman address (for example `http://spoolman.local:7912`) and choose **Save and connect**. The printer checks the address before saving and restarts Moonraker. Once it connects, use the Spoolman card on Home to assign your spools.
+
+If you change to a different Spoolman inventory, check the slot assignments before printing: existing spool IDs are kept.
+
+**Fluidd-only setup:** open **Configuration**, edit `moonraker.conf`, and add:
+```ini
+[spoolman]
+server: http://<spoolman computer's address>:7912
+```
+Then restart Moonraker from Fluidd's power menu. The **Spoolman** card appears on the dashboard.
 
 ## Giving each slot its spool
 
