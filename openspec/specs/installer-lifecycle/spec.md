@@ -1273,19 +1273,6 @@ When the install's Box flow stops before any Box write, the install SHALL still 
 - **WHEN** a Box transfer or readback fails during an install or an automatic update's install after programming may have started
 - **THEN** the install fails, Klipper, the touchscreen, and the automatic-update timer stay stopped, and the output names the `rescue` command
 
-### Requirement: Configure Spoolman from Valve Oil
-Valve Oil UI SHALL let an operator configure an existing Spoolman server in Settings → Add-ons without installing software on the printer.
-
-#### Scenario: An idle printer connects to a reachable Spoolman server
-- **WHEN** an operator saves a reachable Spoolman server address while the printer is idle
-- **THEN** the printer saves only the Spoolman address and restarts Moonraker
-- **AND** the settings show it as connected only after Moonraker reports a Spoolman connection
-- **AND** slot assignments are preserved
-
-#### Scenario: The address cannot safely be applied
-- **WHEN** the server address is invalid or unreachable, the saved address changed during editing, or the printer is busy or its state cannot be verified
-- **THEN** Valve Oil reports the problem without changing the address or restarting Moonraker
-
 ### Requirement: Optional add-ons
 The package SHALL let the operator install, update, and remove the add-ons pinned in `installer/package.yaml` (`addons:`) from Fluidd or `addons.sh`, changing nothing on the host but each add-on's directories under `~/vo-addons/`, its systemd unit, and, for an add-on that needs a kernel module QIDI's kernel lacks, its root-owned directory under `/usr/local/lib/vo-addons/`. Add-ons MUST NOT install system packages, change `printer_data/config`, or add Moonraker update-manager sections.
 
