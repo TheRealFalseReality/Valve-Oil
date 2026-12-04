@@ -10,7 +10,7 @@ from typing import Callable, TextIO
 
 import yaml
 
-from . import safety
+from . import printer_disruption, safety
 from .backup import (
     format_backup_display_timestamp,
     list_installer_backups,
@@ -160,7 +160,7 @@ def run_restore_helper(
         session = detached(run)
         if klipper_password is not None:
             reporter.line("Stopping Klipper...")
-            if run_sudo(["systemctl", "stop", KLIPPER_SERVICE], run=session, password=klipper_password,
+            if run_sudo(printer_disruption.systemctl(paths, "stop", KLIPPER_SERVICE), run=session, password=klipper_password,
                         timeout=120).returncode:
                 # It may have stopped anyway; start it again rather than leave it in doubt.
                 run_sudo(["systemctl", "start", KLIPPER_SERVICE], run=session, password=klipper_password,

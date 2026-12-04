@@ -76,6 +76,14 @@ As QIDI's Moonraker starts, it checks over D-Bus, the system's message bus, that
 
 Now each of those checks waits at most 5 seconds. One that gets no answer is logged as `vo_moonraker_fixes: org.qidi.klipper did not answer Moonraker's D-Bus check within 5 s; Moonraker starts without its answer`, and Moonraker starts. The checks only log their answers, so nothing else changes. Moonraker's other D-Bus calls wait as long as QIDI's code does.
 
+## Moonraker stalling on a large G-code folder
+
+Moonraker answers each request for a file list by reading the whole folder, subfolders and a USB drive in `gcodes/USB` included, and it does that on the loop that answers every other request. The touchscreen app, Fluidd, Valve Oil UI, and phone apps ask for the list again whenever a file changes. On a Max 4 with a large library and a USB drive in it, each list took about 3.5 seconds and the requests came back to back, so Moonraker stopped answering for up to 35 seconds at a time. The touchscreen showed every temperature as 220 °C and restarted, Fluidd and Valve Oil UI timed out, and Moonraker reported Klipper ready 9 minutes after Klipper was (issue #489). `moonraker.log` then has `Updating File List <gcodes>...` every few seconds and `EVENT LOOP BLOCKED` lines between them.
+
+Now Moonraker reads the folder in the background. Requests that come in before a read starts share it, and the next read of the same folder starts no sooner than twice as long as the last one took after it, at most 15 seconds. Each request still gets a list read after it came in, so a new file shows up as before. A list that takes a second or more is logged as `vo_moonraker_fixes: listing <gcodes> took 3.5 s; the next waits 7.0 s after it`, at most every 10 minutes. If QIDI changes the code that reads the folder, the read stays where QIDI's code does it, and the requests are still shared and spaced.
+
+If Moonraker still doesn't answer, installing, updating, and uninstalling Valve Oil ask Klipper directly whether the printer is printing or heating.
+
 ## `Not authorized` from QIDI's cloud after the printer starts
 
 QIDI's Moonraker reads the printer's QIDI account through the touchscreen app. At power-on it connected to QIDI's cloud before the touchscreen app had started, so it connected without the account to QIDI's fallback server, which refused it. Fluidd then showed **Moonraker has failed plugins** with `mqtt`, and `MQTT Connection Failed: Not authorized`, even when the printer connected with its account seconds later. QIDI's code also reads the account through whichever program registered with Moonraker first as an agent, so when OrcaSlicer connected to the printer before the touchscreen app did, the account couldn't be read at all.

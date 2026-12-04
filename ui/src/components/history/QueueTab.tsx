@@ -5,7 +5,7 @@ import { attempt, toast } from '../toast'
 import { fetchMeta, useFileMeta, useFiles, useGcodesFile, type FileMeta } from '../../state/files'
 import { loadQueue, queueActions, useQueue } from '../../state/history'
 import { useJob, isActive, remainingSeconds } from '../../state/job'
-import { usePrinter } from '../../state/printer'
+import { useFilesRev } from '../../state/printer'
 import { displayName } from '../../lib/format'
 import { fmtDateTime, fmtLength, fmtSpan, fmtWeight, moveJob, multiplyFilenames, queueTotals, type QueuedJob } from './logic'
 import { Thumb } from './bits'
@@ -21,7 +21,7 @@ const STATE_TONE = { ready: 'good', loading: 'accent', starting: 'accent', pause
 
 /** Metadata for each queued file, fetched once per file name and refreshed when files change. */
 function useQueueMeta(jobs: QueuedJob[]) {
-  const rev = usePrinter((s) => s.filesRev)
+  const rev = useFilesRev()
   const names = useMemo(() => [...new Set(jobs.map((j) => j.filename))].sort().join('\n'), [jobs])
   const [meta, setMeta] = useState<Record<string, FileMeta | null>>({})
   useEffect(() => {

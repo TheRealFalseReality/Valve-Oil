@@ -53,6 +53,7 @@ from . import service_priority
 from . import webcam_id
 from . import wifi_wait
 from . import zram_swap
+from . import printer_disruption
 from . import boot_screen
 from . import box_config
 from .auto_update import current_auto_update_checksum
@@ -3134,10 +3135,10 @@ def _apply_apt(*, spec: SystemOptimizationsSpec, root: Path, sudo_password: str 
 
 
 def _apply_service(service: str, *, root: Path, sudo_password: str | None, run, preimage: dict[str, Any]) -> None:
-    result = run_sudo(["systemctl", "disable", "--now", service], run=run, password=sudo_password or "")
+    result = run_sudo(printer_disruption.systemctl(None, "disable", "--now", service), run=run, password=sudo_password or "")
     if result.returncode != 0 and preimage.get("exists", True):
         raise SystemOptimizationError(messages.SYSTEM_OPTIMIZATIONS_FAILED)
-    run_sudo_ignore_failure(["systemctl", "stop", service], run=run, password=sudo_password or "")
+    run_sudo_ignore_failure(printer_disruption.systemctl(None, "stop", service), run=run, password=sudo_password or "")
     if "." not in service:
         run_sudo_ignore_failure([f"/etc/init.d/{service}", "stop"], run=run, password=sudo_password or "")
 
@@ -3425,7 +3426,8 @@ def _restore_guarded_file_preimage(operation_id: str, preimage: dict[str, Any], 
 
 def _restore_guarded_file(guarded: _GuardedFilePatch, preimage: dict[str, Any], *, paths: RuntimePaths, root: Path, sudo_password: str | None, run, restarts: _ServiceRestarts) -> None:
     if guarded.service_unit:
-        run_sudo_ignore_failure(["systemctl", "disable", "--now", "--no-reload", guarded.service_unit], run=run, password=sudo_password or "")
+        run_sudo_ignore_failure(printer_disruption.systemctl(paths, "disable", "--now", "--no-reload", guarded.service_unit),
+                                run=run, password=sudo_password or "")
         restarts.unit_removed(guarded.service_unit)
     _restore_file_preimage(preimage, paths=paths, root=root, sudo_password=sudo_password, run=run, durable=guarded.binary is not None)
     unit = PurePosixPath(str(preimage.get("path", "")))
@@ -3587,7 +3589,8 @@ def _restore_service(preimage: dict[str, Any], *, root: Path, sudo_password: str
     if active == "active":
         run_sudo_or_raise(["systemctl", "start", service], messages.SYSTEM_RESTORE_FAILED, run=run, password=sudo_password or "")
     else:
-        run_sudo_or_raise(["systemctl", "stop", service], messages.SYSTEM_RESTORE_FAILED, run=run, password=sudo_password or "")
+        run_sudo_or_raise(printer_disruption.systemctl(None, "stop", service), messages.SYSTEM_RESTORE_FAILED, run=run,
+                          password=sudo_password or "")
 
 
 def _restore_gifs(preimage: dict[str, Any], *, root: Path, sudo_password: str | None, run, restarts: _ServiceRestarts) -> None:
@@ -3860,8 +3863,9 @@ def _service_state_is_disabled(state: dict[str, Any]) -> bool:
     )
 
 
-def _restart_service(service: str, *, root: Path, sudo_password: str | None, run, required: bool = False) -> None:
-    command = ["systemctl", "try-restart" if service in TRY_RESTART_SERVICES else "restart", service]
+def _restart_service(service: str, *, paths: RuntimePaths, sudo_password: str | None, run, required: bool = False) -> None:
+    # Klipper, Moonraker, and the touchscreen app are never restarted during a print (printer_disruption.py).
+    command = printer_disruption.systemctl(paths, "try-restart" if service in TRY_RESTART_SERVICES else "restart", service)
     if required:
         run_sudo_or_raise(command, messages.SYSTEM_OPTIMIZATIONS_FAILED, run=run, password=sudo_password or "")
     else:
@@ -3921,7 +3925,8 @@ class _ServiceRestarts:
                 continue
             if self._reporter is not None:
                 self._reporter.line(f"  Restarting {SERVICE_NAMES.get(service, service)}...")
-            _restart_service(service, root=self._root, sudo_password=self._sudo_password, run=self._run, required=pending[service])
+            _restart_service(service, paths=self._paths, sudo_password=self._sudo_password, run=self._run,
+                             required=pending[service])
             if service == MOONRAKER_SERVICE and not self._moonraker_answers() and pending[service]:
                 raise SystemOptimizationError("Moonraker did not answer after its restart.")
 

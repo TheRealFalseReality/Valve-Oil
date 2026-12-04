@@ -39,7 +39,7 @@ In the [Valve Oil UI](valve-oil-ui.md), open **Settings**, then **Klipper**, and
 - `VO_KLIPPER USE=VALVE_OIL` switches to Valve Oil's Klipper.
 - `VO_KLIPPER USE=QIDI` switches back to QIDI's.
 
-Switching restarts Klipper, as `FIRMWARE_RESTART` does. It isn't possible during a print, or while Valve Oil is installing or updating. Your settings, saved variables, bed meshes and macros are shared by both, so nothing needs setting up again.
+Switching restarts Klipper, as `FIRMWARE_RESTART` does. It isn't possible during a print, or while Valve Oil is installing or updating. If a print starts in the second between switching and the restart, Klipper isn't restarted, and Valve Oil UI says to restart Klipper once no print is running. Your settings, saved variables, bed meshes and macros are shared by both, so nothing needs setting up again.
 
 ## If it doesn't start
 

@@ -74,6 +74,12 @@ def maybe_restart_pending_service(
     reporter.line(messages.KLIPPER_SERVICE_RESTARTING)
     try:
         restart_pending(paths, allowed_entries=allowed_entries, urlopen=urlopen)
+    except ActivePrintError:
+        # A print started after the caller's check; the marker stays, and a later run restarts Klipper.
+        if hasattr(reporter, "debug"):
+            reporter.debug(event="klipper.process_restart.deferred", reason="active_print")
+        reporter.line(messages.KLIPPER_SERVICE_RESTART_DEFERRED_ACTIVE_PRINT)
+        return False
     except ProcessRestartError as exc:
         if hasattr(reporter, "debug"):
             reporter.debug(event="klipper.process_restart.failed", message=exc.message)
@@ -142,6 +148,10 @@ def restart_klipper_unattended(
     reporter.line(messages.KLIPPER_SERVICE_RESTARTING)
     try:
         restart_klipper_service(paths, urlopen=urlopen)
+    except ActivePrintError:
+        reporter.debug(event="klipper.restart.skipped", reason="active_print")
+        reporter.line(messages.RESTART_KLIPPER_SKIPPED_BUSY)
+        return False
     except ProcessRestartError as exc:
         reporter.debug(event="klipper.restart.failed", message=exc.message)
         reporter.line(messages.COULD_NOT_RESTART_KLIPPER)

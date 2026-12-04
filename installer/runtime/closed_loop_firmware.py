@@ -33,6 +33,7 @@ import urllib.parse
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from . import printer_disruption
 from .errors import PrinterStateError
 from .safety import print_in_progress
 
@@ -246,11 +247,12 @@ class KlipperAPI:
                     pass
             if self.sock is not None:
                 try:
-                    self.gcode("FIRMWARE_RESTART", timeout=15)
+                    # Raises ActivePrintError during a print, which no retry changes.
+                    self.gcode(printer_disruption.firmware_restart_script(self), timeout=15)
                     sent = True
                 except KlipperClosed:
                     sent = True
-                except KlipperError:
+                except (KlipperError, PrinterStateError):
                     pass
             if sent or clock() >= deadline:
                 break

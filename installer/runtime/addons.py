@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
+from . import printer_disruption
 from .errors import InstallerError
 from .models import AddonSpec, AddonsSpec, SystemKernelModuleSpec, SystemWheelSpec
 from .naming import has_marker
@@ -1228,7 +1229,7 @@ def _service_health(unit: str, *, run: RunFn) -> tuple[str, str]:
 
 
 def _systemctl(args: list[str], *, root: Path, sudo_password: str | None, run: RunFn, check: bool = True) -> None:
-    command = ["systemctl", *args]
+    command = printer_disruption.systemctl(None, *args)  # add-on units; never the printer's services
     if _fake(root):
         result = run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
     else:
