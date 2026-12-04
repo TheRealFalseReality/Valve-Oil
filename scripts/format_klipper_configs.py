@@ -164,6 +164,9 @@ def main() -> int:
     if args.check:
         for path in changed:
             print(path)
+        if changed:
+            print("These need formatting; run python3 scripts/format_klipper_configs.py to format them.",
+                  file=sys.stderr)
         return 1 if changed else 0
 
     if changed:

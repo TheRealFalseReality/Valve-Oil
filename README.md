@@ -124,7 +124,7 @@ No computer handy? [Install from a USB drive](docs/install.md#install-from-a-usb
 - [Board firmware](docs/firmware.md): fixes for the toolhead board, the QIDI Box, and the Max 4 mainboard, which the installer flashes
 - [What the installer changes on your printer](docs/under-the-hood.md)
 - [Changelog](CHANGELOG.md)
-- [Help test releases](TESTING.md) and [run the dev branch](DEVELOPMENT.md)
+- [Run the dev branch and help test releases](DEVELOPMENT.md)
 
 ## License
 

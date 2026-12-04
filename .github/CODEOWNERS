@@ -1,3 +1,8 @@
 # GitHub CODEOWNERS uses GitHub usernames or teams, not email addresses.
 # Changes under .github/ require review from @thelegendtubaguy when branch protection enables code owner review.
 .github/** @thelegendtubaguy
+# The checks CI runs and the rules agents follow: a change that weakens them needs the owner's review.
+/AGENTS.md @thelegendtubaguy
+/scripts/check_*.py @thelegendtubaguy
+/scripts/run_installer_core_tests.py @thelegendtubaguy
+/scripts/format_klipper_configs.py @thelegendtubaguy
