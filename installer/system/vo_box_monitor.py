@@ -362,7 +362,31 @@ def printer_busy(moonraker=MOONRAKER):
     return None
 
 
+class PrintRunning(Exception):
+    """A print is running or paused, or its state can't be read, so Klipper isn't restarted under it."""
+
+
+def ensure_no_print(moonraker=MOONRAKER):
+    """Raise PrintRunning unless no print can be running: Klipper isn't ready, or it reports none running, paused, or
+    starting. installer/runtime/printer_disruption.py checks the same before the installer ends a print's services."""
+    try:
+        if _get(moonraker + "/server/info").get("klippy_state") != "ready":
+            return
+        status = _get(moonraker + "/printer/objects/query?print_stats=state&virtual_sdcard=is_active"
+                      "&pause_resume=is_paused")["status"]
+    except (OSError, ValueError, KeyError, TypeError, urllib.error.URLError) as exc:
+        raise PrintRunning("the print state can't be read") from exc
+    state = status.get("print_stats", {}).get("state")
+    active = status.get("virtual_sdcard", {}).get("is_active")
+    if not isinstance(state, str) or not isinstance(active, bool):
+        raise PrintRunning("the print state can't be read")
+    if active or state in ("printing", "paused", "extracting") or status.get("pause_resume", {}).get("is_paused") is True:
+        raise PrintRunning("a print is running or paused")
+
+
 def restart_klipper(moonraker=MOONRAKER):
+    """Restart Klipper so it loads box.cfg, once no print is running: one may have started since the check in run."""
+    ensure_no_print(moonraker)
     request = urllib.request.Request(moonraker + "/machine/services/restart?service=klipper", data=b"", method="POST")
     with urllib.request.urlopen(request, timeout=30):
         pass
@@ -426,7 +450,14 @@ def run(printer_data=PRINTER_DATA, *, boxes_now=connected, patched=app_patched, 
             continue
         write_config(printer_data, boxes)
         _remove(os.path.join(printer_data, STATE))
-        restart()
+        while True:
+            try:
+                restart()
+                break
+            except PrintRunning as exc:
+                # box.cfg is written; Klipper loads it once restarted after the print.
+                say("Klipper's restart for the Box change waits: %s." % exc)
+                sleep(WAIT_SECONDS)
         return "box.cfg now lists %d Box%s; Klipper restarted" % (len(boxes), "" if len(boxes) == 1 else "es")
 
 

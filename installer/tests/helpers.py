@@ -712,3 +712,70 @@ def moonraker_http(urlopen):
         server.shutdown()
         thread.join(timeout=5)
         server.server_close()
+
+
+class FakeKlipperSocket:
+    """Klipper's API socket (one JSON request at a time, each ended by 0x03), answering `info` with `state` and
+    `objects/query` from `status`. With `hang_up`, it closes each connection without answering. Bound under /tmp: a
+    Unix socket's path must stay short."""
+
+    def __init__(self, *, state: str = "ready", status: dict | None = None, hang_up: bool = False):
+        import socket
+
+        self.state, self.status, self.hang_up = state, dict(status or {}), hang_up
+        self.requests: list[str] = []
+        directory = Path(tempfile.mkdtemp(prefix="vo-k-", dir="/tmp"))
+        _TEMP_ROOTS.append(directory)
+        self.path = directory / "k.sock"
+        self._server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self._server.bind(str(self.path))
+        self._server.listen(4)
+        self._closed = False
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _serve(self) -> None:
+        while True:
+            try:
+                connection, _ = self._server.accept()
+            except OSError:
+                return
+            if self._closed:
+                connection.close()
+                return
+            with connection:
+                if self.hang_up:
+                    continue
+                buffer = b""
+                while True:
+                    try:
+                        data = connection.recv(65536)
+                    except OSError:
+                        break
+                    if not data:
+                        break
+                    buffer += data
+                    while b"\x03" in buffer:
+                        raw, buffer = buffer.split(b"\x03", 1)
+                        request = json.loads(raw)
+                        self.requests.append(request["method"])
+                        result: object = {}
+                        if request["method"] == "info":
+                            result = {"state": self.state}
+                        elif request["method"] == "objects/query":
+                            names = request["params"]["objects"]
+                            result = {"status": {name: self.status[name] for name in names if name in self.status}}
+                        connection.sendall(json.dumps({"id": request["id"], "result": result}).encode() + b"\x03")
+
+    def close(self) -> None:
+        import socket
+
+        # A connection wakes the accept that close alone may not interrupt.
+        self._closed = True
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as waker:
+            try:
+                waker.connect(str(self.path))
+            except OSError:
+                pass
+        self._thread.join(timeout=5)
+        self._server.close()

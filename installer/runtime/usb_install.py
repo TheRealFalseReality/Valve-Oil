@@ -26,7 +26,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from . import errors, install_flow, install_screen, progress, safety
+from . import errors, install_flow, install_screen, printer_disruption, progress, safety
 from .progress_screen import ProgressScreen, clock_text as _clock
 from .board_firmware import BoardAdmissionError
 from .errors import ActivePrintError, InstallerError, OperationCancelled, PrinterStateError, RollbackFailedError
@@ -391,7 +391,13 @@ class Session:
             if self._not_restarted(boot_path.describe(boot_path.reboot_problems(self.paths, self.env))) == QUIT:
                 return
         password = getattr(self.hold, "password", None) or self.env.get("VO_SUDO_PASSWORD") or ""
-        run_sudo(["systemctl", "reboot"], run=self.run, password=password, timeout=60)
+        try:
+            command = printer_disruption.reboot(self.paths)
+        except InstallerError as exc:
+            # A print running, or a Klipper that doesn't answer: the printer isn't restarted under it.
+            self.reporter.line(exc.message)
+            return
+        run_sudo(command, run=self.run, password=password, timeout=60)
         self.sleep(60)  # the reboot ends this process
 
     def _not_restarted(self, detail: str) -> str:

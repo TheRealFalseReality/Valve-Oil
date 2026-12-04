@@ -37,6 +37,7 @@ from .box_firmware import (
     usb_path_for_serial,
 )
 from . import progress
+from . import printer_disruption
 from .errors import InstallerError
 from .fs_atomic import atomic_delete, atomic_write_text
 from .mainboard_firmware import BACKUP_DIRECTORY as MAINBOARD_BACKUP_DIRECTORY, mainboard_serial, run_mainboard_firmware
@@ -447,7 +448,8 @@ def read_session(paths, reporter, boards, *, environ, input_stream, run, urlopen
     session_run = detached(run)
 
     def service_action(action, service):
-        return not run_sudo(["systemctl", action, service], run=session_run, password=password, timeout=60).returncode
+        return not run_sudo(printer_disruption.systemctl(paths, action, service), run=session_run, password=password,
+                            timeout=60).returncode
 
     reporter.line("Reading the THR, mainboard, and USB Box firmware without changing it. Klipper and the touchscreen "
                   "stop for under a minute.")

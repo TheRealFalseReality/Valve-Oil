@@ -782,6 +782,42 @@ class StatusServiceTests(unittest.TestCase):
             for path in (choice, launch, ready, server.KLIPPER_LAUNCHER, server.FIRMWARE_UPDATE_RECORD):
                 path.unlink(missing_ok=True)
 
+    def test_a_print_started_after_the_switch_was_allowed_isnt_ended_by_its_restart(self) -> None:
+        """The switch restarts Klipper a moment after it was allowed, without the installer lock that stops print
+        starts; Klipper is asked again right before the restart, and a print or an unreadable state skips it."""
+        server = _load_server()
+        idle = {"print_stats": {"state": "standby"}, "virtual_sdcard": {"is_active": True}, "pause_resume": {}}
+        cases = (("starting", "ready", idle, False),
+                 ("paused", "ready", {**idle, "virtual_sdcard": {"is_active": False},
+                                      "pause_resume": {"is_paused": True}}, False),
+                 ("unreadable", "ready", None, False),
+                 ("idle", "ready", {**idle, "virtual_sdcard": {"is_active": False}}, True),
+                 ("halted", "error", None, True))
+        for name, klippy, status, restarts in cases:
+            posts = []
+
+            def objects(names, status=status):
+                if status is None:
+                    raise OSError("Moonraker went away")
+                return status
+
+            def urlopen(request, timeout=0):
+                posts.append(request.full_url)
+                return contextlib.nullcontext(io.BytesIO(b"{}"))
+
+            with self.subTest(case=name), \
+                    mock.patch.object(server, "_klipper_state", lambda: klippy), \
+                    mock.patch.object(server, "_moonraker_objects", objects), \
+                    mock.patch.object(server, "firmware_restart_if_board_shut_down", lambda: None), \
+                    mock.patch.object(server.time, "sleep", lambda seconds: None), \
+                    mock.patch.object(server.urllib.request, "urlopen", urlopen):
+                server._klipper_restart.update(error=None, restarting=True)
+                server._restart_klipper_later()
+                self.assertEqual(bool(posts), restarts)
+                self.assertFalse(server._klipper_restart["restarting"])
+                if not restarts:
+                    self.assertIn("once no print is running", server._klipper_restart["error"])
+
     def test_diagnostics_check_the_logs_one_at_a_time_and_the_support_bundle_carries_the_report(self) -> None:
         logs = self.server.LOGS
         logs.mkdir(exist_ok=True)
