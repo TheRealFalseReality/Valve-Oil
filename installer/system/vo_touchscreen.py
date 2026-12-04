@@ -79,6 +79,8 @@ AMBER_BORDER = mix(AMBER, SURFACE, 0.55)
 CRIMSON_TINT = mix(CRIMSON, BG, 0.30)
 BLUE = (0x6F, 0xB3, 0xF2)
 BLUE_BORDER = mix(BLUE, SURFACE_2, 0.50)
+GREEN = (0x3F, 0xA6, 0x6B)
+GREEN_TINT = mix(GREEN, BG, 0.14)
 THUMB_BG = (0x1B, 0x22, 0x2D)
 
 RAIL_W = 80
@@ -136,6 +138,16 @@ def _blend_px(canvas: Canvas, x: int, y: int, color: tuple, alpha: float) -> Non
     canvas.pixels[at] = round(color[0] * alpha + u0 * inv)
     canvas.pixels[at + 1] = round(color[1] * alpha + u1 * inv)
     canvas.pixels[at + 2] = round(color[2] * alpha + u2 * inv)
+
+
+def _truncate(font, text: str, max_w: float) -> str:
+    if font.measure(text) <= max_w:
+        return text
+    ell = "…"
+    out = text
+    while out and font.measure(out + ell) > max_w:
+        out = out[:-1]
+    return (out + ell) if out else ell
 
 
 def _baseline(top: float, line_height: float, font) -> float:
@@ -604,6 +616,30 @@ def _draw_icon_raw(canvas: Canvas, name: str, cx: float, cy: float, size: float,
         draw_circle(canvas, *pt(12, 12), 9.0 * s, None, border=color, border_w=max(1.8, 2.2 * s))
         seg(12, 7, 12, 13.2, 2.4)
         draw_circle(canvas, *pt(12, 16.5), 1.4 * s, color)
+    elif name == "clock":
+        draw_circle(canvas, *pt(12, 12), 8.8 * s, None, border=color, border_w=max(1.6, 2.0 * s))
+        seg(12, 7.2, 12, 12.2, 1.9)
+        seg(12, 12.2, 15.8, 14.2, 1.9)
+    elif name == "mesh":
+        seg(3, 8, 12, 4, 1.8)
+        seg(12, 4, 21, 8, 1.8)
+        seg(21, 8, 12, 12, 1.8)
+        seg(12, 12, 3, 8, 1.8)
+        seg(3, 12, 12, 16, 1.8)
+        seg(12, 16, 21, 12, 1.8)
+        seg(3, 16, 12, 20, 1.8)
+        seg(12, 20, 21, 16, 1.8)
+    elif name == "cam":
+        seg(3.5, 7.5, 15.5, 7.5, 1.8)
+        seg(15.5, 7.5, 15.5, 16.5, 1.8)
+        seg(15.5, 16.5, 3.5, 16.5, 1.8)
+        seg(3.5, 16.5, 3.5, 7.5, 1.8)
+        seg(15.5, 10.5, 20.5, 8.0, 1.8)
+        seg(20.5, 8.0, 20.5, 16.0, 1.8)
+        seg(20.5, 16.0, 15.5, 13.5, 1.8)
+    elif name == "check":
+        seg(4.5, 12.5, 9.5, 17.5, 2.2)
+        seg(9.5, 17.5, 19.5, 7.0, 2.2)
 
 
 # ---- Printer state model ---------------------------------------------------------------------------------------------
@@ -641,6 +677,9 @@ class FileEntry:
     filament_weight: float = 0.0
     layer_height: float = 0.0
     colors: list[str] = field(default_factory=list)
+    filament_types: list[str] = field(default_factory=list)
+    referenced_tools: list[int] = field(default_factory=list)
+    used_tools_named: bool = False
     meta_loaded: bool = False
 
 
@@ -692,6 +731,15 @@ class PrinterState:
     box_temps: dict = field(default_factory=dict)  # box_num -> (temp, humidity, target, drying)
     slots: list[BoxSlot] = field(default_factory=list)
     toolhead_filament: bool = False
+    enable_box: bool = True
+    tool_map: dict[int, int] = field(default_factory=dict)
+    has_polar_cooler: bool = False
+    polar_cooler_enabled: bool = False
+    has_timelapse: bool = False
+    timelapse_enabled: bool = False
+    start_bed_mesh_profile: str = ""
+    active_bed_mesh: str = ""
+    bed_meshes: dict[str, tuple[float, int, int]] = field(default_factory=dict)
     files: list[FileEntry] = field(default_factory=list)
     filament_db: list[FilamentEntry] = field(default_factory=list)
 
@@ -794,7 +842,9 @@ class MoonrakerFetcher:
                     self._load_file(job[5:])
             except Exception:
                 with self._lock:
-                    self._queued.discard(filename)
+                    self._queued.discard(job)
+                    if isinstance(job, str) and job.startswith("file:"):
+                        self._queued.discard(job[5:])
                 continue
 
     def _load_filament_db(self) -> None:
@@ -834,21 +884,29 @@ class MoonrakerFetcher:
         thumbs = meta.get("thumbnails") or []
         if Image is not None and thumbs:
             sorted_t = sorted(thumbs, key=lambda t: int(t.get("width") or 0), reverse=True)
-            pick = next((t for t in sorted_t if int(t.get("width") or 0) <= 400), sorted_t[0])
-            rel = str(pick.get("relative_path") or "")
-            if rel:
-                parent = filename.rsplit("/", 1)[0] if "/" in filename else ""
-                joined = f"{parent}/{rel}" if parent else rel
+            small = [t for t in sorted_t if int(t.get("width") or 0) <= 400]
+            large = [t for t in sorted_t if int(t.get("width") or 0) > 400]
+            parent = filename.rsplit("/", 1)[0] if "/" in filename else ""
+            for pick in small + large:
+                rel = str(pick.get("relative_path") or "").lstrip("/")
+                if not rel:
+                    continue
+                joined = f"{parent}/{rel}" if parent and not rel.startswith(f"{parent}/") else rel
                 t_url = f"{self.base_url}/server/files/gcodes/{urllib.parse.quote(joined, safe='/')}"
-                with urllib.request.urlopen(t_url, timeout=4.0) as resp:
-                    raw = resp.read()
-                if raw:
+                try:
+                    with urllib.request.urlopen(t_url, timeout=4.0) as resp:
+                        raw = resp.read()
+                    if not raw:
+                        continue
                     img = Image.open(io.BytesIO(raw)).convert("RGBA")
-                    with self._lock:
-                        if len(self._images) >= 24:
-                            self._images.pop(next(iter(self._images)), None)
-                        self._images[filename] = img
-                    self.on_thumb_ready(filename)
+                except Exception:
+                    continue
+                with self._lock:
+                    if len(self._images) >= 24:
+                        self._images.pop(next(iter(self._images)), None)
+                    self._images[filename] = img
+                self.on_thumb_ready(filename)
+                break
 
 
 # ---- Pure-stdlib Moonraker WebSocket JSON-RPC client -----------------------------------------------------------------
@@ -864,6 +922,7 @@ class MoonrakerClient:
         "print_stats",
         "virtual_sdcard",
         "display_status",
+        "bed_mesh",
         "fan",
         "save_variables",
         "box_extras",
@@ -1037,6 +1096,9 @@ class MoonrakerClient:
                     self.call("printer.objects.list")
             elif method == "notify_filelist_changed":
                 self.call("server.files.list", {"root": "gcodes"})
+            elif method == "notify_timelapse_event" and params and isinstance(params[0], dict):
+                if params[0].get("action") == "newsetting":
+                    self.on_update("timelapse", params[0])
             return
         req_id = msg.get("id")
         method = self._pending.pop(req_id, None)
@@ -1060,6 +1122,10 @@ class MoonrakerClient:
             self.on_update("files", result)
         elif method == "server.history.list":
             self.on_update("history", result)
+        elif method in ("machine.timelapse.get_settings", "machine.timelapse.post_settings"):
+            self.on_update("timelapse", result)
+        elif method == "printer.gcode.script":
+            self.on_update("gcode_done", req_id)
 
 
 # ---- Formatting & system helpers -------------------------------------------------------------------------------------
@@ -1189,6 +1255,24 @@ class TouchscreenApp:
         self.dry_temp: int = 55
         self.dry_hours: int = 4
 
+        # Before-a-print setup state (04-print-setup / 04b-mesh-pick)
+        self.print_mapping: dict[int, int | None] = {}
+        self.print_mapping_manual: bool = False
+        self.print_use_box: bool = True
+        self.print_fil_offset: int = 0
+        self._fil_card_rect: tuple[int, int, int, int] | None = None
+        self._touch_press_pos: tuple[int, int] | None = None
+        self._fil_drag_last_y: int = 0
+        self._fil_dragged: bool = False
+        self.print_pick_tool: int = 0
+        self.print_slot_box_tab: int = 1
+        self.print_mesh_mode: str = "adaptive"  # "adaptive", "full", "saved"
+        self.print_mesh_profile: str = ""
+        self.mesh_pick_page: int = 0
+        self._mesh_mode_synced: bool = False
+        self._pending_start_req_id: int | None = None
+        self._pending_start_filename: str = ""
+
         self.toast: str = ""
         self.toast_until: float = 0.0
 
@@ -1244,6 +1328,10 @@ class TouchscreenApp:
             st.homed_axes, tuple(round(p, 1) for p in st.pos),
             st.box_count, st.loaded_slot, st.hub_slot, st.box_busy,
             slots_key, box_key, st.toolhead_filament,
+            st.enable_box, st.has_polar_cooler, st.polar_cooler_enabled,
+            st.has_timelapse, st.timelapse_enabled,
+            st.start_bed_mesh_profile, st.active_bed_mesh,
+            tuple(sorted((k, round(v[0], 3), v[1], v[2]) for k, v in st.bed_meshes.items())),
         )
 
     def _on_moonraker_event(self, kind: str, data) -> None:
@@ -1255,6 +1343,7 @@ class TouchscreenApp:
                 host = data.get("host") or ""
                 st.ip_address = _local_ip() if host in ("127.0.0.1", "localhost", "") else host
                 self.fetcher.request_filament_db()
+                self.client.call("machine.timelapse.get_settings")
             elif kind == "disconnected":
                 st.connected = False
             elif kind == "info":
@@ -1264,7 +1353,20 @@ class TouchscreenApp:
                 lower = {str(o).lower() for o in data}
                 st.has_controller = "multi_color_controller" in lower
                 st.can_cold = "gcode_macro vo_cut_filament" in lower
+                st.has_polar_cooler = "output_pin polar_cooler" in lower
                 self.fetcher.request_filament_db()
+                self.client.call("machine.timelapse.get_settings")
+            elif kind == "timelapse" and isinstance(data, dict):
+                st.has_timelapse = True
+                if "enabled" in data:
+                    st.timelapse_enabled = bool(data["enabled"])
+            elif kind == "gcode_done":
+                if self._pending_start_req_id is not None and data == self._pending_start_req_id:
+                    fname = self._pending_start_filename
+                    self._pending_start_req_id = None
+                    self._pending_start_filename = ""
+                    if fname:
+                        self.client.call("printer.print.start", {"filename": fname})
             elif kind == "status" and isinstance(data, dict):
                 self._merge_status(data)
             elif kind == "files" and isinstance(data, list):
@@ -1309,14 +1411,48 @@ class TouchscreenApp:
             weight = float(meta.get("filament_weight_total") or 0.0)
             lh = float(meta.get("layer_height") or 0.0)
             raw_colors = meta.get("preset_colours") or meta.get("filament_colors") or meta.get("extruder_colors") or []
-            colors = [c for c in (_normalize_hex(x) for x in raw_colors) if c][:6]
+            colors = [c for c in (_normalize_hex(x) for x in raw_colors) if c][:16]
+            raw_types = meta.get("filament_type")
+            if isinstance(raw_types, str):
+                ftypes = [x.strip() for x in raw_types.split(";") if x.strip()]
+            elif isinstance(raw_types, list):
+                ftypes = [str(x).strip() for x in raw_types if str(x).strip()]
+            else:
+                ftypes = []
+            raw_tools = meta.get("used_extruders")
+            if not isinstance(raw_tools, list) or not raw_tools:
+                raw_tools = meta.get("referenced_tools")
+            ref_tools: list[int] = []
+            if isinstance(raw_tools, list):
+                for item in raw_tools:
+                    try:
+                        t_idx = int(item)
+                        if 0 <= t_idx < 16 and t_idx not in ref_tools:
+                            ref_tools.append(t_idx)
+                    except (TypeError, ValueError):
+                        pass
+            named = len(ref_tools) > 0
             for entry in self.state.files:
                 if entry.path == filename:
                     entry.estimated_time = est
                     entry.filament_weight = weight
                     entry.layer_height = lh
                     entry.colors = colors
+                    entry.filament_types = ftypes
+                    entry.referenced_tools = ref_tools
+                    entry.used_tools_named = named
                     entry.meta_loaded = True
+            if self.selected_file and self.selected_file.path == filename:
+                self.selected_file.estimated_time = est
+                self.selected_file.filament_weight = weight
+                self.selected_file.layer_height = lh
+                self.selected_file.colors = colors
+                self.selected_file.filament_types = ftypes
+                self.selected_file.referenced_tools = ref_tools
+                self.selected_file.used_tools_named = named
+                self.selected_file.meta_loaded = True
+                if not self.print_mapping_manual:
+                    self._auto_match_print_slots()
             if self.state.filename == filename and est > 0:
                 self.state.estimated_time = est
             if self.state.last_print_name == filename and (est > 0 or weight > 0):
@@ -1409,6 +1545,58 @@ class TouchscreenApp:
             st.exhaust_fan = round(float(data["fan_generic cooling_filter_fan"]["speed"]) * 100)
         if "output_pin caselight" in data and "value" in data["output_pin caselight"]:
             st.light_on = float(data["output_pin caselight"]["value"]) > 0.01
+        if "bed_mesh" in data and isinstance(data["bed_mesh"], dict):
+            bm = self.raw_status.get("bed_mesh") or {}
+            if "profile_name" in bm:
+                st.active_bed_mesh = str(bm.get("profile_name") or "")
+            profiles = bm.get("profiles")
+            if isinstance(profiles, dict):
+                parsed_meshes: dict[str, tuple[float, int, int]] = {}
+                for mname, mdata in profiles.items():
+                    if not isinstance(mdata, dict):
+                        continue
+                    pts = mdata.get("points")
+                    if isinstance(pts, list) and pts:
+                        flat = [float(z) for row in pts if isinstance(row, list) for z in row]
+                        if flat:
+                            rng = max(flat) - min(flat)
+                            rows = len(pts)
+                            cols = len(pts[0]) if isinstance(pts[0], list) else 0
+                            parsed_meshes[str(mname)] = (rng, rows, cols)
+                        else:
+                            parsed_meshes[str(mname)] = (0.0, 0, 0)
+                    else:
+                        parsed_meshes[str(mname)] = (0.0, 0, 0)
+                st.bed_meshes = parsed_meshes
+
+        variables = (self.raw_status.get("save_variables") or {}).get("variables") or {}
+        if "enable_box" in variables:
+            try:
+                st.enable_box = int(variables.get("enable_box") or 0) == 1
+            except (TypeError, ValueError):
+                pass
+        if "enable_polar_cooler" in variables:
+            try:
+                st.polar_cooler_enabled = int(variables.get("enable_polar_cooler") or 0) == 1
+            except (TypeError, ValueError):
+                pass
+        if "vo_start_bed_mesh_profile" in variables:
+            prof = str(variables.get("vo_start_bed_mesh_profile") or "").strip()
+            st.start_bed_mesh_profile = prof
+            if not self._mesh_mode_synced:
+                self._mesh_mode_synced = True
+                if prof:
+                    self.print_mesh_mode = "saved"
+                    self.print_mesh_profile = prof
+                else:
+                    self.print_mesh_mode = "adaptive"
+                    self.print_mesh_profile = ""
+        tmap: dict[int, int] = {}
+        for t in range(16):
+            snum = _slot_num(variables.get(f"value_t{t}"))
+            if snum is not None:
+                tmap[t] = snum
+        st.tool_map = tmap
 
         self._rebuild_box_state()
 
@@ -1584,13 +1772,237 @@ class TouchscreenApp:
             if self.state.print_state in ("printing", "paused"):
                 return "printing"
             return "home"
-        if self.tab == "files" and self.subscreen == "file_confirm" and self.selected_file:
-            return "file_confirm"
+        if self.tab == "files" and self.subscreen in ("file_confirm", "mesh_pick", "print_slot_pick") and self.selected_file:
+            return self.subscreen
         if self.tab == "box" and self.subscreen in ("slot_edit", "box_dry"):
             return self.subscreen
         if self.tab == "settings" and self.subscreen in ("settings_about", "settings_screen"):
             return self.subscreen
         return self.tab
+
+    # ---- Before-a-print helpers (04-print-setup / 04b-mesh-pick) ----
+
+    def _file_tools(self, entry: FileEntry) -> list[dict]:
+        tools = list(entry.referenced_tools)
+        if not tools:
+            count = max(len(entry.filament_types), len(entry.colors), 1)
+            tools = list(range(min(count, 16)))
+        out = []
+        for idx, t in enumerate(tools):
+            ftype = ""
+            if t < len(entry.filament_types):
+                ftype = entry.filament_types[t]
+            elif idx < len(entry.filament_types):
+                ftype = entry.filament_types[idx]
+            col = ""
+            if t < len(entry.colors):
+                col = entry.colors[t]
+            elif idx < len(entry.colors):
+                col = entry.colors[idx]
+            out.append({"tool": t, "type": ftype, "color": col})
+        return out
+
+    def _used_colors_and_materials(self, entry: FileEntry) -> tuple[list[str], list[str]]:
+        if not entry.meta_loaded:
+            return [], []
+        tools = self._file_tools(entry)
+        colors = [item["color"] for item in tools if item["color"]]
+        mats: list[str] = []
+        for item in tools:
+            m = item["type"].strip()
+            if m and m not in mats:
+                mats.append(m)
+        return colors, mats
+
+    def _open_print_setup(self, entry: FileEntry) -> None:
+        st = self.state
+        self.selected_file = entry
+        self.subscreen = "file_confirm"
+        self.print_fil_offset = 0
+        self.print_mapping_manual = False
+        self.print_use_box = st.box_count > 0 and st.enable_box
+        if st.start_bed_mesh_profile:
+            self.print_mesh_mode = "saved"
+            self.print_mesh_profile = st.start_bed_mesh_profile
+        elif self.print_mesh_mode == "saved" and not self.print_mesh_profile:
+            self.print_mesh_mode = "adaptive"
+        self._auto_match_print_slots()
+        if not entry.meta_loaded:
+            self.fetcher.request_file(entry.path)
+        self.client.call("machine.timelapse.get_settings")
+
+    def _slot_match_quality(self, item: dict, slot: BoxSlot) -> str:
+        """Return 'exact' (material + color match), 'material' (type only), or 'mismatch'."""
+        def _mat_base(m: str) -> str:
+            return re.split(r"[\s\-_/]+", m.strip().upper())[0] if m.strip() else ""
+
+        want_type = (item.get("type") or "").strip().upper()
+        slot_mat = (slot.material or "").strip().upper()
+        if want_type:
+            if slot_mat != want_type and (not _mat_base(want_type) or _mat_base(slot_mat) != _mat_base(want_type)):
+                return "mismatch"
+        want_hex = item.get("color") or ""
+        if want_hex and slot.color_hex:
+            dist = math.dist(_parse_hex_color(want_hex), _parse_hex_color(slot.color_hex))
+            if dist > 75.0:
+                return "material"
+        return "exact"
+
+    def _auto_match_print_slots(self) -> None:
+        """Port of Valve Oil UI's matchQidiBoxSlots: unused same-material slots sorted by RGB distance."""
+        entry = self.selected_file
+        if not entry:
+            return
+        st = self.state
+        tools = self._file_tools(entry)
+        if st.box_count == 0 or not self.print_use_box:
+            self.print_mapping = {item["tool"]: EXTERNAL_SLOT for item in tools}
+            return
+
+        present_slots = [s for s in st.slots if s.index < st.box_count * 4 and s.present]
+        used: set[int] = set()
+        mapping: dict[int, int | None] = {}
+
+        def _mat_base(m: str) -> str:
+            return re.split(r"[\s\-_/]+", m.strip().upper())[0] if m.strip() else ""
+
+        for item in tools:
+            t = item["tool"]
+            want_type = item["type"].strip().upper()
+            want_base = _mat_base(want_type)
+            want_rgb = _parse_hex_color(item["color"]) if item["color"] else None
+
+            candidates = []
+            for s in present_slots:
+                if s.index in used:
+                    continue
+                s_mat = (s.material or "").strip().upper()
+                s_base = _mat_base(s_mat)
+                if want_type:
+                    if s_mat == want_type:
+                        mat_rank = 0
+                    elif want_base and s_base == want_base:
+                        mat_rank = 1
+                    else:
+                        continue
+                else:
+                    mat_rank = 0
+                if want_rgb is not None and s.color_hex:
+                    s_rgb = _parse_hex_color(s.color_hex)
+                    dist_sq = sum((a - b) * (a - b) for a, b in zip(want_rgb, s_rgb))
+                else:
+                    dist_sq = 10**9
+                tie = (0 if st.tool_map.get(t) == s.index else 1, 0 if st.loaded_slot == s.index else 1, s.index)
+                candidates.append((mat_rank, dist_sq, tie, s.index))
+
+            candidates.sort()
+            best_idx = candidates[0][3] if candidates else None
+            if best_idx is not None:
+                used.add(best_idx)
+            mapping[t] = best_idx
+
+        self.print_mapping = mapping
+
+    def _save_mesh_choice(self, mode: str, profile: str = "") -> None:
+        self.print_mesh_mode = mode
+        if mode == "saved" and profile:
+            self.print_mesh_profile = profile
+            self.state.start_bed_mesh_profile = profile
+            val = json.dumps(profile).replace("'", "")
+            self._gcode(f"SAVE_VARIABLE VARIABLE=vo_start_bed_mesh_profile VALUE='{val}'")
+        else:
+            self.print_mesh_profile = ""
+            self.state.start_bed_mesh_profile = ""
+            self._gcode("SAVE_VARIABLE VARIABLE=vo_start_bed_mesh_profile VALUE='\"\"'")
+
+    def _ext_spool_loaded(self) -> bool:
+        if self.ext_cleared:
+            return False
+        ext = next((s for s in self.state.slots if s.index == EXTERNAL_SLOT), None)
+        if ext is not None:
+            return bool(ext.present)
+        return self.state.toolhead_filament
+
+    def _start_selected_print(self) -> None:
+        st = self.state
+        if not self.selected_file:
+            return
+        if st.print_state in ("printing", "paused"):
+            self._set_toast("A print is already running")
+            return
+
+        fname = self.selected_file.path
+        tools = self._file_tools(self.selected_file)
+        use_external = (st.box_count == 0) or (not self.print_use_box) or any(
+            self.print_mapping.get(item["tool"]) == EXTERNAL_SLOT for item in tools
+        )
+
+        if use_external:
+            if not self._ext_spool_loaded():
+                self._set_toast("External spool is empty — load filament first", 3.4)
+                return
+        else:
+            mapped_any = False
+            for item in tools:
+                t = item["tool"]
+                slot_idx = self.print_mapping.get(t)
+                if slot_idx is None:
+                    if self.selected_file.used_tools_named:
+                        self._set_toast(f"Pick a Box slot for Filament {t + 1}", 3.0)
+                        return
+                    continue
+                mapped_any = True
+                slot = next((s for s in st.slots if s.index == slot_idx), None)
+                if slot is None or not slot.present:
+                    self._set_toast(f"Slot {slot_idx + 1} is empty", 3.0)
+                    return
+            if not mapped_any:
+                self._set_toast("Pick at least one Box slot", 3.0)
+                return
+
+        lines: list[str] = []
+        if st.box_count > 0:
+            if use_external:
+                lines.append("SAVE_VARIABLE VARIABLE=enable_box VALUE=0")
+                for item in tools:
+                    t = item["tool"]
+                    slot_idx = self.print_mapping.get(t)
+                    if slot_idx is not None:
+                        lines.append(f"SAVE_VARIABLE VARIABLE=value_t{t} VALUE='\"slot{slot_idx}\"'")
+            else:
+                lines.append("SAVE_VARIABLE VARIABLE=enable_box VALUE=1")
+                for item in tools:
+                    t = item["tool"]
+                    slot_idx = self.print_mapping.get(t)
+                    if slot_idx is not None:
+                        lines.append(f"SAVE_VARIABLE VARIABLE=value_t{t} VALUE='\"slot{slot_idx}\"'")
+
+        if self.print_mesh_mode == "saved" and self.print_mesh_profile:
+            val = json.dumps(self.print_mesh_profile).replace("'", "")
+            lines.append(f"SAVE_VARIABLE VARIABLE=vo_start_bed_mesh_profile VALUE='{val}'")
+        else:
+            lines.append("SAVE_VARIABLE VARIABLE=vo_start_bed_mesh_profile VALUE='\"\"'")
+
+        if st.has_polar_cooler:
+            lines.append(f"SAVE_VARIABLE VARIABLE=enable_polar_cooler VALUE={1 if st.polar_cooler_enabled else 0}")
+
+        if lines:
+            req_id = self.client.call("printer.gcode.script", {"script": "\n".join(lines)})
+            if req_id is not None:
+                self._pending_start_req_id = req_id
+                self._pending_start_filename = fname
+            else:
+                self.client.call("printer.print.start", {"filename": fname})
+        else:
+            self.client.call("printer.print.start", {"filename": fname})
+
+        self.tab = "home"
+        self.subscreen = None
+        short = fname.split("/")[-1]
+        if self.print_mesh_mode == "full":
+            self._set_toast(f"Starting {short} (fresh bed mesh)")
+        else:
+            self._set_toast(f"Starting {short}")
 
     # ---- Slot Editor helpers ----
 
@@ -1738,28 +2150,77 @@ class TouchscreenApp:
 
     # ---- Touch handling ----
 
+    def _step_print_fil_offset(self, delta: int) -> bool:
+        if not self.selected_file:
+            return False
+        tools = self._file_tools(self.selected_file)
+        max_off = max(0, len(tools) - 3)
+        nxt = max(0, min(max_off, self.print_fil_offset + delta))
+        if nxt != self.print_fil_offset:
+            self.print_fil_offset = nxt
+            return True
+        return False
+
+    def _in_fil_card(self, x: int, y: int) -> bool:
+        if self._active_screen() != "file_confirm" or self._fil_card_rect is None:
+            return False
+        rx, ry, rw, rh = self._fil_card_rect
+        return rx <= x <= rx + rw and ry <= y <= ry + rh
+
     def handle_touch(self, action: str, x: int, y: int) -> None:
         with self.lock:
             if action == "press":
+                self._touch_press_pos = (x, y)
+                self._fil_drag_last_y = y
+                self._fil_dragged = False
                 target = _hit_with_slop(self.buttons, x, y, slop=0) or _hit_with_slop(self.buttons, x, y, slop=6)
                 self.pressed_button = target
                 self.hold_fired = False
-                if target == "cancel":
+                if target in ("cancel", "file_delete"):
                     self.hold_start = time.monotonic()
                 else:
                     self.hold_start = None
                 if target is not None:
                     self.dirty = True
+            elif action == "move":
+                if self._touch_press_pos is not None and self._in_fil_card(*self._touch_press_pos):
+                    dy = y - self._fil_drag_last_y
+                    if abs(dy) >= 28:
+                        steps = int(abs(dy) // 28)
+                        delta = steps if dy < 0 else -steps
+                        self._fil_drag_last_y = y
+                        self._fil_dragged = True
+                        self.pressed_button = None
+                        self._step_print_fil_offset(delta)
+                        self.dirty = True
             elif action == "release":
+                press_pos = self._touch_press_pos
+                dragged = self._fil_dragged
+                self._touch_press_pos = None
+                self._fil_dragged = False
                 was_pressed = self.pressed_button
                 was_hold = self.hold_start is not None
                 fired = self.hold_fired
                 self.pressed_button = None
                 self.hold_start = None
                 self.hold_fired = False
+                if dragged:
+                    self.dirty = True
+                    return
+                if press_pos is not None and self._in_fil_card(*press_pos):
+                    dy = y - press_pos[1]
+                    if abs(dy) >= 22:
+                        steps = max(1, round(abs(dy) / 34.0))
+                        delta = steps if dy < 0 else -steps
+                        self._step_print_fil_offset(delta)
+                        self.dirty = True
+                        return
                 if was_hold:
                     if not fired:
-                        self._set_toast("Hold Cancel for 1.5s to stop print")
+                        if was_pressed == "file_delete":
+                            self._set_toast("Hold Delete for 1.5s to remove file")
+                        else:
+                            self._set_toast("Hold Cancel for 1.5s to stop print")
                     self.dirty = True
                     return
                 if was_pressed is not None:
@@ -1773,14 +2234,26 @@ class TouchscreenApp:
             if self.toast and now >= self.toast_until:
                 self.toast = ""
                 self.dirty = True
-            if self.pressed_button == "cancel" and self.hold_start is not None and not self.hold_fired:
+            if self.pressed_button in ("cancel", "file_delete") and self.hold_start is not None and not self.hold_fired:
                 elapsed = now - self.hold_start
                 self.dirty = True
                 if elapsed >= CANCEL_HOLD_SECONDS:
+                    btn = self.pressed_button
                     self.hold_fired = True
                     self.hold_start = None
-                    self.client.call("printer.print.cancel")
-                    self._set_toast("Cancelling print…")
+                    if btn == "cancel":
+                        self.client.call("printer.print.cancel")
+                        self._set_toast("Cancelling print…")
+                    elif btn == "file_delete" and self.selected_file:
+                        fname = self.selected_file.path
+                        if self.state.print_state in ("printing", "paused") and self.state.filename == fname:
+                            self._set_toast("Can't delete file while printing")
+                        else:
+                            self.client.call("server.files.delete_file", {"path": f"gcodes/{fname}"})
+                            self.client.call("server.files.list", {"root": "gcodes"})
+                            self.selected_file = None
+                            self.subscreen = None
+                            self._set_toast(f"Deleted {fname.split('/')[-1]}")
 
     def _filtered_files(self) -> list[FileEntry]:
         if self.files_source == "usb":
@@ -1794,7 +2267,10 @@ class TouchscreenApp:
             self.subscreen = None
             return
         if btn_id == "back":
-            self.subscreen = None
+            if self.subscreen in ("mesh_pick", "print_slot_pick"):
+                self.subscreen = "file_confirm"
+            else:
+                self.subscreen = None
             return
         if btn_id == "firmware_restart":
             self.client.call("printer.firmware_restart")
@@ -1870,9 +2346,9 @@ class TouchscreenApp:
             return
         if btn_id == "home:reprint" and st.last_print_name:
             match = next((f for f in st.files if f.path == st.last_print_name), None)
-            self.selected_file = match or FileEntry(path=st.last_print_name)
+            entry = match or FileEntry(path=st.last_print_name)
             self.tab = "files"
-            self.subscreen = "file_confirm"
+            self._open_print_setup(entry)
             return
         if btn_id == "home:temps":
             self.tab = "control"
@@ -1947,17 +2423,86 @@ class TouchscreenApp:
             idx = int(btn_id.split(":")[1])
             visible = self._filtered_files()
             if 0 <= idx < len(visible):
-                self.selected_file = visible[idx]
-                self.subscreen = "file_confirm"
-                if not self.selected_file.meta_loaded:
-                    self.fetcher.request_file(self.selected_file.path)
+                self._open_print_setup(visible[idx])
             return
         if btn_id == "file_start" and self.selected_file:
-            fname = self.selected_file.path
-            self.client.call("printer.print.start", {"filename": fname})
-            self.tab = "home"
-            self.subscreen = None
-            self._set_toast(f"Starting {fname}")
+            self._start_selected_print()
+            return
+        if btn_id.startswith("print_fil_step:") and self.selected_file:
+            delta = int(btn_id.split(":")[1])
+            self._step_print_fil_offset(delta)
+            return
+        if btn_id.startswith("print_pick_tool:") and self.selected_file:
+            self.print_pick_tool = int(btn_id.split(":")[1])
+            cur_slot = self.print_mapping.get(self.print_pick_tool)
+            if cur_slot is not None and 0 <= cur_slot < st.box_count * 4:
+                self.print_slot_box_tab = (cur_slot // 4) + 1
+            else:
+                self.print_slot_box_tab = 1
+            self.subscreen = "print_slot_pick"
+            return
+        if btn_id.startswith("print_slot_box:"):
+            self.print_slot_box_tab = int(btn_id.split(":")[1])
+            return
+        if btn_id.startswith("print_assign_slot:") and self.selected_file:
+            slot_idx = int(btn_id.split(":")[1])
+            self.print_mapping_manual = True
+            self.print_mapping[self.print_pick_tool] = slot_idx
+            if slot_idx == EXTERNAL_SLOT:
+                self.print_use_box = False
+            else:
+                self.print_use_box = True
+                for item in self._file_tools(self.selected_file):
+                    t = item["tool"]
+                    if t != self.print_pick_tool and self.print_mapping.get(t) == EXTERNAL_SLOT:
+                        self.print_mapping[t] = None
+            self.subscreen = "file_confirm"
+            return
+        if btn_id == "print_use_box" and self.selected_file and st.box_count > 0:
+            self.print_use_box = not self.print_use_box
+            self.print_mapping_manual = False
+            self._auto_match_print_slots()
+            return
+        if btn_id == "print_mesh:adaptive":
+            self._save_mesh_choice("adaptive")
+            return
+        if btn_id == "print_mesh:full":
+            self._save_mesh_choice("full")
+            return
+        if btn_id == "print_mesh:pick":
+            self.mesh_pick_page = 0
+            self.subscreen = "mesh_pick"
+            return
+        if btn_id == "mesh_pick:adaptive":
+            self._save_mesh_choice("adaptive")
+            self.subscreen = "file_confirm"
+            return
+        if btn_id == "mesh_pick:full":
+            self._save_mesh_choice("full")
+            self.subscreen = "file_confirm"
+            return
+        if btn_id.startswith("mesh_pick_page:"):
+            delta = int(btn_id.split(":")[1])
+            max_p = max(0, (len(st.bed_meshes) - 1) // 4)
+            self.mesh_pick_page = max(0, min(max_p, self.mesh_pick_page + delta))
+            return
+        if btn_id.startswith("mesh_pick_saved:"):
+            mname = btn_id.split(":", 1)[1]
+            self._save_mesh_choice("saved", mname)
+            self.subscreen = "file_confirm"
+            return
+        if btn_id == "print_toggle:timelapse":
+            if not st.has_timelapse:
+                self._set_toast("Moonraker timelapse is not enabled")
+                return
+            new_val = not st.timelapse_enabled
+            st.timelapse_enabled = new_val
+            self.client.call("machine.timelapse.post_settings", {"enabled": new_val})
+            return
+        if btn_id == "print_toggle:polar":
+            new_val = not st.polar_cooler_enabled
+            st.polar_cooler_enabled = new_val
+            self._gcode(f"SAVE_VARIABLE VARIABLE=enable_polar_cooler VALUE={1 if new_val else 0}")
             return
 
         # Box actions (real macros from box-model.ts)
@@ -2188,6 +2733,10 @@ class TouchscreenApp:
                     self._draw_files(c)
                 elif screen == "file_confirm":
                     self._draw_file_confirm(c)
+                elif screen == "mesh_pick":
+                    self._draw_mesh_pick(c)
+                elif screen == "print_slot_pick":
+                    self._draw_print_slot_pick(c)
                 elif screen == "box":
                     self._draw_box(c)
                 elif screen == "slot_edit":
@@ -2417,7 +2966,8 @@ class TouchscreenApp:
         last_x = MAIN_X + loaded_w + 12
         c.round_rect(last_x, row2_y, last_w, 104, 14, SURFACE, LINE)
         last_entry = next((f for f in st.files if f.path == st.last_print_name), None)
-        accent = (last_entry.colors[0] if last_entry and last_entry.colors else "#2F7FD8")
+        last_colors = self._used_colors_and_materials(last_entry)[0] if last_entry else []
+        accent = last_colors[0] if last_colors else "#2F7FD8"
         self._draw_thumb(c, last_x + 12, row2_y + 19, 66, st.last_print_name, accent, SURFACE)
         tx = last_x + 90
         c.text(tx, _baseline(row2_y + 15, 18, dim_f), "LAST PRINT", dim_f, INK_3, SURFACE)
@@ -2629,7 +3179,8 @@ class TouchscreenApp:
                 ry = BODY_Y + i * row_h
                 if i:
                     c.fill(MAIN_X + 12, ry, MAIN_W - 24, 1, LINE)
-                accent = entry.colors[0] if entry.colors else "#2F7FD8"
+                used_colors, used_mats = self._used_colors_and_materials(entry)
+                accent = used_colors[0] if used_colors else "#2F7FD8"
                 self._draw_thumb(c, MAIN_X + 12, ry + 8, 68, entry.path, accent, SURFACE)
                 disp = entry.path.split("/")[-1]
                 c.text(MAIN_X + 94, _baseline(ry + 12, 26, name_f), disp, name_f, INK, SURFACE, clip=MAIN_R - 140)
@@ -2637,12 +3188,16 @@ class TouchscreenApp:
                 mx = MAIN_X + 94
                 if meta_s:
                     mx += c.text(mx, _baseline(ry + 44, 24, meta_f), meta_s, meta_f, INK_2, SURFACE) + 10
-                for col_hex in entry.colors[:5]:
+                for col_hex in used_colors[:5]:
                     draw_swatch(c, round(mx + 8), ry + 56, 8, _parse_hex_color(col_hex), SURFACE)
                     mx += 22
                 date_s = _fmt_date(entry.modified)
                 dw = meta_f.measure(date_s)
-                c.text(MAIN_R - 36 - dw, _baseline(ry, row_h, meta_f), date_s, meta_f, INK_3, SURFACE)
+                date_x = MAIN_R - 36 - dw
+                if used_mats and (entry.used_tools_named or len(used_mats) == 1) and mx < date_x - 32:
+                    mat_s = _truncate(meta_f, " / ".join(used_mats[:2]), date_x - mx - 14)
+                    c.text(mx + 2, _baseline(ry + 44, 24, meta_f), mat_s, meta_f, INK_2, SURFACE)
+                c.text(date_x, _baseline(ry, row_h, meta_f), date_s, meta_f, INK_3, SURFACE)
                 c.text(MAIN_R - 22, _baseline(ry, row_h, name_f), "›", name_f, INK_3, SURFACE)
                 self._btn(f"file_open:{start + i}", MAIN_X, ry, MAIN_W, row_h)
 
@@ -2657,34 +3212,400 @@ class TouchscreenApp:
                 self._draw_button(c, "files_page:1", MAIN_R - 140, py, 140, 46, "Next", icon="right", font_name="chip")
 
     def _draw_file_confirm(self, c: Canvas) -> None:
+        st = self.state
         entry = self.selected_file or FileEntry(path="")
         self._draw_topbar(c, entry.path.split("/")[-1], back=True)
-        accent = entry.colors[0] if entry.colors else "#2F7FD8"
-        self._draw_thumb(c, MAIN_X, BODY_Y + 8, 170, entry.path, accent, BG)
-        tx = MAIN_X + 190
-        meta_parts = []
+
+        # Left column: 170x170 thumbnail + quick Box/External toggle & readiness badge
+        used_colors = self._used_colors_and_materials(entry)[0]
+        accent = used_colors[0] if used_colors else "#2F7FD8"
+        self._draw_thumb(c, MAIN_X, BODY_Y + 6, 170, entry.path, accent, BG)
+
+        tools = self._file_tools(entry)
+        use_external = (st.box_count == 0) or (not self.print_use_box) or any(
+            self.print_mapping.get(item["tool"]) == EXTERNAL_SLOT for item in tools
+        )
+
+        if st.box_count > 0:
+            src_label = "QIDI Box" if not use_external else "External"
+            self._draw_button(
+                c, "print_use_box", MAIN_X, BODY_Y + 188, 170, 44, src_label,
+                icon="box" if not use_external else None,
+                kind="active" if not use_external else "default",
+                font_name="body_semibold",
+            )
+
+        warn_msg = ""
+        if use_external and not self._ext_spool_loaded():
+            warn_msg = "External spool empty"
+        elif not use_external:
+            missing = [item["tool"] + 1 for item in tools if self.print_mapping.get(item["tool"]) is None]
+            mapped_count = len(tools) - len(missing)
+            if missing and (entry.used_tools_named or mapped_count == 0):
+                warn_msg = f"Pick slot for #{missing[0]}"
+        if warn_msg:
+            wy = BODY_Y + (242 if st.box_count > 0 else 188)
+            c.round_rect(MAIN_X, wy, 170, 46, 12, CRIMSON_TINT, CRIMSON)
+            draw_icon(c, "warn", MAIN_X + 18, wy + 23, 18, PINK)
+            nf = c.font("button_note")
+            c.text(MAIN_X + 34, _baseline(wy, 46, nf), _truncate(nf, warn_msg, 128), nf, PINK, CRIMSON_TINT)
+
+        # Right column: metadata + filaments card + BED MESH + THIS PRINT
+        tx = MAIN_X + 186
+        tw = MAIN_R - tx
+
+        # 1. Metadata strip (clock + duration, weight, layer height)
+        mx = tx
+        my = BODY_Y + 4
+        mfont = c.font("body_semibold")
         if entry.estimated_time > 0:
-            meta_parts.append(_fmt_duration(entry.estimated_time))
+            draw_icon(c, "clock", mx + 9, my + 12, 18, INK_2)
+            mx += 24
+            mx += c.text(mx, _baseline(my, 24, mfont), _fmt_duration(entry.estimated_time), mfont, INK_2, BG) + 16
         if entry.filament_weight > 0:
-            meta_parts.append(f"{round(entry.filament_weight)} g")
+            mx += c.text(mx, _baseline(my, 24, mfont), f"{round(entry.filament_weight)} g", mfont, INK_2, BG) + 16
         if entry.layer_height > 0:
-            meta_parts.append(f"{entry.layer_height:g} mm")
-        c.text(tx, _baseline(BODY_Y + 10, 26, c.font("body_semibold")),
-               "  ·  ".join(meta_parts) or _fmt_file_meta(entry), c.font("body_semibold"), INK_2, BG)
-        c.round_rect(tx, BODY_Y + 48, MAIN_R - tx, 130, 14, SURFACE, LINE)
-        if entry.colors:
-            cx = tx + 16
-            cx += c.text(cx, _baseline(BODY_Y + 64, 28, c.font("body")), "Filaments:", c.font("body"), INK_2, SURFACE) + 12
-            for col_hex in entry.colors[:6]:
-                draw_swatch(c, round(cx + 10), BODY_Y + 78, 10, _parse_hex_color(col_hex), SURFACE)
-                cx += 28
+            mx += c.text(mx, _baseline(my, 24, mfont), f"{entry.layer_height:g} mm", mfont, INK_2, BG)
+        if mx == tx:
+            c.text(tx, _baseline(my, 24, mfont), _fmt_file_meta(entry), mfont, INK_2, BG)
+
+        # 2. Filaments-to-slots card (with dedicated Up/Down scroll rail + physical swipe)
+        card_y = BODY_Y + 34
+        card_h = 128
+        c.round_rect(tx, card_y, tw, card_h, 14, SURFACE, LINE)
+        visible_rows = 3
+        scrollable = len(tools) > visible_rows
+        rail_w = 50 if scrollable else 0
+        row_w = tw - rail_w
+        self._fil_card_rect = (tx, card_y, row_w, card_h) if scrollable else None
+
+        max_off = max(0, len(tools) - visible_rows)
+        self.print_fil_offset = max(0, min(max_off, self.print_fil_offset))
+        page_tools = tools[self.print_fil_offset:self.print_fil_offset + visible_rows]
+        row_h = 56 if len(page_tools) <= 2 else 40
+
+        for idx, item in enumerate(page_tools):
+            ry = card_y + 4 + idx * row_h
+            t = item["tool"]
+            btn_id = f"print_pick_tool:{t}"
+            if idx > 0:
+                draw_line(c, tx + 12, ry, tx + row_w - 12, ry, LINE, 1.0)
+            if self.pressed_button == btn_id:
+                c.round_rect(tx + 4, ry + 2, row_w - 8, row_h - 4, 10, SURFACE_2)
+                rbg = SURFACE_2
+            else:
+                rbg = SURFACE
+
+            # Left: Filament label + swatch + material name
+            flabel = f"Filament {t + 1}"
+            c.text(tx + 12, _baseline(ry, row_h, c.font("body")), flabel, c.font("body"), INK_2, rbg)
+            sw_rgb = _parse_hex_color(item["color"]) if item["color"] else None
+            draw_swatch(c, tx + 132, ry + row_h // 2, 9, sw_rgb, rbg)
+
+            slot_idx = self.print_mapping.get(t)
+            slot_obj = next((s for s in st.slots if s.index == slot_idx), None) if slot_idx is not None else None
+            mat_text = item["type"] or (slot_obj.material if slot_obj and slot_obj.material else "Any filament")
+            bf = c.font("body_semibold")
+            mat_max_w = max(80, row_w - 252)
+            c.text(tx + 148, _baseline(ry, row_h, bf), _truncate(bf, mat_text, mat_max_w), bf, INK, rbg)
+
+            # Right: matched slot status (green check only when material AND color match)
+            slot_dot = None
+            if slot_idx == EXTERNAL_SLOT:
+                if self._ext_spool_loaded():
+                    s_txt, s_col, ok = "External", GREEN, True
+                else:
+                    s_txt, s_col, ok = "Ext empty", PINK, False
+            elif slot_idx is not None:
+                if slot_obj and slot_obj.present:
+                    quality = self._slot_match_quality(item, slot_obj)
+                    if quality == "exact":
+                        s_txt, s_col, ok = f"Slot {slot_idx + 1}", GREEN, True
+                    else:
+                        s_txt, s_col, ok = f"Slot {slot_idx + 1}", AMBER, False
+                        if slot_obj.color_hex:
+                            slot_dot = _parse_hex_color(slot_obj.color_hex)
+                else:
+                    s_txt, s_col, ok = f"Slot {slot_idx + 1} empty", PINK, False
+            else:
+                s_txt, s_col, ok = "Pick slot", AMBER, False
+
+            sf = c.font("button_note")
+            sw_txt = sf.measure(s_txt)
+            rx = tx + row_w - 12
+            if ok:
+                draw_icon(c, "check", rx - 8, ry + row_h / 2.0, 16, s_col)
+                rx -= 20
+            c.text(rx - sw_txt, _baseline(ry, row_h, sf), s_txt, sf, s_col, rbg)
+            if slot_dot is not None:
+                draw_swatch(c, round(rx - sw_txt - 12), ry + row_h // 2, 6, slot_dot, rbg)
+            self._btn(btn_id, tx + 2, ry, row_w - 4, row_h)
+
+        if scrollable:
+            rail_x = tx + row_w
+            draw_line(c, rail_x, card_y + 8, rail_x, card_y + card_h - 8, LINE, 1.0)
+            bx, bw, bh = rail_x + 5, rail_w - 10, 42
+
+            # Up button (step -1)
+            up_id = "print_fil_step:-1"
+            up_en = self.print_fil_offset > 0
+            up_pr = self.pressed_button == up_id
+            up_fill = SURFACE_2 if up_en else SURFACE
+            up_bdr = AMBER if (up_pr and up_en) else (BUTTON_LINE if up_en else LINE)
+            c.round_rect(bx, card_y + 5, bw, bh, 9, up_fill, up_bdr)
+            draw_icon(c, "up", bx + bw / 2.0, card_y + 5 + bh / 2.0, 18, INK if up_en else INK_3)
+            self._btn(up_id, rail_x + 1, card_y + 2, rail_w - 2, bh + 6)
+
+            # Position label (e.g. 1-3/4)
+            pos_txt = f"{self.print_fil_offset + 1}-{self.print_fil_offset + len(page_tools)}/{len(tools)}"
+            pf = c.font("button_note")
+            if pf.measure(pos_txt) > rail_w - 4:
+                pos_txt = f"{self.print_fil_offset + 1}/{len(tools)}"
+            pw = pf.measure(pos_txt)
+            c.text(rail_x + (rail_w - pw) / 2.0, _baseline(card_y + 50, 28, pf), pos_txt, pf, INK_2, SURFACE)
+
+            # Down button (step +1)
+            dn_id = "print_fil_step:1"
+            dn_en = self.print_fil_offset < max_off
+            dn_pr = self.pressed_button == dn_id
+            dn_fill = SURFACE_2 if dn_en else SURFACE
+            dn_bdr = AMBER if (dn_pr and dn_en) else (BUTTON_LINE if dn_en else LINE)
+            dn_y = card_y + card_h - bh - 5
+            c.round_rect(bx, dn_y, bw, bh, 9, dn_fill, dn_bdr)
+            draw_icon(c, "down", bx + bw / 2.0, dn_y + bh / 2.0, 18, INK if dn_en else INK_3)
+            self._btn(dn_id, rail_x + 1, dn_y - 3, rail_w - 2, bh + 6)
+
+        # 3. BED MESH selector row
+        mesh_lbl_y = card_y + card_h + 12
+        c.text(tx, _baseline(mesh_lbl_y, 18, c.font("button_note")), "BED MESH", c.font("button_note"), INK_3, BG)
+        chip_y = mesh_lbl_y + 22
+        chip_h = 42
+        w1, w2 = 112, 108
+        w3 = tw - w1 - w2 - 16
+        self._draw_button(
+            c, "print_mesh:adaptive", tx, chip_y, w1, chip_h, "Adaptive",
+            kind="active" if self.print_mesh_mode == "adaptive" else "default",
+            font_name="body_semibold",
+        )
+        self._draw_button(
+            c, "print_mesh:full", tx + w1 + 8, chip_y, w2, chip_h, "Full bed",
+            kind="active" if self.print_mesh_mode == "full" else "default",
+            font_name="body_semibold",
+        )
+        saved_name = self.print_mesh_profile or (st.active_bed_mesh or (next(iter(st.bed_meshes), "")))
+        saved_lbl = f"Saved: {saved_name}" if (self.print_mesh_mode == "saved" and saved_name) else "Saved…"
+        saved_lbl = _truncate(c.font("body_semibold"), saved_lbl, w3 - 34)
+        self._draw_button(
+            c, "print_mesh:pick", tx + w1 + w2 + 16, chip_y, w3, chip_h, saved_lbl,
+            icon="down",
+            kind="active" if self.print_mesh_mode == "saved" else "default",
+            font_name="body_semibold",
+        )
+
+        # 4. THIS PRINT toggles (Timelapse + Polar cooler on printers that have one)
+        tp_lbl_y = chip_y + chip_h + 12
+        c.text(tx, _baseline(tp_lbl_y, 18, c.font("button_note")), "THIS PRINT", c.font("button_note"), INK_3, BG)
+        tp_y = tp_lbl_y + 22
+        tp_h = 44
+        tl_sub = ("on" if st.timelapse_enabled else "off") if st.has_timelapse else "n/a"
+        if st.has_polar_cooler:
+            tl_w = (tw - 10) // 2
+            pc_w = tw - tl_w - 10
+            self._draw_button(
+                c, "print_toggle:timelapse", tx, tp_y, tl_w, tp_h, "Timelapse",
+                icon="cam", sub=tl_sub,
+                kind="active" if (st.has_timelapse and st.timelapse_enabled) else "default",
+                font_name="body_semibold",
+            )
+            self._draw_button(
+                c, "print_toggle:polar", tx + tl_w + 10, tp_y, pc_w, tp_h, "Polar cooler",
+                icon="fan", sub="on" if st.polar_cooler_enabled else "off",
+                kind="active" if st.polar_cooler_enabled else "default",
+                font_name="body_semibold",
+            )
         else:
-            c.text(tx + 16, _baseline(BODY_Y + 64, 28, c.font("body")), "Single-tool print", c.font("body"), INK, SURFACE)
-        c.text(tx + 16, _baseline(BODY_Y + 106, 26, c.font("body")), "Starts using current Klipper/Box settings",
-               c.font("body"), INK_2, SURFACE)
-        self._draw_button(c, "back", MAIN_X, BOTTOM_Y, 160, BOTTOM_H, "Back")
-        self._draw_button(c, "file_start", MAIN_X + 174, BOTTOM_Y, MAIN_W - 174, BOTTOM_H,
-                          "Start print", icon="play", kind="primary")
+            self._draw_button(
+                c, "print_toggle:timelapse", tx, tp_y, 230, tp_h, "Timelapse",
+                icon="cam", sub=tl_sub,
+                kind="active" if (st.has_timelapse and st.timelapse_enabled) else "default",
+                font_name="body_semibold",
+            )
+
+        # Bottom bar: Hold-to-Delete + Start print
+        del_ratio = 0.0
+        if self.pressed_button == "file_delete" and self.hold_start is not None:
+            del_ratio = min(1.0, (time.monotonic() - self.hold_start) / CANCEL_HOLD_SECONDS)
+        self._draw_button(
+            c, "file_delete", MAIN_X, BOTTOM_Y, 150, BOTTOM_H,
+            "Hold…" if del_ratio > 0 else "Delete",
+            kind="danger" if del_ratio > 0 else "default",
+            fill_ratio=del_ratio,
+        )
+        self._draw_button(
+            c, "file_start", MAIN_X + 164, BOTTOM_Y, MAIN_W - 164, BOTTOM_H,
+            "Start print", icon="play", kind="primary",
+        )
+
+    def _draw_mesh_pick(self, c: Canvas) -> None:
+        """04b-mesh-pick: Adaptive, Full bed, and live saved Klipper bed meshes."""
+        st = self.state
+        self._draw_topbar(c, "Bed mesh for this print", back=True)
+
+        # Top row: Adaptive & Full bed option cards
+        card_y = BODY_Y + 6
+        card_h = 74
+        gap = 12
+        cw = (MAIN_W - gap) // 2
+        for idx, (mode, title, sub) in enumerate((
+            ("adaptive", "Adaptive", "Probes where this print goes"),
+            ("full", "Full bed", "Probes the whole bed first"),
+        )):
+            cx = MAIN_X + idx * (cw + gap)
+            btn_id = f"mesh_pick:{mode}"
+            selected = self.print_mesh_mode == mode
+            pressed = self.pressed_button == btn_id
+            fill = AMBER_TINT if selected else (SURFACE_2 if pressed else SURFACE)
+            border = AMBER if (selected or pressed) else LINE
+            c.round_rect(cx, card_y, cw, card_h, 14, fill, border)
+            draw_icon(c, "mesh", cx + 26, card_y + card_h / 2.0, 24, AMBER if selected else INK_2)
+            c.text(cx + 52, _baseline(card_y + 12, 26, c.font("body_semibold")),
+                   title, c.font("body_semibold"), AMBER if selected else INK, fill)
+            c.text(cx + 52, _baseline(card_y + 40, 22, c.font("button_note")),
+                   sub, c.font("button_note"), INK_2, fill)
+            self._btn(btn_id, cx, card_y, cw, card_h)
+
+        # Saved meshes header + optional pager
+        lbl_y = card_y + card_h + 16
+        c.text(MAIN_X, _baseline(lbl_y, 20, c.font("button_note")), "SAVED MESHES", c.font("button_note"), INK_3, BG)
+
+        names = sorted(st.bed_meshes.keys(), key=lambda n: (n != st.active_bed_mesh, n.lower()))
+        per_page = 4
+        total_pages = max(1, (len(names) + per_page - 1) // per_page)
+        self.mesh_pick_page = max(0, min(total_pages - 1, self.mesh_pick_page))
+        if total_pages > 1:
+            p_txt = f"{self.mesh_pick_page + 1} / {total_pages}"
+            c.text(MAIN_R - 140, _baseline(lbl_y - 2, 24, c.font("button_note")), p_txt, c.font("button_note"), INK_2, BG)
+            self._draw_button(c, "mesh_pick_page:-1", MAIN_R - 86, lbl_y - 6, 40, 28, "<", font_name="button_note")
+            self._draw_button(c, "mesh_pick_page:1", MAIN_R - 40, lbl_y - 6, 40, 28, ">", font_name="button_note")
+
+        list_y = lbl_y + 26
+        list_h = HEIGHT - list_y - 16
+        c.round_rect(MAIN_X, list_y, MAIN_W, list_h, 14, SURFACE, LINE)
+
+        if not names:
+            msg = "No saved bed meshes in Klipper yet"
+            mw = c.font("body").measure(msg)
+            c.text(MAIN_X + (MAIN_W - mw) / 2.0, _baseline(list_y, list_h, c.font("body")),
+                   msg, c.font("body"), INK_2, SURFACE)
+            return
+
+        page_names = names[self.mesh_pick_page * per_page:(self.mesh_pick_page + 1) * per_page]
+        row_h = min(66, (list_h - 8) // max(1, len(page_names)))
+        for idx, mname in enumerate(page_names):
+            ry = list_y + 4 + idx * row_h
+            btn_id = f"mesh_pick_saved:{mname}"
+            selected = self.print_mesh_mode == "saved" and self.print_mesh_profile == mname
+            pressed = self.pressed_button == btn_id
+            if idx > 0:
+                draw_line(c, MAIN_X + 16, ry, MAIN_X + MAIN_W - 16, ry, LINE, 1.0)
+            rbg = AMBER_TINT if selected else (SURFACE_2 if pressed else SURFACE)
+            if rbg != SURFACE:
+                c.round_rect(MAIN_X + 4, ry + 2, MAIN_W - 8, row_h - 4, 10, rbg)
+
+            # Radio indicator
+            rcx, rcy = MAIN_X + 28, ry + row_h // 2
+            draw_circle(c, rcx, rcy, 11, None, border=AMBER if selected else BUTTON_LINE, border_w=2.0)
+            if selected:
+                draw_circle(c, rcx, rcy, 5, AMBER)
+
+            bf = c.font("body_semibold")
+            c.text(MAIN_X + 54, _baseline(ry, row_h, bf), _truncate(bf, mname, 220), bf, INK, rbg)
+
+            rng, rows, cols = st.bed_meshes.get(mname, (0.0, 0, 0))
+            parts = []
+            if mname == st.active_bed_mesh:
+                parts.append("Loaded")
+            if rows > 0 and cols > 0:
+                parts.append(f"{rows}x{cols}")
+            parts.append(f"{rng:.2f} mm range")
+            detail = "  ·  ".join(parts)
+            c.text(MAIN_X + 290, _baseline(ry, row_h, c.font("body")), detail, c.font("body"), INK_2, rbg)
+            self._btn(btn_id, MAIN_X + 2, ry, MAIN_W - 4, row_h)
+
+    def _draw_print_slot_pick(self, c: Canvas) -> None:
+        """Pick which Box slot or external spool feeds a filament in 04-print-setup."""
+        st = self.state
+        entry = self.selected_file or FileEntry(path="")
+        tools = self._file_tools(entry)
+        tool_info = next((item for item in tools if item["tool"] == self.print_pick_tool), {"tool": self.print_pick_tool, "type": "", "color": ""})
+        mat_suffix = f" ({tool_info['type']})" if tool_info["type"] else ""
+        self._draw_topbar(c, f"Slot for Filament {self.print_pick_tool + 1}{mat_suffix}", back=True)
+
+        cur_slot = self.print_mapping.get(self.print_pick_tool)
+        grid_y = BODY_Y + 8
+        box_count = st.box_count
+
+        if box_count > 2:
+            for b in range(1, box_count + 1):
+                bw = 110
+                self._draw_button(
+                    c, f"print_slot_box:{b}", MAIN_X + (b - 1) * (bw + 10), grid_y, bw, 38,
+                    f"Box {b}", kind="active" if self.print_slot_box_tab == b else "default",
+                    font_name="body_semibold",
+                )
+            grid_y += 50
+            slot_indices = list(range((self.print_slot_box_tab - 1) * 4, self.print_slot_box_tab * 4))
+        else:
+            slot_indices = list(range(box_count * 4))
+
+        if slot_indices:
+            cols = 4
+            gap = 12
+            cw = (MAIN_W - gap * (cols - 1)) // cols
+            rows = (len(slot_indices) + cols - 1) // cols
+            avail_h = (BOTTOM_Y - 14) - grid_y
+            ch = min(148, (avail_h - gap * (rows - 1)) // max(1, rows))
+            for i, s_idx in enumerate(slot_indices):
+                r, col = divmod(i, cols)
+                sx = MAIN_X + col * (cw + gap)
+                sy = grid_y + r * (ch + gap)
+                slot = next((s for s in st.slots if s.index == s_idx), None)
+                btn_id = f"print_assign_slot:{s_idx}"
+                selected = cur_slot == s_idx
+                pressed = self.pressed_button == btn_id
+                fill = AMBER_TINT if selected else (SURFACE_2 if pressed else SURFACE)
+                border = AMBER if (selected or pressed) else LINE
+                c.round_rect(sx, sy, cw, ch, 14, fill, border)
+
+                spool_col = _parse_hex_color(slot.color_hex) if (slot and slot.present and slot.color_hex) else None
+                draw_spool(c, sx + 34, sy + ch // 2, 22, spool_col, fill)
+                c.text(sx + 66, _baseline(sy + 14, 24, c.font("body_semibold")),
+                       f"Slot {s_idx + 1}", c.font("body_semibold"), AMBER if selected else INK, fill)
+                mat_lbl = (slot.material or "Loaded") if (slot and slot.present) else "Empty"
+                bf = c.font("body")
+                c.text(sx + 66, _baseline(sy + 42, 22, bf), _truncate(bf, mat_lbl, cw - 74), bf,
+                       INK if (slot and slot.present) else INK_3, fill)
+                if ch >= 96:
+                    st_lbl = (slot.status.upper() if slot and slot.present else "EMPTY")
+                    st_col = GREEN if (slot and slot.present) else INK_3
+                    c.text(sx + 66, _baseline(sy + 68, 20, c.font("button_note")), st_lbl, c.font("button_note"), st_col, fill)
+                self._btn(btn_id, sx, sy, cw, ch)
+        else:
+            msg = "No QIDI Box connected — print uses the external spool"
+            mw = c.font("body").measure(msg)
+            c.text(MAIN_X + (MAIN_W - mw) / 2.0, _baseline(BODY_Y + 60, 40, c.font("body")),
+                   msg, c.font("body"), INK_2, BG)
+
+        # Bottom row: External spool option
+        ext = next((s for s in st.slots if s.index == EXTERNAL_SLOT), None)
+        ext_loaded = self._ext_spool_loaded()
+        ext_mat = (ext.material if ext and ext.material else "Loaded") if ext_loaded else "Empty"
+        self._draw_button(
+            c, f"print_assign_slot:{EXTERNAL_SLOT}", MAIN_X, BOTTOM_Y, MAIN_W, BOTTOM_H,
+            f"External spool  ·  {ext_mat}",
+            kind="active" if cur_slot == EXTERNAL_SLOT else "default",
+            font_name="body_semibold",
+        )
 
     def _draw_box(self, c: Canvas) -> None:
         st = self.state
@@ -3489,7 +4410,7 @@ def run_framebuffer(app: TouchscreenApp, device: str) -> None:
         app.render_now(panel)
         last_min = time.strftime("%H:%M")
         while running:
-            timeout = 0.05 if app.pressed_button == "cancel" else 0.20
+            timeout = 0.05 if app.pressed_button in ("cancel", "file_delete") else 0.20
             if touch is not None:
                 ready, _, _ = select.select([touch.fd], [], [], timeout)
                 if ready:
