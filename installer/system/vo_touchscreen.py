@@ -714,6 +714,8 @@ class PrinterState:
     filename: str = ""
     progress: float = 0.0
     print_duration: float = 0.0
+    status_message: str = ""
+    print_started_at: float = 0.0
     total_duration: float = 0.0
     estimated_time: float = 0.0
     current_layer: int = 0
@@ -1516,8 +1518,13 @@ class TouchscreenApp:
                 st.z_offset = float(homing[2])
         if "print_stats" in data:
             ps = data["print_stats"]
+            prev_state = st.print_state
             if "state" in ps:
                 st.print_state = str(ps["state"])
+                if st.print_state == "printing" and prev_state != "printing":
+                    st.print_started_at = time.monotonic()
+                elif st.print_state not in ("printing", "paused"):
+                    st.print_started_at = 0.0
             if "filename" in ps:
                 fn = str(ps["filename"] or "")
                 if fn != st.filename:
@@ -1535,8 +1542,12 @@ class TouchscreenApp:
                 st.total_layers = int(info["total_layer"] or 0)
         if "virtual_sdcard" in data and "progress" in data["virtual_sdcard"]:
             st.progress = float(data["virtual_sdcard"]["progress"] or 0.0)
-        if "display_status" in data and "progress" in data["display_status"]:
-            st.progress = float(data["display_status"]["progress"] or st.progress)
+        if "display_status" in data and isinstance(data["display_status"], dict):
+            ds = data["display_status"]
+            if "progress" in ds:
+                st.progress = float(ds["progress"] or st.progress)
+            if "message" in ds:
+                st.status_message = str(ds["message"] or "").strip()
         if "fan" in data and "speed" in data["fan"]:
             st.part_fan = round(float(data["fan"]["speed"]) * 100)
         if "fan_generic auxiliary_cooling_fan" in data and "speed" in data["fan_generic auxiliary_cooling_fan"]:
@@ -1770,6 +1781,8 @@ class TouchscreenApp:
             if self.subscreen in ("tune", "preheat"):
                 return self.subscreen
             if self.state.print_state in ("printing", "paused"):
+                if self._is_starting_print():
+                    return "starting"
                 return "printing"
             return "home"
         if self.tab == "files" and self.subscreen in ("file_confirm", "mesh_pick", "print_slot_pick") and self.selected_file:
@@ -2723,6 +2736,8 @@ class TouchscreenApp:
                 self._draw_rail(c, self.tab)
                 if screen == "home":
                     self._draw_home(c)
+                elif screen == "starting":
+                    self._draw_starting(c)
                 elif screen == "printing":
                     self._draw_printing(c)
                 elif screen == "tune":
@@ -3015,6 +3030,140 @@ class TouchscreenApp:
         self._draw_button(c, "home:home_all", MAIN_X + (bw + 12) * 2, BOTTOM_Y, bw, BOTTOM_H, "Home all", icon="home")
         self._draw_button(c, "home:light", MAIN_X + (bw + 12) * 3, BOTTOM_Y, bw, BOTTOM_H, "Light", icon="light",
                           kind="active" if st.light_on else "default")
+
+    def _is_starting_print(self) -> bool:
+        st = self.state
+        if st.print_state != "printing":
+            return False
+        if st.print_duration > 1.0 or st.progress > 0.015:
+            return False
+        if st.print_started_at > 0.0 and (time.monotonic() - st.print_started_at) > 300.0:
+            return False
+        return True
+
+    def _starting_steps(self) -> tuple[list[str], int, str]:
+        st = self.state
+        bed_tgt = round(st.bed_target)
+        ch_tgt = round(st.chamber_target)
+        noz_tgt = round(st.nozzle_target)
+
+        if self.print_mesh_mode == "saved" and self.print_mesh_profile:
+            mesh_lbl = f"Bed mesh, {self.print_mesh_profile}"
+        elif self.print_mesh_mode == "full":
+            mesh_lbl = "Bed mesh, full bed"
+        else:
+            mesh_lbl = "Bed mesh, adaptive"
+
+        slot_num = None
+        if self.print_mapping:
+            for item in (self._file_tools(self.selected_file) if self.selected_file else []):
+                mapped = self.print_mapping.get(item["tool"])
+                if mapped is not None and mapped != EXTERNAL_SLOT:
+                    slot_num = mapped
+                    break
+        if slot_num is None and st.loaded_slot is not None and st.loaded_slot != EXTERNAL_SLOT:
+            slot_num = st.loaded_slot
+        load_lbl = f"Load slot {slot_num + 1}" if slot_num is not None else "Load external spool"
+
+        steps = [
+            "Home",
+            f"Warm the bed to {bed_tgt} °C" if bed_tgt > 0 else "Warm the bed",
+            f"Warm the chamber to {ch_tgt} °C" if ch_tgt > 0 else "Chamber check",
+            mesh_lbl,
+            f"Heat the nozzle to {noz_tgt} °C" if noz_tgt > 0 else "Heat the nozzle",
+            load_lbl,
+            "Purge and wipe",
+            "Prime line",
+        ]
+
+        msg = (st.status_message or "").lower()
+        homing_ok = bool(set("xyz").issubset(set(st.homed_axes or "")))
+
+        if any(k in msg for k in ("prime", "line")):
+            active_idx = 7
+        elif any(k in msg for k in ("purge", "wipe", "clean")):
+            active_idx = 6
+        elif any(k in msg for k in ("load", "slot", "filament", "extrud", "box_print")):
+            active_idx = 5
+        elif any(k in msg for k in ("mesh", "bed_mesh", "g31", "g32", "probing", "kamp")):
+            active_idx = 3
+        elif noz_tgt >= 170 and st.nozzle < (noz_tgt - 4.0) and bed_tgt > 0 and st.bed >= (bed_tgt - 3.0):
+            active_idx = 4
+        elif ch_tgt > 0 and st.chamber < (ch_tgt - 2.0):
+            active_idx = 2
+        elif bed_tgt > 0 and st.bed < (bed_tgt - 2.0):
+            active_idx = 1
+        elif not homing_ok:
+            active_idx = 0
+        elif ch_tgt > 0 and st.chamber < (ch_tgt - 1.5):
+            active_idx = 2
+        elif noz_tgt >= 170 and st.nozzle < (noz_tgt - 4.0):
+            active_idx = 4
+        else:
+            active_idx = 6
+
+        summary = steps[min(active_idx, len(steps) - 1)]
+        detail = ""
+        if st.status_message:
+            detail = f"· {st.status_message}"
+        elif active_idx == 1 and bed_tgt > 0:
+            detail = f"· {round(st.bed)} of {bed_tgt} °C"
+        elif active_idx == 2 and ch_tgt > 0:
+            detail = f"· {round(st.chamber)} of {ch_tgt} °C"
+        elif active_idx == 4 and noz_tgt > 0:
+            detail = f"· {round(st.nozzle)} of {noz_tgt} °C"
+        return steps, active_idx, detail
+
+    def _draw_starting(self, c: Canvas) -> None:
+        st = self.state
+        fname = (st.filename or (self.selected_file.path if self.selected_file else "") or "print").split("/")[-1]
+        self._draw_topbar(c, f"Starting {fname}", show_temps=True)
+
+        step_list, now_idx, detail = self._starting_steps()
+        sum_f = c.font("body_semibold")
+        det_f = c.font("body")
+        sy = BODY_Y + 4
+        sw = sum_f.measure(summary := step_list[min(now_idx, len(step_list) - 1)])
+        c.text(MAIN_X, _baseline(sy, 26, sum_f), summary, sum_f, INK, BG)
+        if detail:
+            c.text(MAIN_X + sw + 10, _baseline(sy, 26, det_f),
+                   _truncate(det_f, detail, MAIN_W - sw - 16), det_f, INK_2, BG)
+
+        bar_y = sy + 34
+        bar_h = 8
+        c.round_rect(MAIN_X, bar_y, MAIN_W, bar_h, 4, SURFACE_2)
+        ratio = max(0.05, min(1.0, (now_idx + 0.5) / max(1, len(step_list))))
+        c.round_rect(MAIN_X, bar_y, max(12, round(MAIN_W * ratio)), bar_h, 4, AMBER)
+
+        # 2-column x 4-row named steps grid matching screens.html 05-starting
+        grid_y = bar_y + 22
+        grid_h = (BOTTOM_Y - 12) - grid_y
+        row_h = grid_h // 4
+        col_w = MAIN_W // 2
+        sf = c.font("body")
+        for i, label in enumerate(step_list[:8]):
+            col, row = divmod(i, 4)
+            gx = MAIN_X + col * col_w
+            gy = grid_y + row * row_h
+            if i < now_idx:
+                glyph, gcol, tcol = "✓", GREEN, INK_2
+            elif i == now_idx:
+                glyph, gcol, tcol = "›", AMBER, INK
+            else:
+                glyph, gcol, tcol = "•", INK_3, INK_3
+            c.text(gx + 2, _baseline(gy, row_h, sf), glyph, sf, gcol, BG)
+            c.text(gx + 24, _baseline(gy, row_h, sf), _truncate(sf, label, col_w - 34), sf, tcol, BG)
+
+        # Bottom right: Cancel button (uses hold-to-cancel)
+        cancel_ratio = 0.0
+        if self.pressed_button == "cancel" and self.hold_start is not None:
+            cancel_ratio = min(1.0, (time.monotonic() - self.hold_start) / CANCEL_HOLD_SECONDS)
+        bw = 190
+        self._draw_button(
+            c, "cancel", MAIN_R - bw, BOTTOM_Y, bw, BOTTOM_H,
+            "Holding…" if cancel_ratio > 0 else "Cancel",
+            icon="stop", kind="danger", fill_ratio=cancel_ratio,
+        )
 
     def _draw_printing(self, c: Canvas) -> None:
         st = self.state
