@@ -94,11 +94,13 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
@@ -186,6 +188,8 @@ KLIPPER_CHOICE_FILE = PRINTER_DATA / ".vo_klipper.json"
 KLIPPER_STATUS_FILE = PRINTER_DATA / ".vo_klipper_status.json"
 KLIPPER_READY_FILE = PRINTER_DATA / ".vo_klipper_ready.json"
 KLIPPER_LAUNCHER = Path("/usr/local/lib/vo_klipper_launch.py")
+# Read for the printer's state when Moonraker doesn't answer, so a stalled Moonraker doesn't hold Uninstall (issue #489).
+KLIPPER_API_SOCKET = PRINTER_DATA / "comms/klippy.sock"
 KLIPPER_PYTHON = HOME / "klippy-env/bin/python"
 # installer/runtime/klipper_tree.py TREE_ROOT.
 KLIPPER_TREE = HOME / "vo-klipper"
@@ -1074,9 +1078,16 @@ def live_printer() -> tuple[str, ...] | None:
 
 
 def _moonraker_objects(names: tuple[str, ...]) -> dict:
+    """Klipper's status of the named objects through Moonraker, or from Klipper's API socket when Moonraker doesn't
+    answer; what Moonraker answers, even an error, stands."""
     query = "&".join(urllib.parse.quote(name, safe="") for name in names)
-    with urllib.request.urlopen(f"{MOONRAKER}/printer/objects/query?{query}", timeout=2.0) as response:
-        status = json.load(response)["result"]["status"]
+    try:
+        with urllib.request.urlopen(f"{MOONRAKER}/printer/objects/query?{query}", timeout=2.0) as response:
+            status = json.load(response)["result"]["status"]
+    except urllib.error.HTTPError:
+        raise
+    except OSError:
+        status = _klipper_api("objects/query", {"objects": {name: None for name in names}})["status"]
     if not isinstance(status, dict):
         raise ValueError("status")
     return status
@@ -1086,8 +1097,43 @@ def _klipper_state() -> str | None:
     try:
         with urllib.request.urlopen(f"{MOONRAKER}/printer/info", timeout=2.0) as response:
             return _text(json.load(response)["result"]["state"])
-    except (OSError, ValueError, KeyError, TypeError):
+    except urllib.error.HTTPError:
         return None
+    except OSError:
+        try:
+            return _text(_klipper_api("info", {}).get("state"))
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def _klipper_api(method: str, params: dict, timeout: float = 2.0) -> dict:
+    """One request on Klipper's API socket, JSON ended by 0x03 as Moonraker sends them; OSError or ValueError when
+    Klipper doesn't answer it."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(timeout)
+        sock.connect(str(KLIPPER_API_SOCKET))
+        sock.sendall(json.dumps({"id": 1, "method": method, "params": params}).encode() + b"\x03")
+        deadline = time.monotonic() + timeout
+        buffer = b""
+        while True:
+            while b"\x03" not in buffer:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(f"Klipper didn't answer {method}")
+                sock.settimeout(remaining)
+                data = sock.recv(65536)
+                if not data:
+                    raise ConnectionError("Klipper closed its API socket")
+                buffer += data
+            raw, buffer = buffer.split(b"\x03", 1)
+            message = json.loads(raw)
+            if isinstance(message, dict) and message.get("id") == 1:
+                result = message.get("result")
+                if not isinstance(result, dict):
+                    raise ValueError(f"Klipper refused {method}")
+                return result
 
 
 def _finite(value) -> float:

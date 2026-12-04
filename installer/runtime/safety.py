@@ -4,6 +4,7 @@ import json
 import math
 import os
 import shutil
+import socket
 import time
 import urllib.error
 import urllib.parse
@@ -15,6 +16,9 @@ from .errors import (ActivePrintError, FreeSpaceError, HeaterOnError, InstallerE
                      PrinterStateError, RecoveryRequiredError)
 
 BUSY_PRINT_STATES = frozenset({"printing", "paused", "extracting"})
+# Klipper's API socket, read for the printer's state when Moonraker doesn't answer: a Moonraker whose event loop is
+# stalled would otherwise keep an uninstall, the way out, from starting (issue #489).
+KLIPPER_API_SOCKET = Path("/home/qidi/printer_data/comms/klippy.sock")
 
 DiskUsageFn = Callable[[Path], object]
 UrlOpenFn = Callable[..., object]
@@ -93,8 +97,10 @@ def query_printer_state(
     *,
     timeout: int = 5,
     urlopen: UrlOpenFn = urllib.request.urlopen,
+    klipper_fallback: bool = False,
 ) -> str:
-    return print_state(_query_objects(url, ("print_stats", "virtual_sdcard"), timeout=timeout, urlopen=urlopen))
+    return print_state(_query_objects(url, ("print_stats", "virtual_sdcard"), timeout=timeout, urlopen=urlopen,
+                                      klipper_fallback=klipper_fallback))
 
 
 def print_state(status: dict) -> str:
@@ -136,17 +142,17 @@ def ensure_printer_idle(
     deadline = time.monotonic() + wait_seconds
     while True:
         try:
-            state = query_printer_state(url, timeout=timeout, urlopen=urlopen)
+            state = query_printer_state(url, timeout=timeout, urlopen=urlopen, klipper_fallback=True)
             if state in BUSY_PRINT_STATES:
                 raise ActivePrintError()
             # Klipper can go away between the two reads; the heaters are then read again with the state.
-            if _heater_on(url, timeout=timeout, urlopen=urlopen):
+            if _heater_on(url, timeout=timeout, urlopen=urlopen, klipper_fallback=True):
                 raise HeaterOnError()
             return state
         except PrinterStateError:
             # A Klipper halted on an error has no print state and cannot be printing.
             try:
-                state, state_message = klipper_state(url, urlopen=urlopen)
+                state, state_message = klipper_state(url, urlopen=urlopen, klipper_fallback=True)
             except PrinterStateError:
                 state, state_message = None, ""
             if state == "error":
@@ -158,9 +164,10 @@ def ensure_printer_idle(
             time.sleep(2.0)
 
 
-def _heater_on(url: str, *, timeout: int, urlopen: UrlOpenFn) -> bool:
+def _heater_on(url: str, *, timeout: int, urlopen: UrlOpenFn, klipper_fallback: bool = False) -> bool:
     try:
-        status = _query_objects(url, ("webhooks", "heaters"), timeout=timeout, urlopen=urlopen)
+        status = _query_objects(url, ("webhooks", "heaters"), timeout=timeout, urlopen=urlopen,
+                                klipper_fallback=klipper_fallback)
         if status["webhooks"]["state"] != "ready":
             # A shut-down Klipper has already turned its heaters off.
             return False
@@ -169,7 +176,7 @@ def _heater_on(url: str, *, timeout: int, urlopen: UrlOpenFn) -> bool:
             raise PrinterStateError()
         if not heaters:
             return False
-        status = _query_objects(url, tuple(heaters), timeout=timeout, urlopen=urlopen)
+        status = _query_objects(url, tuple(heaters), timeout=timeout, urlopen=urlopen, klipper_fallback=klipper_fallback)
         return any(_finite(status[name]["target"]) != 0 for name in heaters)
     except (KeyError, TypeError, ValueError) as exc:
         raise PrinterStateError() from exc
@@ -225,17 +232,56 @@ def query_objects(url: str, names: tuple[str, ...], *, timeout: int = 5,
     return _query_objects(url, names, timeout=timeout, urlopen=urlopen)
 
 
-def _query_objects(url: str, names: tuple[str, ...], *, timeout: int, urlopen: UrlOpenFn) -> dict:
+def _query_objects(url: str, names: tuple[str, ...], *, timeout: int, urlopen: UrlOpenFn,
+                   klipper_fallback: bool = False) -> dict:
     parts = urllib.parse.urlsplit(url)
     query = "&".join(urllib.parse.quote(name, safe="") for name in names)
     try:
         with urlopen(urllib.parse.urlunsplit(parts._replace(query=query)), timeout=timeout) as response:
             status = json.load(response)["result"]["status"]
-    except (OSError, urllib.error.URLError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+    except urllib.error.HTTPError as exc:
+        # Moonraker answered; what it says about Klipper stands.
+        raise PrinterStateError() from exc
+    except (OSError, urllib.error.URLError) as exc:
+        if not klipper_fallback:
+            raise PrinterStateError() from exc
+        try:
+            status = _klipper_api("objects/query", {"objects": {name: None for name in names}}, timeout=timeout)["status"]
+        except (OSError, ValueError, KeyError, TypeError) as fallback_exc:
+            raise PrinterStateError() from fallback_exc
+    except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
         raise PrinterStateError() from exc
     if not isinstance(status, dict):
         raise PrinterStateError()
     return status
+
+
+def _klipper_api(method: str, params: dict, *, timeout: float) -> dict:
+    """One request on Klipper's API socket, as Moonraker sends them: JSON ended by 0x03. Raises OSError or ValueError
+    when Klipper doesn't answer it."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(timeout)
+        sock.connect(str(KLIPPER_API_SOCKET))
+        sock.sendall(json.dumps({"id": 1, "method": method, "params": params}).encode() + b"\x03")
+        deadline = time.monotonic() + timeout
+        buffer = b""
+        while True:
+            while b"\x03" not in buffer:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(f"Klipper didn't answer {method}")
+                sock.settimeout(remaining)
+                data = sock.recv(65536)
+                if not data:
+                    raise ConnectionError("Klipper closed its API socket")
+                buffer += data
+            raw, buffer = buffer.split(b"\x03", 1)
+            message = json.loads(raw)
+            if isinstance(message, dict) and message.get("id") == 1:
+                result = message.get("result")
+                if not isinstance(result, dict):
+                    raise ValueError(f"Klipper refused {method}")
+                return result
 
 
 def _finite(value) -> float:
@@ -244,14 +290,25 @@ def _finite(value) -> float:
     return float(value)
 
 
-def klipper_state(url: str, *, timeout: int = 5, urlopen: UrlOpenFn = urllib.request.urlopen) -> tuple[str, str]:
-    """Klipper's state and state_message from Moonraker's /printer/info; PrinterStateError when it can't be read."""
+def klipper_state(url: str, *, timeout: int = 5, urlopen: UrlOpenFn = urllib.request.urlopen,
+                  klipper_fallback: bool = False) -> tuple[str, str]:
+    """Klipper's state and state_message from Moonraker's /printer/info, or with klipper_fallback from Klipper's API
+    socket when Moonraker doesn't answer; PrinterStateError when it can't be read."""
     from .process_restart import printer_info_url
 
     try:
         with urlopen(printer_info_url(url), timeout=timeout) as response:
             result = json.load(response)["result"]
-    except (OSError, urllib.error.URLError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+    except urllib.error.HTTPError as exc:
+        raise PrinterStateError() from exc
+    except (OSError, urllib.error.URLError) as exc:
+        if not klipper_fallback:
+            raise PrinterStateError() from exc
+        try:
+            result = _klipper_api("info", {}, timeout=timeout)
+        except (OSError, ValueError) as fallback_exc:
+            raise PrinterStateError() from fallback_exc
+    except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
         raise PrinterStateError() from exc
     state = result.get("state") if isinstance(result, dict) else None
     if not isinstance(state, str) or not state:
