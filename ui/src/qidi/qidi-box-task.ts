@@ -208,6 +208,16 @@ export const qidiBoxStranded = (printer: Record<string, any>): boolean => {
     !['printing', 'paused'].includes(printer.print_stats?.state)
 }
 
+// With a Box connected, filament the toolhead sensor detects while the hub sensor is clear can't be a Box slot's, so
+// it's the external spool's, outside a print. QIDI refuses its unload while it still records a Box slot as loaded;
+// Valve Oil's unload of slot 16 records the external spool first.
+export const qidiBoxExternalAtToolhead = (printer: Record<string, any>): boolean => {
+  const hub = qidiBoxHubSensor(printer)
+  return printer['filament_switch_sensor filament_switch_sensor']?.filament_detected === true &&
+    hub != null && hub !== 0 &&
+    !['printing', 'paused'].includes(printer.print_stats?.state)
+}
+
 // Stranded filament can be unloaded or ejected while no flow runs or a failed flow is paused, unless the Box's
 // button is busy.
 export const qidiBoxStrandedRecovery = (printer: Record<string, any>): boolean => {

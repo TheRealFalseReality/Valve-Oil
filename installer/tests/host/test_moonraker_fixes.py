@@ -392,3 +392,154 @@ class MoonrakerDbusStartupTests(unittest.TestCase):
         send_request = manager_class.send_request
         self.assertTrue(self.fixes.apply_dbus(types.SimpleNamespace(DbusManager=manager_class)))
         self.assertIs(manager_class.send_request, send_request)
+
+
+def file_manager_class():
+    """QIDI's FileManager, with the reviewed server.files.list handler and walk."""
+    import logging
+    import os
+    import pathlib
+    import typing
+    from installer.tests.helpers import REPO_ROOT
+    namespace = dict(os=os, pathlib=pathlib, logging=logging, cast=typing.cast, VALID_GCODE_EXTS=[".gcode", ".3mf"])
+    source = (REPO_ROOT / "installer/tests/fixtures/moonraker_file_list.py").read_text(encoding="utf-8")
+    exec(compile("from __future__ import annotations\n" + source, "file_manager.py", "exec"), namespace)
+    return namespace["FileManager"]
+
+
+class ServerError(Exception):
+    pass
+
+
+class FileListLoop:
+    def run_in_thread(self, callback, *args):
+        return asyncio.get_running_loop().run_in_executor(None, callback, *args)
+
+
+class ListRequest:
+    def __init__(self, root="gcodes"):
+        self.root = root
+
+    def get_str(self, key, default=None):
+        return self.root if key == "root" else default
+
+
+class MoonrakerFileListTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        self.fixes = load_payload()
+        self.fixes.FILE_LIST_GAP_FACTOR = 1.
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.gcodes = Path(directory.name) / "gcodes"
+        (self.gcodes / "USB/EFI").mkdir(parents=True)
+        for name in ("a.gcode", "USB/b.gcode", "USB/EFI/boot.efi"):
+            (self.gcodes / name).write_text("G28\n")
+        self.walks = []
+
+    def manager(self, walk_seconds=0.2, manager_class=None):
+        manager_class = manager_class or file_manager_class()
+        self.assertTrue(self.fixes.apply_file_manager(types.SimpleNamespace(FileManager=manager_class)))
+        manager = manager_class()
+        manager.server = types.SimpleNamespace(error=ServerError)
+        manager.file_paths = {"gcodes": str(self.gcodes)}
+        manager.reserved_paths = {}
+        manager.full_access_roots = {"gcodes"}
+        manager.event_loop = FileListLoop()
+        walk = manager.get_file_list
+
+        def slow_walk(root, list_format=False):
+            start = time.monotonic()
+            time.sleep(walk_seconds)
+            result = walk(root, list_format)
+            self.walks.append((start, time.monotonic(), threading.current_thread() is threading.main_thread()))
+            return result
+        manager.get_file_list = slow_walk
+        return manager
+
+    def test_a_slow_walk_no_longer_stops_the_event_loop(self):
+        manager = self.manager()
+
+        async def run():
+            ticks = 0
+            done = asyncio.Event()
+
+            async def tick():
+                nonlocal ticks
+                while not done.is_set():
+                    ticks += 1
+                    await asyncio.sleep(0.01)
+            ticker = asyncio.ensure_future(tick())
+            result = await manager._handle_filelist_request(ListRequest())
+            done.set()
+            await ticker
+            return result, ticks
+        result, ticks = asyncio.run(run())
+        self.assertEqual([f["path"] for f in result], ["a.gcode", "USB/b.gcode"])
+        self.assertGreater(ticks, 10)
+        self.assertFalse(self.walks[0][2], "the walk ran on the event loop's thread")
+
+    def test_requests_share_a_walk_and_each_gets_a_list_read_after_it_arrived(self):
+        manager = self.manager()
+
+        async def run():
+            first = [asyncio.ensure_future(manager._handle_filelist_request(ListRequest())) for _ in range(5)]
+            await asyncio.sleep(0.05)
+            # Arrives while the first walk runs, after the file it must see.
+            (self.gcodes / "c.gcode").write_text("G28\n")
+            later = [asyncio.ensure_future(manager._handle_filelist_request(ListRequest())) for _ in range(5)]
+            return await asyncio.gather(*first), await asyncio.gather(*later)
+        first, later = asyncio.run(run())
+        self.assertEqual(len(self.walks), 2)
+        self.assertTrue(all(result is first[0] for result in first))
+        self.assertTrue(all(result is later[0] for result in later))
+        self.assertIn("c.gcode", [f["path"] for f in later[0]])
+        # The second walk started no sooner than the first one's duration after it ended.
+        (start1, end1, _), (start2, _, _) = self.walks
+        self.assertGreaterEqual(start2 - end1, (end1 - start1) * 0.9)
+
+    def test_a_request_that_goes_away_leaves_the_walk_to_the_others(self):
+        manager = self.manager()
+
+        async def run():
+            gone = asyncio.ensure_future(manager._handle_filelist_request(ListRequest()))
+            staying = asyncio.ensure_future(manager._handle_filelist_request(ListRequest()))
+            await asyncio.sleep(0.05)
+            gone.cancel()
+            return await staying
+        self.assertEqual(len(asyncio.run(run())), 2)
+
+    def test_unknown_roots_and_errors_reach_the_client_as_before(self):
+        manager = self.manager(walk_seconds=0)
+        with self.assertRaises(ServerError):
+            asyncio.run(manager._handle_filelist_request(ListRequest("nowhere")))
+        manager.file_paths["gone"] = str(self.gcodes / "missing")
+        with self.assertRaises(ServerError):
+            asyncio.run(manager._handle_filelist_request(ListRequest("gone")))
+
+    def test_an_unreviewed_walk_stays_on_the_event_loop_but_is_still_shared(self):
+        manager_class = file_manager_class()
+        get_path_info = manager_class.get_path_info
+
+        def reads_metadata(self, path, root, raise_error=True):
+            self.gcode_metadata.get(path)
+            return get_path_info(self, path, root, raise_error)
+        manager_class.get_path_info = reads_metadata
+        manager = self.manager(walk_seconds=0.05, manager_class=manager_class)
+        manager.gcode_metadata = {}
+
+        async def run():
+            return await asyncio.gather(*(manager._handle_filelist_request(ListRequest()) for _ in range(3)))
+        results = asyncio.run(run())
+        self.assertEqual(len(self.walks), 1)
+        self.assertTrue(self.walks[0][2], "an unreviewed walk left the event loop's thread")
+        self.assertEqual(len(results[0]), 2)
+
+    def test_unrecognized_file_manager_code_is_left_alone_and_patching_twice_wraps_once(self):
+        self.assertFalse(self.fixes.apply_file_manager(types.SimpleNamespace()))
+        manager_class = file_manager_class()
+        self.assertTrue(self.fixes.apply_file_manager(types.SimpleNamespace(FileManager=manager_class)))
+        handler = manager_class._handle_filelist_request
+        self.assertTrue(self.fixes.apply_file_manager(types.SimpleNamespace(FileManager=manager_class)))
+        self.assertIs(manager_class._handle_filelist_request, handler)

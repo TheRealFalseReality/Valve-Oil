@@ -49,7 +49,7 @@ Klipper SHALL skip blank lines from macros and scripts while the printer is read
 - **THEN** it is handled as before
 
 ### Requirement: Speed-only moves
-A `G1` or `G0` with `F` and no axis word SHALL set the G-code speed without queuing a move when the toolhead is where G-code last moved it. When something else has moved the toolhead since, it SHALL move the toolhead back as before. On QIDI's Klipper this SHALL apply only when the vendor `G1` handler matches its original.
+A `G1` or `G0` with `F` and no axis word SHALL set the G-code speed without queuing a move when the toolhead is where G-code last moved it. When something else has moved the toolhead since, when G-code's position has been read back from the move transforms since, or once a part of the print has been cancelled, it SHALL move as before. On QIDI's Klipper this SHALL apply only when the vendor `G1` handler matches its original.
 
 #### Scenario: Speed change in a print
 - **WHEN** a print sends `G1 F3000` between moves
@@ -59,8 +59,12 @@ A `G1` or `G0` with `F` and no axis word SHALL set the G-code speed without queu
 - **WHEN** a module moved the toolhead without updating G-code's position and the next line is `G1 F3000`
 - **THEN** the toolhead moves back to G-code's position, as before
 
+#### Scenario: Cancelled part
+- **WHEN** a part of the print has been cancelled and `G1 F3000` follows `EXCLUDE_OBJECT_END`
+- **THEN** the travels and retracts around the cancelled part are the same as before
+
 ### Requirement: Bed mesh fade
-Valve Oil's configuration SHALL fade the bed mesh from 1 mm to the height in the saved variable `vo_bed_mesh_fade_end`, default `10`, converging on the mesh's average, and SHALL leave fade off when it is `0`. A change SHALL take effect when Klipper next restarts. Valve Oil UI SHALL show the setting in Settings → Printer.
+Valve Oil's configuration SHALL fade the bed mesh from 1 mm to the height in the saved variable `vo_bed_mesh_fade_end`, default `10`, converging on the mesh's average, and SHALL leave fade off when it is `0`. A height above `0` and below `5` SHALL count as `5`. A change SHALL take effect when Klipper next restarts. A `fade_start`, `fade_end`, or `fade_target` in `printer.cfg`'s `[bed_mesh]` SHALL leave the fade as configured there. Valve Oil UI SHALL show the setting in Settings → Printer.
 
 #### Scenario: Default fade
 - **WHEN** a print starts with a bed mesh and `vo_bed_mesh_fade_end` unset
@@ -70,9 +74,9 @@ Valve Oil's configuration SHALL fade the bed mesh from 1 mm to the height in the
 - **WHEN** `vo_bed_mesh_fade_end` is `0` and Klipper has restarted
 - **THEN** the mesh applies at every height, as in QIDI's configuration
 
-#### Scenario: Mesh deeper than the fade
-- **WHEN** a mesh's range is larger than the fade distance
-- **THEN** Klipper turns fade off for that mesh and logs it, as Klipper does
+#### Scenario: Small fade height
+- **WHEN** `vo_bed_mesh_fade_end` is `2` and a print start loads a mesh with a point 1.5 mm below Z0
+- **THEN** the mesh fades out by 5 mm and loads, where Klipper would refuse a mesh with a point further from Z0 than the fade distance
 
 ### Requirement: Quiet per-layer commands
 `SET_PRESSURE_ADVANCE` SHALL apply every call but write its `klippy.log` line and console reply only when it changes the pressure advance or smoothing time, or is sent with neither. A disabled timelapse SHALL NOT post a console message for each frame unless an operator turned its verbose setting on.

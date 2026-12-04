@@ -30,6 +30,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import safety, update_screen
+from . import printer_disruption
 from .errors import InstallerError
 from .fs_atomic import atomic_write_text
 from .sudo import SudoError, authenticate_sudo, run_sudo
@@ -180,8 +181,8 @@ def _take(*, paths, reporter, environ, input_stream, run, urlopen, draw, require
                         "/bin/sh", "-c", WATCHER_SCRIPT, "sh", str(os.getpid()), str(marker),
                         *(str(record) for record in recovery_records(paths))],
                        run=run, password=password, timeout=30)
-    if watcher.returncode or (not stopped and run_sudo(["systemctl", "stop", TOUCHSCREEN], run=run, password=password,
-                                                       timeout=60).returncode):
+    if watcher.returncode or (not stopped and run_sudo(printer_disruption.systemctl(paths, "stop", TOUCHSCREEN), run=run,
+                                                       password=password, timeout=60).returncode):
         marker.unlink(missing_ok=True)  # the watcher, if it started, then leaves the app alone
         run_sudo(["systemctl", "start", TOUCHSCREEN], run=run, password=password, timeout=60)
         if stopped_marker is not None:

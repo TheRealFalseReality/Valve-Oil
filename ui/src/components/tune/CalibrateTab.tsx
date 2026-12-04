@@ -52,7 +52,7 @@ function HomeCard() {
       <span className={`pill ${homed ? 'tone-good' : 'tone-muted'}`}>
         {homed ? t('tune.calibrate.homed') : axes ? t('tune.calibrate.homed_axes', { axes: axes.toUpperCase().split('').join(' ') }) : t('tune.calibrate.not_homed')}
       </span>
-      <span className="min-w-0 flex-1 text-[12.5px] text-ink-3">{homed ? t('tune.calibrate.ready') : t('tune.calibrate.need_home')}</span>
+      {!homed && <span className="min-w-0 flex-1 text-[12.5px] text-ink-3">{t('tune.calibrate.need_home')}</span>}
       {manual && (
         <button className="btn btn-sm btn-primary" onClick={() => reopenHelper('manual')}>
           {t('tune.shared.manual_probe')}

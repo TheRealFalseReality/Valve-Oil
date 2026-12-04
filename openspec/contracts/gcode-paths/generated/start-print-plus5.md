@@ -268,7 +268,7 @@ Forbidden patterns:
 
 Condition: `all Valve Oil starts`
 
-Source: `installer/klipper/macros/filament.cfg:224-286`
+Source: `installer/klipper/macros/filament.cfg:224-289`
 
 Direct visible macro calls in branch slice:
 
@@ -289,9 +289,9 @@ Forbidden patterns:
 
 ### start_tool_without_usb_box_slot
 
-Condition: `Box enabled, and either no Box is attached or the USB Box stack is loaded and the start tool's slot is on no connected USB Box (prints from the external spool); a later start on a Box slot or normal end turns the Box back on`
+Condition: `Box enabled and either no Box attached (prints from the external spool and leaves the Box off) or the USB Box stack loaded with the start tool's slot on no connected USB Box (prints from the external spool; a later start on a Box slot or normal end turns the Box back on)`
 
-Source: `installer/klipper/macros/filament.cfg:251-282`
+Source: `installer/klipper/macros/filament.cfg:252-285`
 
 Direct visible macro calls in branch slice:
 
@@ -301,10 +301,14 @@ Ordered invariants:
 
 - `if 'box_extras' in printer else -1`
 - `{% set tool_on_box = usb_box_slots < 0 or (tool_slot_index >= 0 and tool_slot_index < usb_box_slots) %}`
-- `{% set external_tool = box_on and not (box_available and tool_on_box) %}`
+- `{% set no_box = box_on and not box_available %}`
+- `{% set external_tool = box_on and box_available and not tool_on_box %}`
 - `{% set box_enabled = (box_on or restore_box) and box_available and tool_on_box %}`
-- `{% if external_tool %}`
-- `M118 No QIDI Box is attached, so T{tool} prints from the external spool with the QIDI Box off`
+- `{% if no_box %}`
+- `M118 No QIDI Box is attached, so Use QIDI Box is now off and T{tool} prints from the external spool`
+- `_VO_SAVE_VARIABLE_BASE VARIABLE=enable_box VALUE=0`
+- `_VO_SAVE_VARIABLE_BASE VARIABLE=vo_box_off_for_external_tool VALUE=0`
+- `{% elif external_tool %}`
 - `_VO_SAVE_VARIABLE_BASE VARIABLE=enable_box VALUE=0`
 - `_VO_SAVE_VARIABLE_BASE VARIABLE=vo_box_off_for_external_tool VALUE=1`
 - `{% elif restore_box %}`
@@ -320,7 +324,7 @@ Forbidden patterns:
 
 Condition: `vo_keep_loaded_between_prints == 1 and retained physical state is proven`
 
-Source: `installer/klipper/macros/filament.cfg:287-329`
+Source: `installer/klipper/macros/filament.cfg:290-332`
 
 Direct visible macro calls in branch slice:
 
@@ -373,7 +377,7 @@ Forbidden patterns:
 
 Condition: `box_enabled and retention is disabled or retained physical state is not proven`
 
-Source: `installer/klipper/macros/filament.cfg:330-377`
+Source: `installer/klipper/macros/filament.cfg:333-380`
 
 Direct visible macro calls in branch slice:
 
@@ -427,9 +431,9 @@ Forbidden patterns:
 
 ### no_box_external_spool
 
-Condition: `!box_available || !enable_box || start tool on no connected USB Box; Use QIDI Box on with no Box attached reaches it with the Box turned off`
+Condition: `!box_available || !enable_box || start tool on no connected USB Box; Use QIDI Box on with no Box attached reaches it with the Box turned off and left off`
 
-Source: `installer/klipper/macros/filament.cfg:378-418`
+Source: `installer/klipper/macros/filament.cfg:381-421`
 
 Direct visible macro calls in branch slice:
 
@@ -474,7 +478,7 @@ Forbidden patterns:
 
 Condition: `vo_start_bed_mesh_profile is non-empty`
 
-Source: `installer/klipper/macros/bed_mesh.cfg:8-13`
+Source: `installer/klipper/macros/bed_mesh.cfg:14-19`
 
 Direct visible macro calls in branch slice:
 
@@ -497,7 +501,7 @@ Forbidden patterns:
 
 Condition: `vo_start_bed_mesh_profile is absent or empty`
 
-Source: `installer/klipper/macros/bed_mesh.cfg:14-23`
+Source: `installer/klipper/macros/bed_mesh.cfg:20-29`
 
 Direct visible macro calls in branch slice:
 
@@ -762,7 +766,7 @@ Forbidden patterns:
 
 Condition: `PRE_SCRAPE=1 selects mixed-speed start wiping; omitted or zero retains fast non-start cleanup`
 
-Source: `installer/klipper/macros/filament.cfg:583-629`
+Source: `installer/klipper/macros/filament.cfg:586-632`
 
 Direct visible macro calls in branch slice:
 

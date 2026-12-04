@@ -38,6 +38,9 @@ class Coord(tuple):
 # Class for handling gcode command parameters (gcmd)
 class GCodeCommand:
     error = CommandError
+    # Valve Oil: set once _get_extended_params has parsed this command, so a
+    # wrapper passing it on to the handler it replaced doesn't parse it again.
+    _extended = False
     def __init__(self, gcode, command, commandline, params, need_ack):
         self._command = command
         self._commandline = commandline
@@ -226,7 +229,9 @@ class GCodeDispatch:
                 break
             # Ignore comments and leading/trailing spaces
             line = origline = line.strip()
-
+            if not line and not need_ack and self.is_printer_ready:
+                # Valve Oil: a blank script line, which cmd_default ignores.
+                continue
             cpos = line.find(';')
             if cpos >= 0:
                 line = line[:cpos]
@@ -290,14 +295,28 @@ class GCodeDispatch:
     def _respond_state(self, state):
         self.respond_info("Klipper state: %s" % (state,), log=False)
     # Parameter parsing helpers
+    # Valve Oil: text shlex splits on whitespace alone, as the ' \t\r\n'
+    # runs between words (str.split() also splits on whitespace shlex keeps).
+    _shlex_special = re.compile(r"[\"'\\#;]")
+    _plain_words = re.compile(r"[^ \t\r\n]+").findall
     def _get_extended_params(self, gcmd):
+        if gcmd._extended:
+            # Valve Oil: a wrapper passing the command on to the handler it
+            # replaced. Parameters are parsed once, so a change a wrapper
+            # makes to them reaches that handler; build a new command
+            # (create_gcode_command) to pass on different parameters.
+            return gcmd
         rawparams = gcmd.get_raw_command_parameters()
-        # Extract args while allowing shell style quoting
-        s = shlex.shlex(rawparams, posix=True)
-        s.whitespace_split = True
-        s.commenters = '#;'
+        if self._shlex_special.search(rawparams) is None:
+            # No quotes, escapes, or comments: shlex gives the same words.
+            words = self._plain_words(rawparams)
+        else:
+            # Extract args while allowing shell style quoting
+            words = shlex.shlex(rawparams, posix=True)
+            words.whitespace_split = True
+            words.commenters = '#;'
         try:
-            eparams = [earg.split('=', 1) for earg in s]
+            eparams = [earg.split('=', 1) for earg in words]
             eparams = { k.upper(): v for k, v in eparams }
         except ValueError as e:
             raise self.error("Malformed command '%s'"
@@ -305,6 +324,7 @@ class GCodeDispatch:
         # Update gcmd with new parameters
         gcmd._params.clear()
         gcmd._params.update(eparams)
+        gcmd._extended = True
         return gcmd
     # G-Code special command handlers
     def cmd_default(self, gcmd):

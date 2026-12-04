@@ -514,6 +514,8 @@
     "vo_staggered_start_heating_dwell_seconds_sub": "Cuánto espera el calentamiento escalonado antes de encender el siguiente calentador.",
     "vo_pause_timeout_hours": "Pausa más larga",
     "vo_pause_timeout_hours_sub": "Una impresión en pausa durante este tiempo se cancela.",
+    "vo_bed_mesh_fade_end": "Altura de desvanecimiento de la malla",
+    "vo_bed_mesh_fade_end_sub": "La malla de la cama se aplica por completo hasta 1 mm y se desvanece hasta esta altura. 0 la aplica a cualquier altura.",
     "vo_keep_loaded_between_prints": "Dejar cargado el filamento del Box al terminar",
     "vo_keep_loaded_between_prints_sub": "Apagado, corta y descarga el filamento al terminar una impresión.",
     "vo_homing_guard": "Protección del homing X/Y",

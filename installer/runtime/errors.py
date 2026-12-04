@@ -77,8 +77,10 @@ class PathSafetyError(InstallerError):
 
 
 class ActivePrintError(InstallerError):
-    def __init__(self):
-        super().__init__(messages.CANNOT_CONTINUE_ACTIVE_PRINT)
+    def __init__(self, detail: str | None = None):
+        # detail names a command refused because a print is running (printer_disruption.py).
+        super().__init__(messages.CANNOT_CONTINUE_ACTIVE_PRINT if detail is None
+                         else messages.REFUSED_DURING_PRINT.format(action=detail))
 
 
 class HeaterOnError(ActivePrintError):

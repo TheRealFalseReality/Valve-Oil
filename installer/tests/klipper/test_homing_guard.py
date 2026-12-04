@@ -86,9 +86,13 @@ class Status:
 class Console:
     def __init__(self):
         self.lines = []
+        self.commands = {}
 
     def respond_raw(self, message):
         self.lines.append(message)
+
+    def register_command(self, name, handler, when_not_ready=False, desc=None):
+        self.commands[name] = handler
 
 
 class GuardPrinter:
@@ -802,3 +806,198 @@ class GuardedHomingTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# --------------------------------------------------------------- home shift
+class ShiftStepper:
+    def __init__(self, name, steps=0):
+        self.name = name
+        self.steps = steps
+
+    def get_name(self):
+        return self.name
+
+    def get_rotation_distance(self):
+        return 39., 200
+
+    def get_step_dist(self):
+        return 0.01
+
+    def get_mcu_position(self):
+        return self.steps
+
+
+class ShiftKinematics:
+    """CoreXY, as Klipper's corexy.py: A = X + Y, B = X - Y."""
+
+    def __init__(self):
+        self.steppers = [ShiftStepper("stepper_x"), ShiftStepper("stepper_y"),
+                         ShiftStepper("stepper_z")]
+
+    def get_steppers(self):
+        return self.steppers
+
+    def calc_position(self, positions):
+        a, b = positions["stepper_x"], positions["stepper_y"]
+        return [0.5 * (a + b), 0.5 * (a - b), positions["stepper_z"]]
+
+    def drive(self, dx, dy):
+        """Turn the motors to move the toolhead dx, dy mm."""
+        self.steppers[0].steps += round((dx + dy) / 0.01)
+        self.steppers[1].steps += round((dx - dy) / 0.01)
+
+
+class ShiftToolhead:
+    def __init__(self, kinematics):
+        self.kinematics = kinematics
+        self.position = [0., 0., 0., 0.]
+        self.homed_axes = ""
+        self.flushes = 0
+
+    def get_kinematics(self):
+        return self.kinematics
+
+    def get_position(self):
+        return list(self.position)
+
+    def get_status(self, eventtime):
+        return {"homed_axes": self.homed_axes}
+
+    def flush_step_generation(self):
+        self.flushes += 1
+
+
+class ShiftGcmd:
+    error = CommandError
+
+    def __init__(self, **params):
+        self.params = params
+
+    def get(self, name, default=None):
+        return self.params.get(name, default)
+
+
+class HomeShiftTest(unittest.TestCase):
+    """Valve Oil's Max 4 homing marks the toolhead before an X/Y home and
+    reports each axis once it is homed and backed off."""
+
+    def setUp(self):
+        self.printer = GuardPrinter()
+        self.kin = ShiftKinematics()
+        self.toolhead = ShiftToolhead(self.kin)
+        self.printer.objects["toolhead"] = self.toolhead
+        self.commands = self.printer.console.commands
+
+    def mark(self, axes="XY", made_up=None):
+        params = {"AXES": axes}
+        if made_up is not None:
+            params["MADE_UP"] = made_up
+        self.commands["_VO_HOME_SHIFT_MARK"](ShiftGcmd(**params))
+
+    def report(self, axis):
+        with self.assertLogs(level="INFO") as logs:
+            self.commands["_VO_HOME_SHIFT_REPORT"](ShiftGcmd(AXIS=axis))
+        return "\n".join(logs.output)
+
+    def home(self, axes, found, start=(135., 403.), made_up="XY", fail=None):
+        """Home the axes with the toolhead at start in Klipper's position and
+        at found in fact: each home drives it from there to its axis's
+        backed-off home position, and Klipper's position is then right. The
+        home of axis `fail` fails before its report."""
+        self.toolhead.position[:2] = start
+        self.mark("".join(sorted(axes)), made_up)
+        # Homing sets made-up positions on the way; only the motors count.
+        self.toolhead.position[:2] = [150., 150.]
+        lines = {}
+        homes = {"Y": (1, 373.), "X": (0, 368.)}
+        for axis in axes:
+            if axis == fail:
+                self.toolhead.homed_axes = "xy"
+                return lines
+            index, target = homes[axis]
+            move = [0., 0.]
+            move[index] = target - found[index]
+            self.kin.drive(*move)
+            self.toolhead.position[index] = target
+            lines[axis] = self.report(axis)
+        self.toolhead.homed_axes = "".join(
+            sorted(set(self.toolhead.homed_axes) | {a.lower() for a in axes}))
+        return lines
+
+    def test_home_finding_the_toolhead_where_klipper_had_it_reports_zero(self):
+        self.home("YX", found=(135., 403.))
+        lines = self.home("YX", found=(135., 403.))
+        self.assertIn("Y home found the toolhead at Y=403.000 where Klipper"
+                      " had Y=403.000, +0.000 mm off", lines["Y"])
+        self.assertIn("X home found the toolhead at X=135.000 where Klipper"
+                      " had X=135.000, +0.000 mm off", lines["X"])
+        self.assertTrue(self.toolhead.flushes)
+
+    def test_toolhead_off_from_klipper_is_reported_per_axis(self):
+        self.home("YX", found=(135., 403.))
+        lines = self.home("YX", found=(135.78, 402.61))
+        self.assertIn("found the toolhead at Y=402.610 where Klipper had"
+                      " Y=403.000, -0.390 mm off", lines["Y"])
+        self.assertIn("found the toolhead at X=135.780 where Klipper had"
+                      " X=135.000, +0.780 mm off", lines["X"])
+
+    def test_first_home_has_nothing_to_compare(self):
+        lines = self.home("YX", found=(135., 403.))
+        self.assertIn("Y home, no earlier Y home to compare with", lines["Y"])
+        self.assertIn("X home, no earlier X home to compare with", lines["X"])
+
+    def test_axis_made_up_by_an_x_only_home_is_not_compared(self):
+        self.home("YX", found=(135., 403.))
+        self.home("X", found=(135., 403.))
+        lines = self.home("YX", found=(135., 403.))
+        self.assertIn("no earlier Y home", lines["Y"])
+        self.assertIn("+0.000 mm off", lines["X"])
+
+    def test_axis_an_x_only_home_leaves_alone_is_compared(self):
+        # The Plus 5 and Smart 5 home X alone without touching Y's position.
+        self.home("YX", found=(135., 403.), made_up="")
+        self.home("X", found=(135., 403.), made_up="")
+        lines = self.home("YX", found=(135., 403.), made_up="")
+        self.assertIn("+0.000 mm off", lines["Y"])
+        self.assertIn("+0.000 mm off", lines["X"])
+
+    def test_axis_whose_home_failed_is_not_compared(self):
+        self.home("YX", found=(135., 403.))
+        self.home("YX", found=(135., 403.), fail="X")
+        lines = self.home("YX", found=(135., 403.))
+        self.assertIn("+0.000 mm off", lines["Y"])
+        self.assertIn("no earlier X home", lines["X"])
+
+    def test_other_axes_are_refused_at_the_mark(self):
+        with self.assertRaises(CommandError):
+            self.mark("XZ")
+
+    def test_axis_whose_motors_were_turned_off_is_not_compared(self):
+        self.home("YX", found=(135., 403.))
+        self.toolhead.homed_axes = ""
+        lines = self.home("YX", found=(135., 403.))
+        self.assertIn("no earlier Y home", lines["Y"])
+        self.assertIn("no earlier X home", lines["X"])
+
+    def test_report_without_a_mark_logs_nothing(self):
+        handler = self.commands["_VO_HOME_SHIFT_REPORT"]
+        with self.assertNoLogs(level="INFO"):
+            handler(ShiftGcmd(AXIS="X"))
+
+    def test_other_axes_are_refused(self):
+        with self.assertRaises(CommandError):
+            self.commands["_VO_HOME_SHIFT_REPORT"](ShiftGcmd(AXIS="Z"))
+
+    def test_every_printers_homing_marks_before_positions_change_and_reports_after_back_off(self):
+        for printer, made_up in (("max4", " MADE_UP=XY"), ("plus5", ""), ("smart5", "")):
+            with self.subTest(printer=printer):
+                text = (REPO_ROOT / "installer/klipper/printers" / printer / "homing.cfg").read_text()
+                override = text.split("[homing_override]")[1]
+                mark = override.index("_VO_HOME_SHIFT_MARK AXES={shift_axes}%s\n" % made_up)
+                for first_change in ("_VO_PREP_XY_HOME", "_VO_HOME_Y_AND_BACKOFF", "_VO_HOME_X_AND_BACKOFF"):
+                    self.assertLess(mark, override.index("\n      " + first_change))
+                for axis in "YX":
+                    macro = text.split("[gcode_macro _VO_HOME_%s_AND_BACKOFF]" % axis)[1]
+                    lines = [line.strip() for line in macro.split("\n[")[0].splitlines()
+                             if line.strip()]
+                    self.assertEqual(lines[-2:], ["M400", "_VO_HOME_SHIFT_REPORT AXIS=%s" % axis])

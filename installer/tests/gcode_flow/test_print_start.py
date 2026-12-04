@@ -2,6 +2,7 @@
 macros, on every printer: homing, heating, leveling, meshing, priming, and the Box's part in it."""
 from __future__ import annotations
 
+import itertools
 import unittest
 
 from installer.tests.gcode_flow import checks, slicer
@@ -80,14 +81,16 @@ class PrintStartTests(checks.FlowTestCase):
         """A Max 4 on 01.01.07.02 with no Box attached and Use QIDI Box on paused right after print start's bed mesh
         with QDE_004_029: the start G-code's T0 ran QIDI's RS-485 tool change, which QIDI picks from saved enable_box
         alone (operator klippy.log, 2026-12-01). What turned enable_box on there is unknown. With no Box attached,
-        print start turns it off for the print, the print uses the external spool, and the end G-code's macros turn
-        it back on."""
+        print start turns it off, the print uses the external spool, and it stays off after the print, so the
+        touchscreen doesn't show the Box on between prints. A marker left from an earlier print that turned the Box
+        off for a tool with no slot is cleared, so the end doesn't turn it back on either."""
         end = "OPTIMIZED_END_PRINT_FILAMENT_PREP T=0\nOPTIMIZED_END_NOZZLE_COOLDOWN_START EXHAUST_SPEED=0\n"
         box_off = "_VO_SAVE_VARIABLE_BASE VARIABLE=enable_box VALUE=0"
         for printer_id in FIRMWARE:
-            for slicer_name in slicer.PACKS:
-                with self.subTest(printer=printer_id, slicer=slicer_name):
-                    printer = FlowPrinter(printer_id, box=BoxSetup(enable_box=1))
+            for slicer_name, marker in itertools.product(slicer.PACKS, (0, 1)):
+                with self.subTest(printer=printer_id, slicer=slicer_name, marker=marker):
+                    printer = FlowPrinter(printer_id, box=BoxSetup(enable_box=1),
+                                          variables={"vo_box_off_for_external_tool": marker})
                     printer.set_filament_detected(True)
                     job = slicer.print_from_start(slicer_name, printer_id, filaments=[slicer.Filament()], tool=0)
                     printer.print_file(job.text + "\n" + end)
@@ -98,12 +101,12 @@ class PrintStartTests(checks.FlowTestCase):
                     self.assertNotIn("BOX_PRINT_START", [c.name for c in printer.trace])
                     self.assertTrue(any("No QIDI Box is attached" in line for line in printer.responses.lines))
                     self.assert_primes_only_on_the_prime_line(printer, job)
-                    self.assertEqual(printer.variables()["enable_box"], 1)
+                    self.assertEqual(printer.variables()["enable_box"], 0)
                     self.assertEqual(printer.variables()["vo_box_off_for_external_tool"], 0)
 
-    def test_a_box_attached_again_turns_use_qidi_box_back_on(self):
-        """Print start turned Use QIDI Box off for a print with no Box attached, and a cancel skipped the end that
-        turns it back on. Once a Box is attached, the next print start turns it back on and loads the tool's slot."""
+    def test_a_start_on_a_box_slot_turns_use_qidi_box_back_on(self):
+        """Print start turned Use QIDI Box off for a tool with no Box slot, and a cancel skipped the end that turns
+        it back on. The next print start on a Box slot turns it back on and loads the tool's slot."""
         for printer_id in FIRMWARE:
             with self.subTest(printer=printer_id):
                 box = BoxSetup(boxes=1, enable_box=0, tools={0: "slot0"}, loaded_slot="slot0", current_tool=0)
@@ -116,22 +119,6 @@ class PrintStartTests(checks.FlowTestCase):
                 self.assertTrue(any(c.name == "BOX_PRINT_START" for c in printer.trace))
                 self.assertEqual(printer.variables()["enable_box"], 1)
                 self.assertEqual(printer.variables()["vo_box_off_for_external_tool"], 0)
-
-    def test_a_tool_change_with_no_box_attached_leaves_the_filament_loaded(self):
-        """A print that skips Valve Oil's print start, such as one sliced with QIDI's own start G-code, reaches T0
-        with Use QIDI Box as it was saved. With it on and no Box attached, QIDI's RS-485 tool change paused the print
-        with QDE_004_029 (operator klippy.log, 2026-12-01). The tool change now does what QIDI's does with the Box
-        off, nothing, and the print carries on from the external spool."""
-        for printer_id in FIRMWARE:
-            with self.subTest(printer=printer_id):
-                printer = FlowPrinter(printer_id, box=BoxSetup(enable_box=1))
-                printer.start_print("T0\nG1 X140 Y150 F12000\nG1 X155 Y150 E0.5 F3000\n")
-                checks.assert_no_errors(self, printer)
-                self.assertEqual(printer.status("print_stats")["state"], "complete")
-                self.assertFalse(printer.status("pause_resume")["is_paused"])
-                self.assertEqual(printer.variables()["enable_box"], 1)
-                self.assertTrue(any("no QIDI Box is attached" in line for line in printer.responses.lines))
-                self.assertEqual(printer.toolhead.moves[-1].end[:2], (155., 150.))
 
     def test_a_box_print_start_loads_the_tools_slot_at_the_chute(self):
         """QIDI's BOX_PRINT_START gets the start tool's slot to the toolhead: nothing to do but re-arm it when it's

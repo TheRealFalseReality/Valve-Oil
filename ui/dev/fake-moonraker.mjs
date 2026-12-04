@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A fake Moonraker for developing Valve Oil UI without a printer.
 //
-//   node dev/fake-moonraker.mjs [--port 7125] [--scenario printing|idle|box-busy|box-failed|stranded|no-box]
+//   node dev/fake-moonraker.mjs [--port 7125] [--scenario printing|idle|box-busy|box-failed|stranded|external-box|no-box]
 //                               [--updates none|release-off|firmware-printing|boards|running|failed|interrupted|refused|
 //                                          firmware-failed|firmware-rescue|closed-loop|thr-waiting|reinstall|dev|absent|
 //                                          uninstall-fails]
@@ -259,6 +259,11 @@ function applyScenario(name) {
   } else if (name === 'stranded') {
     vars().slot_sync = 'slot-1'
     st['filament_switch_sensor filament_switch_sensor'].filament_detected = false
+  } else if (name === 'external-box') {
+    // The external spool fed by hand after 1B's load: filament at the toolhead, the hub clear, QIDI still naming 1B.
+    vars().slot_sync = 'slot-1'
+    st.multi_color_controller.box.b_endstop_state = 1
+    st['filament_switch_sensor filament_switch_sensor'].filament_detected = true
   } else if (name === 'no-box') {
     // The external spool loaded to the toolhead, as the Home card's external spool shows it.
     Object.assign(vars(), { box_count: 0, enable_box: 0, slot_sync: 'slot16', last_load_slot: 'slot16' })
@@ -505,6 +510,7 @@ const fake = {
   voStatus: (fn) => voStatusHooks.push(fn),
   /** Stops Klipper and has it ready again after `seconds`, as a service restart does. */
   restartKlipper: (seconds) => klipperRestart(seconds),
+  closeMoonrakerSockets: () => { for (const ws of clients) ws.close(1012) },
   /** G-code commands with their help text, for gcode.commands and printer.gcode.help. */
   commands: (map) => Object.assign(extraCommands, map),
   /** configfile.settings sections. */

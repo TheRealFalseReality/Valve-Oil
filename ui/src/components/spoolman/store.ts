@@ -1,7 +1,7 @@
 // Spoolman state, as the Fluidd fork's Spoolman store keeps it: the active spool from Moonraker, the spool list through
 // Moonraker's Spoolman proxy, and live spool changes from Spoolman's own websocket, with why that websocket failed.
 import { createStore, useStore } from '../../lib/store'
-import { client, printer } from '../../state/printer'
+import { client, printer, runGcode } from '../../state/printer'
 import { isActive } from '../../state/job'
 import { errorText } from '../../lib/browser'
 import { applySocketMessage, spoolmanSocketUrl, spoolmanUrl, unwrapProxy, type RawSpool, type SocketMessage, type SpoolmanInfo } from './spoolman'
@@ -176,6 +176,11 @@ export async function setActiveSpool(id: number | null) {
   patch({ activeSpool: r?.spool_id ?? id })
 }
 
+/** Gives a QIDI Box slot (16: the external spool) its spool through vo_spoolman; null leaves it without one. */
+export async function setSlotSpool(slot: number, id: number | null) {
+  await runGcode(`VO_SPOOLMAN_SLOT SLOT=${slot} SPOOL=${id ?? 0}`)
+}
+
 export function ensureSpool(id: number) {
   if (!store.get().spools.some((s) => s.id === id)) refreshSpool(id)
 }
@@ -190,7 +195,10 @@ export function startSpoolman() {
   if (client.state === 'open') init()
   client.onState((st) => {
     if (st === 'open') init()
-    else closeSocket()
+    else {
+      closeSocket()
+      patch({ connected: false, error: null, activeSpool: null, spools: [], info: null, url: null })
+    }
   })
   client.on('notify_active_spool_set', (p) => {
     const id = (p[0] as { spool_id?: number | null } | undefined)?.spool_id ?? null

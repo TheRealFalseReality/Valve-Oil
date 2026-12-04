@@ -15,21 +15,34 @@ CHUTE_WIPES = ("DROP_TRASH", "WIPE_NOZZLE_DROP")
 
 def part_fan_at_wipes(printer, before):
     """The part fan's speed when each chute wipe in the trace starts its own commands, and its speed at the end,
-    starting from BEFORE. The trace has a command before what it runs."""
-    speed, at_wipes, wipe = before, [], None
-    for command in printer.trace:
-        words = command.line.split()
-        if command.name == "SET_FAN_SPEED" and "FAN=cooling_fan" in words:
-            speed = float(next(w for w in words if w.startswith("SPEED=")).split("=")[1])
+    starting from BEFORE. The trace has a command before what it runs; a wipe's own commands start after the fan
+    commands Valve Oil runs ahead of them."""
+    trace = printer.trace
+    fan = printer.lookup_object("fan_generic cooling_fan")
+    index = {id(command): i for i, command in enumerate(trace)}
+    # The fan's speed after each trace entry that changed it.
+    after = {}
+    for command, speed in fan.changes:
+        if command is not None and id(command) in index:
+            after[index[id(command)]] = speed
+
+    def speed_before(position):
+        speed = before
+        for i in sorted(after):
+            if i < position:
+                speed = after[i]
+        return speed
+
+    at_wipes = []
+    for i, command in enumerate(trace):
+        if command.name not in CHUTE_WIPES:
             continue
-        if wipe is not None:
-            at_wipes.append((wipe, speed))
-            wipe = None
-        if command.name in CHUTE_WIPES:
-            wipe = command.name
-    if wipe is not None:
-        at_wipes.append((wipe, speed))
-    return at_wipes, speed
+        start = i + 1
+        while start < len(trace) and trace[start].name == "SET_FAN_SPEED" \
+                and "FAN=cooling_fan" in trace[start].line.split():
+            start += 1
+        at_wipes.append((command.name, speed_before(start)))
+    return at_wipes, speed_before(len(trace))
 
 
 def part_fan(printer):
@@ -369,6 +382,24 @@ class BoxFlowTests(checks.FlowTestCase):
                 self.assert_parked_off(printer)
                 checks.assert_purges_only_at_the_chute(self, printer, 0, len(printer.toolhead.moves))
                 self.assertEqual(checks.cuts(printer), 1)
+                self.assertFalse(printer.status("filament_switch_sensor filament_switch_sensor")["filament_detected"])
+
+    def test_an_external_spool_unload_over_a_box_slots_record_unloads_the_external_spool(self):
+        """Filament at the toolhead with the Box hub clear while last_load_slot still names a Box slot, as after the
+        external spool was fed by hand: QIDI's decision runs no flow and says `传感器状态错误，请先清理耗材。`
+        (operator klippy.log, issue 380, 2026-11-30). The filament can't be the Box's, so the unload records the
+        external spool and runs QIDI's external flow 7."""
+        for printer_id in FIRMWARE:
+            with self.subTest(printer=printer_id):
+                box = BoxSetup(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot="slot0", hub=None,
+                               inlets=frozenset({"slot0"}))
+                printer = self.printer(printer_id, box)
+                printer.set_filament_detected(True)
+                printer.command("UNLOAD_FILAMENT_CONTROL SLOT=16")
+                checks.assert_no_errors(self, printer)
+                self.assert_parked_off(printer)
+                self.assertEqual(checks.cuts(printer), 1)
+                self.assertEqual(printer.status("save_variables")["variables"]["last_load_slot"], EMPTY_SLOT)
                 self.assertFalse(printer.status("filament_switch_sensor filament_switch_sensor")["filament_detected"])
 
 

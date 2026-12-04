@@ -50,6 +50,7 @@ from .board_firmware import NEEDS_IMAGE, UNREAD, load_board_admission, record_bo
 from .box_firmware import usb_path_for_serial
 from . import closed_loop_firmware, klipper_tree
 from .closed_loop_firmware import DriverUpdateFailed, KlipperAPI, klipper_api_path
+from . import printer_disruption
 from .errors import (ActivePrintError, FirmwareDetectionError, HeaterOnError, InstallerError, KlipperNotReadyError,
                      PrinterStateError)
 from .firmware import detect_firmware, detect_firmware_key_best_effort, supported_printer
@@ -874,7 +875,7 @@ class _Run:
 
     def systemctl(self, action: str, units, *, strict=True) -> None:
         for unit in units:
-            if self.sudo(["systemctl", action, unit], timeout=180).returncode and strict:
+            if self.sudo(printer_disruption.systemctl(self.paths, action, unit), timeout=180).returncode and strict:
                 raise InstallerError(f"Could not {action} {unit}.")
 
     def start_services(self, units) -> None:

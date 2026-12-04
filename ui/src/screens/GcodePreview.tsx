@@ -4,7 +4,7 @@ import { Empty, PageHeader } from '../components/ui'
 import { href } from '../lib/router'
 import { displayName, fmtBytes } from '../lib/format'
 import { fetchMeta, useGcodesFile, type FileMeta } from '../state/files'
-import { useConnected, usePrinter } from '../state/printer'
+import { useConnected, useFilesRev, usePrinter } from '../state/printer'
 import { isActive } from '../state/job'
 import { parentOf } from '../components/files/fs'
 import { loadGcode, useAutoLoad, usePreviewFile } from '../components/gcode-preview/loader'
@@ -16,7 +16,7 @@ import '../components/gcode-preview/preview.css'
 
 /** The G-code viewer for one file, at #/files/preview/<path>. */
 export function GcodePreview({ path }: { path: string }) {
-  const filesRev = usePrinter((s) => s.filesRev)
+  const filesRev = useFilesRev()
   const open = useConnected()
   const printingFile = usePrinter((s) => (isActive(s.status.print_stats?.state) ? s.status.print_stats?.filename : null))
   const printing = useGcodesFile(printingFile) === path

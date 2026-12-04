@@ -298,7 +298,8 @@ export const CHECK_TEXT: Record<SpoolCheck | 'no_spool', MessageKey> = {
 
 // ---- per-slot spools from vo_spoolman ----
 
-export type SlotSpools = { loadedSlot: number | null; spools: Map<number, number> }
+/** `needsSpool`: slots whose spool tag belongs to no spool yet, so they have none. */
+export type SlotSpools = { loadedSlot: number | null; spools: Map<number, number>; needsSpool: Set<number> }
 
 const slotNumber = (v: unknown) => {
   if (typeof v !== 'string') return null
@@ -308,7 +309,8 @@ const slotNumber = (v: unknown) => {
   return n >= 0 && n <= QIDI_BOX_EXTERNAL_SLOT ? n : null
 }
 
-/** vo_spoolman's status: `spools` maps 'slotN' to a spool ID, `loaded_slot` is 'slotN' or null. */
+/** vo_spoolman's status: `spools` maps 'slotN' to a spool ID, `loaded_slot` is 'slotN' or null, `needs_spool` lists
+ * 'slotN's with a new spool tag and no spool. */
 export function slotSpools(status: Record<string, unknown> | undefined): SlotSpools | null {
   if (!status) return null
   const spools = new Map<number, number>()
@@ -319,7 +321,14 @@ export function slotSpools(status: Record<string, unknown> | undefined): SlotSpo
       if (slot != null && typeof v === 'number' && Number.isInteger(v) && v > 0) spools.set(slot, v)
     }
   }
-  return { loadedSlot: slotNumber(status.loaded_slot), spools: new Map([...spools].sort((a, b) => a[0] - b[0])) }
+  const needsSpool = new Set<number>()
+  if (Array.isArray(status.needs_spool)) {
+    for (const v of status.needs_spool) {
+      const slot = slotNumber(v)
+      if (slot != null && !spools.has(slot)) needsSpool.add(slot)
+    }
+  }
+  return { loadedSlot: slotNumber(status.loaded_slot), spools: new Map([...spools].sort((a, b) => a[0] - b[0])), needsSpool }
 }
 
 // ---- formatting, as Fluidd's getReadableWeightString and getReadableLengthString ----

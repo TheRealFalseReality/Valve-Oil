@@ -266,3 +266,20 @@ it('holds requests that can wait until Klipper is ready', async () => {
   expect(waited).toHaveBeenCalledOnce()
   expect(afterKlipperAnswers()).toBeNull()
 })
+
+it('takes file changes per root, back-to-back ones at most once a second (issue #489)', async () => {
+  const { printer } = await load()
+  const changed = fake.handlers.get('notify_filelist_changed')!
+  const change = (root: string, source?: string) => changed([{ action: 'move_file', item: { root, path: 'a' }, ...(source ? { source_item: { root: source, path: 'b' } } : {}) }])
+  // The first change after a quiet second is taken at once, and only for its root.
+  change('config')
+  expect(printer.get().fileRevs).toEqual({ config: 1 })
+  for (let i = 0; i < 50; i++) change('gcodes')
+  change('timelapse', 'gcodes')
+  expect(printer.get().fileRevs).toEqual({ config: 1 })
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(printer.get().fileRevs).toEqual({ config: 1, gcodes: 1, timelapse: 1 })
+  await vi.advanceTimersByTimeAsync(5000)
+  changed([{}])
+  expect(printer.get().fileRevs.gcodes).toBe(2)
+})

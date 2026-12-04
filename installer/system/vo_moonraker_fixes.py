@@ -46,17 +46,53 @@
 # doesn't answer by then gets an error in the form QIDI's code returns for a
 # failed call. Its calls once Moonraker has started are left as they are.
 #
+# Moonraker builds server.files.list by walking the whole root on its event
+# loop, and answers each request with a walk of its own. A large G-code
+# library, or a USB drive mounted under gcodes/USB, makes one walk take
+# seconds, and clients that re-list on every file change (the touchscreen
+# app, browsers, phone apps) then keep Moonraker walking back to back: its
+# event loop stops for seconds at a time, the touchscreen shows no
+# temperatures, Klipper's ready state reaches Moonraker minutes late, and
+# requests time out (issue #489). Here the walk runs in a worker thread,
+# requests that arrive before a walk starts share it, and the next walk of
+# a root starts no sooner than FILE_LIST_GAP_FACTOR times the last one's
+# duration after it, at most FILE_LIST_GAP_MAX. Every request still gets a
+# list read after it arrived. A walk runs in a thread only when QIDI's code
+# for it uses nothing beyond what this fix was reviewed with.
+#
 # The .pth file imports this module in every Python started from Moonraker's
 # virtualenv, so importing it only registers import hooks for
-# moonraker.components.mqtt, moonraker.components.database, and
-# moonraker.components.dbus_manager, and the modules the fixes use are
-# imported when Moonraker loads those components.
+# moonraker.components.mqtt, moonraker.components.database,
+# moonraker.components.dbus_manager, and
+# moonraker.components.file_manager.file_manager, and the modules the fixes
+# use are imported when Moonraker loads those components.
 
 import sys
 
 MQTT_MODULE = "moonraker.components.mqtt"
 DATABASE_MODULE = "moonraker.components.database"
 DBUS_MODULE = "moonraker.components.dbus_manager"
+FILE_MANAGER_MODULE = "moonraker.components.file_manager.file_manager"
+FILE_LIST_GAP_FACTOR = 2.
+FILE_LIST_GAP_MAX = 15.
+# A walk at least this long is logged, at most once per FILE_LIST_LOG_EVERY.
+FILE_LIST_SLOW = 1.
+FILE_LIST_LOG_EVERY = 600.
+# Every name QIDI's walk (get_file_list and the methods it calls) uses in
+# the reviewed Moonraker. Code that uses another, such as the metadata
+# store, stays on the event loop.
+FILE_LIST_THREAD_NAMES = frozenset({
+    "Any", "Dict", "Exception", "List", "Path", "StrOrPath", "Union",
+    "VALID_GCODE_EXTS", "add", "append", "bool", "check_reserved_path",
+    "error", "exists", "expanduser", "file_paths", "full_access_roots",
+    "get", "get_path_info", "info", "is_file", "is_symlink", "isdir",
+    "isinstance", "items", "join", "len", "logging", "lower", "name", "os",
+    "parents", "parts", "path", "pathlib", "reserved_paths", "resolve",
+    "server", "sorted", "splitext", "st_dev", "st_ino", "st_mtime",
+    "st_size", "stat", "str", "update", "walk",
+})
+FILE_LIST_THREAD_METHODS = ("get_file_list", "get_path_info",
+                            "check_reserved_path")
 LAN_MODE = ("general", "lan_mode")
 MQTT_WARNING = "mqtt_disconnect_reson"
 LAN_MODE_SETTLE = 5.
@@ -443,6 +479,110 @@ def apply(module):
     return True
 
 
+def _walks_in_thread(component_class):
+    """Whether QIDI's walk uses only what this fix was reviewed with."""
+    for name in FILE_LIST_THREAD_METHODS:
+        code = getattr(vars(component_class).get(name), "__code__", None)
+        if code is None or not set(code.co_names) <= FILE_LIST_THREAD_NAMES:
+            return False
+    return True
+
+
+class _FileLists:
+    """One root's server.files.list walks: the walk waiting to start, which
+    every request that arrives before it starts shares, and when the last
+    one ended and how long it took."""
+
+    def __init__(self):
+        self.waiting = None
+        self.running = None
+        self.ended = 0.
+        self.took = 0.
+        self.logged = None
+
+
+async def _walk(component, root, lists, in_thread):
+    running = lists.running
+    if running is not None:
+        await asyncio.wait([running])
+    gap = min(FILE_LIST_GAP_MAX, FILE_LIST_GAP_FACTOR * lists.took)
+    delay = lists.ended + gap - time.monotonic()
+    if delay > 0:
+        await asyncio.sleep(delay)
+    # Requests from now on wait for the next walk, which reads after them.
+    this = lists.running = lists.waiting
+    lists.waiting = None
+    start = time.monotonic()
+    try:
+        if in_thread:
+            try:
+                return await component.event_loop.run_in_thread(
+                    component.get_file_list, root, True)
+            except RuntimeError:
+                # Moonraker added a reserved path while the walk read them,
+                # as it does when Klipper connects; walk again here.
+                pass
+        return component.get_file_list(root, list_format=True)
+    finally:
+        end = time.monotonic()
+        lists.took, lists.ended = end - start, end
+        if lists.running is this:
+            lists.running = None
+        if lists.took >= FILE_LIST_SLOW and (
+                lists.logged is None
+                or end - lists.logged >= FILE_LIST_LOG_EVERY):
+            lists.logged = end
+            logging.info("vo_moonraker_fixes: listing <%s> took %.1f s; the "
+                         "next waits %.1f s after it", root, lists.took,
+                         min(FILE_LIST_GAP_MAX,
+                             FILE_LIST_GAP_FACTOR * lists.took))
+
+
+def _file_list_shared(handler, in_thread):
+    async def _handle_filelist_request(self, web_request, *args, **kwargs):
+        root = web_request.get_str('root', "gcodes")
+        paths = getattr(self, "file_paths", None)
+        if not isinstance(paths, dict) or root not in paths \
+                or not callable(getattr(getattr(self, "event_loop", None),
+                                        "run_in_thread", None)):
+            return await handler(self, web_request, *args, **kwargs)
+        roots = self.__dict__.setdefault("_vo_file_lists", {})
+        lists = roots.setdefault(root, _FileLists())
+        if lists.waiting is None:
+            lists.waiting = asyncio.ensure_future(
+                _walk(self, root, lists, in_thread))
+        # A request that goes away leaves the walk to the others.
+        return await asyncio.shield(lists.waiting)
+    _handle_filelist_request._vo_file_list = handler
+    return _handle_filelist_request
+
+
+def apply_file_manager(module):
+    """Patch QIDI's moonraker.components.file_manager.file_manager after it
+    is imported."""
+    _imports()
+    component_class = getattr(module, "FileManager", None)
+    members = vars(component_class) \
+        if isinstance(component_class, type) else {}
+    handler = members.get("_handle_filelist_request")
+    if callable(getattr(handler, "_vo_file_list", None)):
+        return True
+    if not inspect.iscoroutinefunction(handler) \
+            or not callable(members.get("get_file_list")):
+        logging.info("vo_moonraker_fixes: file lists left as they are; "
+                     "Moonraker's file manager differs from the version "
+                     "this fix is for")
+        return False
+    in_thread = _walks_in_thread(component_class)
+    component_class._handle_filelist_request = \
+        _file_list_shared(handler, in_thread)
+    logging.info("vo_moonraker_fixes: file lists shared and spaced%s",
+                 ", walked off the event loop" if in_thread
+                 else "; walked on the event loop, as Moonraker's file "
+                 "manager differs from the version this fix is for")
+    return True
+
+
 class _Finder:
     """Patches one of QIDI's Moonraker modules once, when Moonraker imports
     it."""
@@ -482,7 +622,8 @@ def install():
                  if isinstance(finder, _Finder)}
     for module_name, patch in ((MQTT_MODULE, apply),
                                (DATABASE_MODULE, apply_database),
-                               (DBUS_MODULE, apply_dbus)):
+                               (DBUS_MODULE, apply_dbus),
+                               (FILE_MANAGER_MODULE, apply_file_manager)):
         if module_name not in installed:
             sys.meta_path.insert(0, _Finder(module_name, patch))
 

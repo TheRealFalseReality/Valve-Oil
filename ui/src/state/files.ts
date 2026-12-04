@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { afterKlipperAnswers, client, useConnected, usePrinter } from './printer'
+import { afterKlipperAnswers, client, useConnected, useFilesRev, usePrinter } from './printer'
 import { createStore, useStore } from '../lib/store'
 import { toast } from '../components/toast'
 import { baseName, extOf, isLocked, joinPath, parentOf, rootProps, type FsEntry } from '../components/files/fs'
@@ -93,7 +93,7 @@ export function fetchMeta(filename: string, force = false): Promise<FileMeta | n
 
 /** A file's metadata: undefined until Moonraker answers, null when it has none for the file (or no file is given). */
 export function useFileMeta(filename: string | null | undefined): FileMeta | null | undefined {
-  const filesRev = usePrinter((s) => s.filesRev)
+  const filesRev = useFilesRev()
   const open = useConnected()
   const [meta, setMeta] = useState<FileMeta | null | undefined>(filename ? metaCache.get(filename) : null)
   useEffect(() => {
@@ -157,7 +157,7 @@ export function resolveGcodesFile(name: string, filesRev = 0): Promise<string | 
  * relative already; for an absolute one, undefined while it's looked up, then the file or null when there's none.
  */
 export function useGcodesFile(name: string | null | undefined): string | null | undefined {
-  const filesRev = usePrinter((s) => s.filesRev)
+  const filesRev = useFilesRev()
   const open = useConnected()
   const absolute = !!name && name.startsWith('/')
   const [found, setFound] = useState<{ name: string; path: string | null } | null>(null)
@@ -183,12 +183,43 @@ export function thumbnailUrl(filename: string, meta: FileMeta | null | undefined
   return client.fileUrl('gcodes', joinPath(parentOf(filename), pick.relative_path))
 }
 
+// ---- shared list requests: Moonraker reads a whole root for server.files.list, which takes seconds with a large
+// library or a USB drive in gcodes, so the cards and screens that show the same list share one request (issue #489). ----
+
+type SharedCall = { rev: number; sent: boolean; result: Promise<unknown> }
+const sharedCalls = new Map<string, SharedCall>()
+
+/**
+ * `method` with `params`, one request at a time for every caller. A caller joins the request waiting to be sent, or
+ * the one under way when it was sent at `rev` or later; otherwise one request is sent once the one under way ends, for
+ * it and every caller after it.
+ */
+export function callShared<R>(method: string, params: Record<string, unknown>, rev: number): Promise<R> {
+  const key = `${method} ${JSON.stringify(params)}`
+  const current = sharedCalls.get(key)
+  if (current && (!current.sent || current.rev >= rev)) {
+    current.rev = Math.max(current.rev, rev)
+    return current.result as Promise<R>
+  }
+  const call: SharedCall = { rev, sent: false, result: Promise.resolve() }
+  const before = current ? current.result.catch(() => undefined) : Promise.resolve()
+  call.result = before.then(() => {
+    call.sent = true
+    return client.call<R>(method, params)
+  })
+  sharedCalls.set(key, call)
+  call.result.then(
+    () => sharedCalls.get(key) === call && sharedCalls.delete(key),
+    () => sharedCalls.get(key) === call && sharedCalls.delete(key),
+  )
+  return call.result as Promise<R>
+}
+
 /**
  * A Moonraker list, fetched while connected and enabled and again when `rev` moves; empty when the call fails. With
  * `afterKlipper`, the first fetch on a connection waits for Klipper's state, so Moonraker answers that first.
  */
-function useList<R, T>(method: string, params: Record<string, unknown>, rev: 'filesRev' | 'historyRev', enabled: boolean, pick: (r: R) => T[], afterKlipper = false) {
-  const n = usePrinter((s) => s[rev])
+function useList<R, T>(method: string, params: Record<string, unknown>, rev: number, enabled: boolean, pick: (r: R) => T[], afterKlipper = false) {
   const ready = useConnected()
   const [list, setList] = useState<T[] | null>(null)
   const key = JSON.stringify(params)
@@ -196,13 +227,13 @@ function useList<R, T>(method: string, params: Record<string, unknown>, rev: 'fi
     if (!ready || !enabled) return
     let live = true
     Promise.resolve(afterKlipper ? afterKlipperAnswers() : null)
-      .then(() => client.call<R>(method, params))
+      .then(() => callShared<R>(method, params, rev))
       .then((r) => live && setList(pick(r)))
       .catch(() => live && setList([]))
     return () => {
       live = false
     }
-  }, [method, key, n, ready, enabled])
+  }, [method, key, rev, ready, enabled])
   return list
 }
 
@@ -234,9 +265,9 @@ export function useWithoutDeleted<T extends { path: string; modified?: number }>
   return useMemo(() => (list && d.length ? list.filter((e) => !isDeleted(d, root, e)) : list), [list, d, root])
 }
 
-export const useFiles = () => useWithoutDeleted('gcodes', useList<FileEntry[], FileEntry>('server.files.list', { root: 'gcodes' }, 'filesRev', true, (f) => f.filter((x) => /\.(gcode|g|gco|gcode\.3mf)$/i.test(x.path) && !x.path.startsWith('.')), true))
+export const useFiles = () => useWithoutDeleted('gcodes', useList<FileEntry[], FileEntry>('server.files.list', { root: 'gcodes' }, useFilesRev(), true, (f) => f.filter((x) => /\.(gcode|g|gco|gcode\.3mf)$/i.test(x.path) && !x.path.startsWith('.')), true))
 
-export const useHistory = (limit = 200, enabled = true) => useList<{ jobs: HistoryJob[] }, HistoryJob>('server.history.list', { limit, order: 'desc' }, 'historyRev', enabled, (r) => r.jobs, true)
+export const useHistory = (limit = 200, enabled = true) => useList<{ jobs: HistoryJob[] }, HistoryJob>('server.history.list', { limit, order: 'desc' }, usePrinter((s) => s.historyRev), enabled, (r) => r.jobs, true)
 
 // ---------------------------------------------------------------------------------------------------------------
 // Any root: directories, file operations, uploads, and downloads, for the file browser and the editor. Paths are
@@ -252,7 +283,7 @@ const rooted = (root: string, path: string) => joinPath(root, path)
 
 /** One folder of a root, with G-code metadata inline; reloads when Moonraker reports a file change. */
 export function useDirectory(root: string, path: string) {
-  const rev = usePrinter((s) => s.filesRev)
+  const rev = useFilesRev(root)
   const ready = useConnected()
   const [state, setState] = useState<{ key: string; dir: Directory | null; error: string | null }>({ key: '', dir: null, error: null })
   const key = `${root}/${path}`
@@ -284,7 +315,7 @@ export function useDirectory(root: string, path: string) {
 }
 
 /** Every file in a root (server.files.list), for searching across folders. */
-export const useRootFiles = (root: string, enabled = true) => useWithoutDeleted(root, useList<FileEntry[], FileEntry>('server.files.list', { root }, 'filesRev', enabled, (f) => f))
+export const useRootFiles = (root: string, enabled = true) => useWithoutDeleted(root, useList<FileEntry[], FileEntry>('server.files.list', { root }, useFilesRev(root), enabled, (f) => f))
 
 /** Refuses writes over files Valve Oil UI must leave alone (config/fluidd.cfg). */
 function guard(root: string, path: string) {

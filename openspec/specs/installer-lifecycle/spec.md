@@ -103,6 +103,13 @@ Install, reinstall, restore, and uninstall SHALL execute as serialized, idle-pri
 - **AND** commands inside a print that has started, including resumes, are not held up
 - **AND** an update check fetches the latest release before it takes the lock, so the network wait does not stop a start, and on a printer not enrolled in automatic updates it holds the lock only shared
 
+#### Scenario: Nothing Valve Oil runs ends a print
+- **WHEN** the installer, an update check, a board firmware operation, or a Valve Oil service is about to stop or restart Klipper, Moonraker, or QIDI's touchscreen app, send a firmware restart, or reboot the host
+- **THEN** it asks Klipper right then, whatever it checked earlier in the run, and leaves the action undone while a print is running, paused, or starting, or while a Klipper that took the request doesn't answer
+- **AND** a Klipper that isn't running or isn't ready counts as no print
+- **AND** a run reports what it left undone; a Klipper restart it leaves undone stays pending for a later run, and a reboot waits for a later check
+- **AND** `scripts/check_print_disruption.py` fails on any such command in the installer or Valve Oil's services built without that check before it
+
 #### Scenario: A competing update cannot replace active progress
 - **WHEN** Update now races another installer or automatic update for the installer lock
 - **THEN** only the lock owner creates or finishes its update run and clears its pending release
@@ -1030,6 +1037,7 @@ Normal install and update SHALL install the package's Klipper tree (`klipper/`, 
 - **WHEN** the operator chooses QIDI's or Valve Oil's Klipper in Valve Oil UI or with `VO_KLIPPER USE=`
 - **THEN** the status service writes the choice and restarts Klipper through Moonraker
 - **AND** it refuses while a print is running or paused, or while an installer run is in progress, and refuses Valve Oil's Klipper while it isn't available or a QIDI firmware update is pending
+- **AND** a print that starts between the switch and its restart leaves Klipper running, with the choice saved, and the status says to restart Klipper once no print is running
 
 #### Scenario: Uninstall returns to QIDI's Klipper
 - **WHEN** uninstall runs
@@ -1672,3 +1680,39 @@ Every install, update, and uninstall run SHALL write a log of what it detected, 
 #### Scenario: Run fails
 - **WHEN** an install started over SSH or from a USB drive fails
 - **THEN** the failure message names the log, and the log holds the failed step and its error
+
+### Requirement: Configure Spoolman from Valve Oil
+Valve Oil SHALL let an operator configure an existing Spoolman server in Settings → Add-ons without installing Spoolman. It SHALL accept HTTP and HTTPS base URLs, including a reverse-proxy path prefix, without embedded credentials, query, or fragment.
+
+#### Scenario: An idle printer applies a reachable address
+- **WHEN** an operator saves a new, reachable address while the printer is idle
+- **THEN** Valve Oil changes only the `[spoolman]` server setting in Moonraker's configuration and requests a Moonraker restart
+- **AND** existing spool assignments and unrelated settings are preserved
+
+#### Scenario: A save cannot safely proceed
+- **WHEN** the address is invalid or unreachable, the saved address no longer matches the operator's copy, or the printer is printing, paused, or its state cannot be verified
+- **THEN** Valve Oil reports the problem without writing the configuration or restarting Moonraker
+
+#### Scenario: HTTPS identity cannot be verified
+- **WHEN** the HTTPS server presents an untrusted certificate or one that does not match the hostname
+- **THEN** Valve Oil rejects the address without writing the configuration or downgrading to HTTP
+
+#### Scenario: The HTTP API is reachable but the connection is not ready
+- **WHEN** the Spoolman HTTP API responds but Moonraker has not connected to its WebSocket
+- **THEN** Valve Oil does not show Spoolman as connected until Moonraker reports it connected
+
+#### Scenario: Moonraker does not restart
+- **WHEN** Moonraker refuses the restart, or keeps answering with the previous address for the whole bounded wait
+- **THEN** Valve Oil reports that the change was not applied and restores the previous file if no other process has changed it in the meantime
+
+#### Scenario: Moonraker restarts slowly
+- **WHEN** Moonraker stops answering after the restart request and has not reported the new address by the end of the bounded wait
+- **THEN** Valve Oil keeps the new file, since Moonraker may already have read it, and reports that the address is saved but not yet confirmed
+
+#### Scenario: A saved address was written by hand
+- **WHEN** Moonraker's `[spoolman]` server is an address Valve Oil would not accept as new input, such as one with credentials
+- **THEN** Valve Oil shows it as written and lets the operator replace it
+
+#### Scenario: The save takes longer than the page waits
+- **WHEN** the printer checks Spoolman and waits for Moonraker
+- **THEN** a name lookup is limited on its own, the check runs before Valve Oil takes the locks that keep prints from starting, and the service answers before Valve Oil UI stops waiting

@@ -9,7 +9,8 @@ from dataclasses import replace
 
 from . import earlier_names
 from .addons_cli import maybe_update_installed_addons
-from . import boot_logo, boot_path, errors, klipper_cfg, klipper_tree, messages, patches, progress, safety, update_window
+from . import (boot_logo, boot_path, errors, klipper_cfg, klipper_tree, messages, patches, printer_disruption, progress,
+               safety, update_window)
 from .auto_update import (
     LOCK_HELD_ENV,
     adopt_legacy_enrollment,
@@ -46,6 +47,7 @@ from .compatibility import (
 from .config_transaction import FileChangePlan, apply_file_change_plan
 from .errors import (
     HaltedKlipperDidNotStartError,
+    InstallerError,
     KlipperNotReadyError,
     NewInstallKlipperNotReadyError,
     PreviousPackageValidationError,
@@ -90,7 +92,6 @@ from .source_patches import (
 )
 from .process_restart import (
     ProcessRestartError,
-    firmware_restart_url,
     read_printer_info,
     request_klipper_restart,
     restart_entries,
@@ -402,10 +403,11 @@ def run_install(
         )
     finally:
         if held and klipper_tree.release_hold(paths.printer_data_root):
-            # The next start is Valve Oil's Klipper again, with what this run installed.
+            # The next start is Valve Oil's Klipper again, with what this run installed. Never during a print: the
+            # next start, whenever it comes, still picks Valve Oil's Klipper.
             try:
                 request_klipper_restart(paths, urlopen=urlopen)
-            except ProcessRestartError:
+            except InstallerError:
                 pass
     return result
 
@@ -454,7 +456,7 @@ def _hold_valve_oil_klipper(*, paths, reporter, urlopen, sleep=time.sleep, attem
 
 
 def _request_firmware_restart(paths, *, urlopen) -> None:
-    request = urllib.request.Request(firmware_restart_url(paths.moonraker_url), data=b"", method="POST")
+    request = urllib.request.Request(printer_disruption.firmware_restart_url(paths), data=b"", method="POST")
     try:
         with urlopen(request, timeout=10) as response:
             response.read()
@@ -770,7 +772,7 @@ def _execute_install(
                 # The failed process loaded the files that were just put back; start one with the files on disk.
                 try:
                     request_klipper_restart(paths, urlopen=urlopen)
-                except ProcessRestartError:
+                except InstallerError:
                     pass
         else:
             # Once the state is committed, Valve Oil's files stay installed: the system changes and boot logo that

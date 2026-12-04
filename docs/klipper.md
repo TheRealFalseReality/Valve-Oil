@@ -10,6 +10,7 @@ An install or update chooses Valve Oil's Klipper when it installs it and no Klip
 
 - Klipper's main loop does about half the work while printing, because v0.14 generates motor steps on separate threads. Klipper as a whole uses more processor time than before, spread over more cores.
 - Motion is the same as with QIDI's Klipper to within a few microsteps, Z moves are identical, and the QIDI Box, load cell, closed-loop motors, lights and 3MF printing work as they do with QIDI's Klipper.
+- Klipper sends the boards motor steps 1.95 to 2.2 seconds ahead of when they run, and plans moves up to 2.5 seconds ahead, as QIDI's Klipper keeps 2 to 3 seconds. Upstream Klipper v0.14 sends steps only 0.45 to 0.7 seconds ahead. QIDI's mainboards run steps that arrive late all at once instead of stopping, so on the Max 4 a hold-up of Klipper's main loop longer than the steps already sent made the X and Y motors slip ([issue #454](https://github.com/thelegendtubaguy/valve-oil/issues/454), [issue #469](https://github.com/thelegendtubaguy/valve-oil/issues/469)). A pause, a cancel, or a speed or flow change takes effect after the moves already planned, up to 2.5 seconds of them, as with QIDI's Klipper.
 - Upstream fixes and features since QIDI's August 2024 Klipper come with it, among them input shaper calibration that sweeps as it shakes.
 - `PROBE` reports `Result: at X,Y estimate contact at z=…` instead of `Result is z=…`, and `PROBE` and `PROBE_ACCURACY` give the height where the nozzle touches the bed, so their values read higher by the probe's `z_offset` (0.05 mm on the Max 4, 0.075 mm on the Plus 5, 0.11 mm on the Smart 5). Range and standard deviation are the same. Bed meshes, Z offsets and homing don't change.
 - `BED_MESH_CALIBRATE` writes its table of probe points to `klippy.log` instead of the console.
@@ -38,7 +39,7 @@ In the [Valve Oil UI](valve-oil-ui.md), open **Settings**, then **Klipper**, and
 - `VO_KLIPPER USE=VALVE_OIL` switches to Valve Oil's Klipper.
 - `VO_KLIPPER USE=QIDI` switches back to QIDI's.
 
-Switching restarts Klipper, as `FIRMWARE_RESTART` does. It isn't possible during a print, or while Valve Oil is installing or updating. Your settings, saved variables, bed meshes and macros are shared by both, so nothing needs setting up again.
+Switching restarts Klipper, as `FIRMWARE_RESTART` does. It isn't possible during a print, or while Valve Oil is installing or updating. If a print starts in the second between switching and the restart, Klipper isn't restarted, and Valve Oil UI says to restart Klipper once no print is running. Your settings, saved variables, bed meshes and macros are shared by both, so nothing needs setting up again.
 
 ## If it doesn't start
 
