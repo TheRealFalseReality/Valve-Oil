@@ -196,7 +196,7 @@ export function JobCard() {
             <Stat label={t('home.job.done_at')} value={fmtEta(remaining)} />
             <Stat label={t('home.job.elapsed')} value={fmtDuration(job.totalDuration)} />
           </div>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="flex flex-wrap gap-2 [&>button]:flex-auto">
             {resuming ? (
               <button className="btn btn-primary btn-lg px-2!" disabled>
                 <Loader2 size={14} className="spin" /> {t('home.job.resuming_button')}
