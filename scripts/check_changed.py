@@ -82,7 +82,7 @@ CHECKS = (
 RUN_ALL = ("scripts/check_changed.py", ".github/workflows/check-changed.yml")
 
 # Paths that need nothing beyond the checks every change runs.
-UNCHECKED = (".github/", ".pi/", "kernel/", ".gitignore", ".gitattributes",
+UNCHECKED = (".agents/", ".claude/skills", ".github/", "kernel/", ".gitignore", ".gitattributes",
              # Checks every change runs, and tools run by hand or by a workflow of their own.
              "scripts/check_changed.py", "scripts/check_identifiers.py", "scripts/build_rescue_kit.py",
              "scripts/support_bundle_reminder.py", "scripts/build_copy_dry_run.sh",
