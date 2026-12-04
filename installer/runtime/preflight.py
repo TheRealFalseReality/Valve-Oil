@@ -80,12 +80,11 @@ def run_install_config_preflight(
     )
     patch_entries = _install_patch_entries(manifest, detected_firmware)
     unique_patch_targets = _count_unique_patch_targets(patch_entries)
-    preflight = manifest.preflight_for_firmware(detected_firmware)
     if reporter is not None:
         reporter.emit_install_preflight_counters(
-            files=(len(preflight.required_files), len(preflight.required_files)),
-            sections=(len(preflight.required_sections), len(preflight.required_sections)),
-            lines=(len(preflight.required_lines), len(preflight.required_lines)),
+            files=(len(manifest.preflight.required_files), len(manifest.preflight.required_files)),
+            sections=(len(manifest.preflight.required_sections), len(manifest.preflight.required_sections)),
+            lines=(len(manifest.preflight.required_lines), len(manifest.preflight.required_lines)),
             patch_targets=(unique_patch_targets, unique_patch_targets),
         )
         reporter.debug(
@@ -107,19 +106,18 @@ def build_install_preflight_report(
     detected_firmware: str | None = None,
     prior_state: InstalledState | None = None,
 ) -> PreflightReport:
-    preflight = manifest.preflight_for_firmware(detected_firmware)
     missing_files = [
         rel_path
-        for rel_path in preflight.required_files
+        for rel_path in manifest.preflight.required_files
         if not (paths.printer_data_root / rel_path).exists()
     ]
     missing_sections = []
-    for spec in preflight.required_sections:
+    for spec in manifest.preflight.required_sections:
         path = paths.printer_data_root / spec.file
         if not path.exists() or not klipper_cfg.has_section(klipper_cfg.read_text(path), spec.section):
             missing_sections.append(spec)
     missing_lines = []
-    for spec in preflight.required_lines:
+    for spec in manifest.preflight.required_lines:
         path = paths.printer_data_root / spec.file
         if not path.exists() or not has_active_line(klipper_cfg.read_text(path), spec.line):
             missing_lines.append(spec)
@@ -249,7 +247,7 @@ def estimate_install_free_bytes(
     )
     patch_writes = sum(
         safety.file_size(paths.printer_data_root / patch.file)
-        for patch in manifest.all_patch_entries()
+        for patch in (*manifest.patches.set_options, *manifest.patches.delete_sections)
     )
     source_writes = sum(
         max(
@@ -311,7 +309,7 @@ def _install_rollup_paths(*, paths: RuntimePaths, manifest: Manifest) -> set[Pat
     rollup.update(paths.managed_klipper_root / patch.destination for patch in manifest.install.source_patches)
     rollup.update(
         paths.printer_data_root / patch.file
-        for patch in manifest.all_patch_entries()
+        for patch in (*manifest.patches.set_options, *manifest.patches.delete_sections)
     )
     managed_tree_root = paths.printer_data_root / manifest.managed_tree.destination
     if managed_tree_root.exists():

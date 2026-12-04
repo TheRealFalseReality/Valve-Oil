@@ -253,10 +253,6 @@ class PrinterSpec:
     # "official" or "community": releases may ship without being tested on a community printer; the installer
     # says so and the README lists it apart (docs/community-printers.md).
     support: str = "official"
-    # A different stock file layout can supply a complete replacement for the shared preflight checks.
-    preflight: PreflightSpec | None = None
-    # Complete patch set for this printer; physical targets are recorded unchanged in the state ledger.
-    patches: PatchSetSpec | None = None
 
     @property
     def community_supported(self) -> bool:
@@ -543,26 +539,6 @@ class Manifest:
             if firmware_version in printer.firmware:
                 return printer
         return None
-
-    def all_patch_entries(self) -> tuple[PatchSpec | SectionPatchSpec, ...]:
-        patch_sets = (self.patches, *(printer.patches for printer in self.printers
-                                     if printer.patches is not None))
-        return tuple(patch for patch_set in patch_sets
-                     for patch in (*patch_set.set_options, *patch_set.delete_sections))
-
-    def patches_for_firmware(self, firmware_version: str) -> PatchSetSpec:
-        printer = self.printer_for_firmware(firmware_version)
-        if printer is None:
-            raise ValueError(f"No printer supports firmware {firmware_version}.")
-        return printer.patches if printer.patches is not None else self.patches
-
-    def preflight_for_firmware(self, firmware_version: str | None) -> PreflightSpec:
-        if firmware_version is None:
-            return self.preflight
-        printer = self.printer_for_firmware(firmware_version)
-        if printer is None:
-            raise ValueError(f"No printer supports firmware {firmware_version}.")
-        return printer.preflight if printer.preflight is not None else self.preflight
 
     def printer_for_soc_file(self, soc_file: str) -> PrinterSpec | None:
         return next((printer for printer in self.printers if soc_file.startswith(printer.soc_file_prefix)), None)

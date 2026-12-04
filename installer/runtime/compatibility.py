@@ -90,7 +90,7 @@ def validate_manifest_compatibility(
     }
     manifest_targets = {
         patch.target_tuple
-        for patch in manifest.all_patch_entries()
+        for patch in (*manifest.patches.set_options, *manifest.patches.delete_sections)
     }
     missing_targets = manifest_targets - allowed_targets
     if missing_targets:
