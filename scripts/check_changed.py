@@ -74,7 +74,7 @@ CHECKS = (
                  "scripts/smoke_test_installer_bundle.py", "scripts/usb_drive_image.py",
                  "scripts/render_touchscreen_images.py", "scripts/fonts/", "scripts/thr_bootloaders.py",
                  "scripts/klipper_debug_read.py", "scripts/build_kernel_modules.py", "scripts/build_klipper_chelper.py",
-                 "scripts/lock_addon.py"),
+                 "scripts/lock_addon.py", "scripts/vo_cache.py"),
           needs=("node", "bundle"), lane="ui"),
     Check("ui", ("sh", "-c", "npm ci && npm run typecheck && npm test && npm run build"), cwd="ui",
           paths=("ui/",), needs=("node",), lane="ui"),  # npm ci in ui/, as the bundle build does
@@ -82,7 +82,7 @@ CHECKS = (
     Check("firmware", (FIRMWARE_PY, "scripts/check_firmware.py"),
           paths=("firmware/", "scripts/build_*_firmware.py", "scripts/check_*_firmware.py",
                  "scripts/flash_*_firmware.py", "scripts/check_thr_flashing.py", "scripts/thr_bootloaders.py",
-                 "scripts/generate_box_firmware_manifest.py", "scripts/check_firmware.py"),
+                 "scripts/generate_box_firmware_manifest.py", "scripts/check_firmware.py", "scripts/vo_cache.py"),
           needs=("firmware",)),
 )
 

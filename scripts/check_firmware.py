@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Build Valve Oil's board firmware from QIDI's pinned Max 4 release and check it, without a printer.
 
-Downloads the release the THR manifest pins (kept in build/ between runs), builds the THR package, checks it and
-its transfer safety, checks the Box and mainboard patches against the stock images the release holds, and builds
-the THR package again to check the build is reproducible. Needs firmware/check-requirements.txt.
+Downloads the release the THR manifest pins, kept between runs in the cache scripts/vo_cache.py names, builds the
+THR package, checks it and its transfer safety, checks the Box and mainboard patches against the stock images the
+release holds, and builds the THR package again to check the build is reproducible. Needs firmware/check-
+requirements.txt.
 """
 from __future__ import annotations
 
@@ -18,9 +19,13 @@ import zipfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.vo_cache import cache_dir  # noqa: E402
+
 BUILD = REPO_ROOT / "build"
 THR_MANIFEST = REPO_ROOT / "firmware/max4-thr-valve-oil-v1.json"
-STOCK = BUILD / "stock-max4.zip"
+CACHE = cache_dir("qidi")
 PATCHED = REPO_ROOT / "dist/max4-thr-valve-oil-v1"
 REPEAT = BUILD / "thr-repeat"
 
@@ -33,18 +38,19 @@ def run(*args: str | Path) -> None:
 def stock_archive(manifest: dict) -> Path:
     pinned = manifest["stock_archive"]
     digest = pinned.get("sha256")
-    if STOCK.exists() and (not digest or hashlib.sha256(STOCK.read_bytes()).hexdigest() == digest):
-        return STOCK
-    BUILD.mkdir(exist_ok=True)
-    print(f"Downloading {pinned['url']}", flush=True)
-    partial = STOCK.with_suffix(".part")
+    stock = CACHE / f"{digest or 'unpinned'}-{pinned['filename']}"
+    if stock.exists() and (not digest or hashlib.sha256(stock.read_bytes()).hexdigest() == digest):
+        return stock
+    CACHE.mkdir(parents=True, exist_ok=True)
+    print(f"Downloading {pinned['url']} to {CACHE}", flush=True)
+    partial = stock.with_name(stock.name + ".part")
     with urllib.request.urlopen(pinned["url"]) as response, partial.open("wb") as out:
         shutil.copyfileobj(response, out)
     if digest and hashlib.sha256(partial.read_bytes()).hexdigest() != digest:
         partial.unlink()
         raise SystemExit(f"{pinned['url']} doesn't match the sha256 {THR_MANIFEST.name} pins")
-    partial.replace(STOCK)
-    return STOCK
+    partial.replace(stock)
+    return stock
 
 
 def same_tree(left: Path, right: Path) -> bool:
@@ -65,6 +71,7 @@ def main() -> int:
                          "(firmware/README.md), or run with .venv-thr/bin/python.")
     manifest = json.loads(THR_MANIFEST.read_text())
     archive = stock_archive(manifest)
+    BUILD.mkdir(exist_ok=True)
     for folder in (PATCHED, REPEAT):
         shutil.rmtree(folder, ignore_errors=True)
 

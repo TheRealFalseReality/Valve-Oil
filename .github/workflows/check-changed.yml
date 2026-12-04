@@ -66,13 +66,13 @@ jobs:
         name: Restore QIDI's pinned release
         uses: actions/cache@v4
         with:
-          path: build/stock-max4.zip
+          path: ~/.cache/valve-oil/qidi
           key: stock-max4-${{ hashFiles('firmware/max4-thr-valve-oil-v1.json') }}
       - if: steps.plan.outputs.bundle == 'true'
         name: Restore download cache
         uses: actions/cache@v4
         with:
-          path: build/downloads
+          path: ~/.cache/valve-oil/downloads
           key: installer-downloads-${{ hashFiles('installer/package.yaml') }}
           restore-keys: installer-downloads-
       - name: Install test requirements
