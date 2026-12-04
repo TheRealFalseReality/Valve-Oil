@@ -58,7 +58,7 @@ jobs:
           cache-dependency-path: ui/package-lock.json
       - if: steps.plan.outputs.openspec == 'true'
         name: Install OpenSpec
-        run: npm install --global @fission-ai/openspec@2.1.1
+        run: npm install --global @fission-ai/openspec@2.3.0
       - if: steps.plan.outputs.firmware == 'true'
         name: Install firmware checking dependencies
         run: python3 -m pip install -r firmware/check-requirements.txt

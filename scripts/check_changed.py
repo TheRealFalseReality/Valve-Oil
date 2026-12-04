@@ -4,6 +4,9 @@
 Each changed path picks the checks in CHECKS whose paths match it. A path that no check covers fails the run:
 add it to a check's paths, or to UNCHECKED when nothing beyond the checks every change runs applies to it.
 `--all` runs every check, and `--plan` lists what would run and why without running it.
+
+Checks run in parallel, except those sharing a lane, and each check's output prints when it ends. `--jobs 1` runs
+them one at a time with their output as it happens.
 """
 from __future__ import annotations
 
@@ -13,6 +16,7 @@ import os
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,6 +26,9 @@ sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from build_installer_bundle import ALLOWED_DIRECTORIES, ALLOWED_FILES  # noqa: E402
 
 PY = sys.executable
+# The firmware checks need firmware/check-requirements.txt, which firmware/README.md installs into .venv-thr.
+FIRMWARE_VENV_PY = REPO_ROOT / ".venv-thr/bin/python"
+FIRMWARE_PY = str(FIRMWARE_VENV_PY) if FIRMWARE_VENV_PY.exists() else PY
 # What the release bundle is built from (check_installer_known_versions.py's BUNDLE_SOURCES).
 BUNDLE_SOURCES = (*ALLOWED_FILES, *(f"{directory}/" for directory in ALLOWED_DIRECTORIES), "ui/")
 
@@ -34,6 +41,7 @@ class Check:
     always: bool = False
     needs: tuple[str, ...] = ()  # toolchains CI sets up first: node, openspec, firmware, bundle
     cwd: str = "."
+    lane: str = ""  # checks in the same lane run one after another; each other check runs alongside them
 
 
 CHECKS = (
@@ -67,11 +75,11 @@ CHECKS = (
                  "scripts/render_touchscreen_images.py", "scripts/fonts/", "scripts/thr_bootloaders.py",
                  "scripts/klipper_debug_read.py", "scripts/build_kernel_modules.py", "scripts/build_klipper_chelper.py",
                  "scripts/lock_addon.py"),
-          needs=("node", "bundle")),
+          needs=("node", "bundle"), lane="ui"),
     Check("ui", ("sh", "-c", "npm ci && npm run typecheck && npm test && npm run build"), cwd="ui",
-          paths=("ui/",), needs=("node",)),
+          paths=("ui/",), needs=("node",), lane="ui"),  # npm ci in ui/, as the bundle build does
     Check("openspec", ("openspec", "validate", "--all", "--strict"), paths=("openspec/",), needs=("openspec",)),
-    Check("firmware", (PY, "scripts/check_firmware.py"),
+    Check("firmware", (FIRMWARE_PY, "scripts/check_firmware.py"),
           paths=("firmware/", "scripts/build_*_firmware.py", "scripts/check_*_firmware.py",
                  "scripts/flash_*_firmware.py", "scripts/check_thr_flashing.py", "scripts/thr_bootloaders.py",
                  "scripts/generate_box_firmware_manifest.py", "scripts/check_firmware.py"),
@@ -127,11 +135,59 @@ def plan(paths: list[str], run_all: bool) -> tuple[dict[str, list[str]], list[st
     return ordered, uncovered
 
 
+def run_check(check: Check, capture: bool) -> tuple[int, str, float]:
+    started = time.monotonic()
+    result = subprocess.run(check.command, cwd=REPO_ROOT / check.cwd, check=False, text=True,
+                            stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE if capture else None,
+                            stderr=subprocess.STDOUT if capture else None)
+    return result.returncode, result.stdout or "", time.monotonic() - started
+
+
+def run_lane(checks: list[Check], capture: bool) -> list[tuple[Check, int, str, float]]:
+    return [(check, *run_check(check, capture)) for check in checks]
+
+
+def report(check: Check, returncode: int, output: str, took: float) -> None:
+    grouped = "GITHUB_ACTIONS" in os.environ
+    print(f"\n::group::{check.name}" if grouped else f"\n== {check.name}", flush=True)
+    if output:
+        print(output, end="" if output.endswith("\n") else "\n", flush=True)
+    if grouped:
+        print("::endgroup::")
+    print(f"{check.name}: {'passed' if returncode == 0 else 'FAILED'} in {took:.0f} s", flush=True)
+
+
+def run_checks(checks: list[Check], jobs: int) -> list[str]:
+    """Run the checks, lanes in parallel, and return the names of those that failed."""
+    if jobs <= 1:
+        results = []
+        for check in checks:
+            print(f"\n== {check.name}", flush=True)
+            returncode, _, took = run_check(check, capture=False)
+            print(f"{check.name}: {'passed' if returncode == 0 else 'FAILED'} in {took:.0f} s", flush=True)
+            results.append((check, returncode))
+        return [check.name for check, returncode in results if returncode]
+    lanes: dict[str, list[Check]] = {}
+    for check in checks:
+        lanes.setdefault(check.lane or check.name, []).append(check)
+    print(f"\nRunning {', '.join(check.name for check in checks)}", flush=True)
+    returncodes = {}
+    with ThreadPoolExecutor(max_workers=min(jobs, len(lanes))) as pool:
+        for future in as_completed([pool.submit(run_lane, lane, True) for lane in lanes.values()]):
+            for check, returncode, output, took in future.result():
+                report(check, returncode, output, took)
+                returncodes[check.name] = returncode
+    return [check.name for check in checks if returncodes[check.name]]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--base", default="origin/dev", help="compare with this commit (default: origin/dev)")
     parser.add_argument("--all", action="store_true", help="run every check")
     parser.add_argument("--plan", action="store_true", help="list the checks and why, without running them")
+    parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1,
+                        help="lanes of checks to run at once (default: one per CPU); 1 shows output as it happens")
     parser.add_argument("--github-output", metavar="FILE",
                         help="with --plan, write the toolchains the checks need (node=true, ...) to FILE")
     args = parser.parse_args(argv)
@@ -157,18 +213,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.plan:
         return 1 if uncovered else 0
 
-    failed = []
-    for name in chosen:
-        check = by_name[name]
-        print(f"\n::group::{name}" if "GITHUB_ACTIONS" in os.environ else f"\n== {name}", flush=True)
-        started = time.monotonic()
-        result = subprocess.run(check.command, cwd=REPO_ROOT / check.cwd, check=False)
-        took = time.monotonic() - started
-        if "GITHUB_ACTIONS" in os.environ:
-            print("::endgroup::")
-        print(f"{name}: {'passed' if result.returncode == 0 else 'FAILED'} in {took:.0f} s", flush=True)
-        if result.returncode:
-            failed.append(name)
+    failed = run_checks([by_name[name] for name in chosen], args.jobs)
     if failed or uncovered:
         if failed:
             print(f"\nFailed: {', '.join(failed)}", file=sys.stderr)

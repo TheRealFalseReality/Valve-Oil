@@ -56,6 +56,13 @@ def same_tree(left: Path, right: Path) -> bool:
 
 
 def main() -> int:
+    # Fail before the download and build rather than after them.
+    try:
+        import capstone  # noqa: F401
+        import unicorn  # noqa: F401
+    except ImportError as error:
+        raise SystemExit(f"Missing checking dependency: {error}. Install firmware/check-requirements.txt "
+                         "(firmware/README.md), or run with .venv-thr/bin/python.")
     manifest = json.loads(THR_MANIFEST.read_text())
     archive = stock_archive(manifest)
     for folder in (PATCHED, REPEAT):
