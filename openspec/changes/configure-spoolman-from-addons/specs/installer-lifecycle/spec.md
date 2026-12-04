@@ -20,6 +20,18 @@ Valve Oil SHALL let an operator configure an existing Spoolman server in Setting
 - **WHEN** the Spoolman HTTP API responds but Moonraker has not connected to its WebSocket
 - **THEN** Valve Oil does not show Spoolman as connected until Moonraker reports it connected
 
-#### Scenario: Moonraker does not load the new setting
-- **WHEN** Moonraker does not confirm the new address after a bounded wait
+#### Scenario: Moonraker does not restart
+- **WHEN** Moonraker refuses the restart, or keeps answering with the previous address for the whole bounded wait
 - **THEN** Valve Oil reports that the change was not applied and restores the previous file if no other process has changed it in the meantime
+
+#### Scenario: Moonraker restarts slowly
+- **WHEN** Moonraker stops answering after the restart request and has not reported the new address by the end of the bounded wait
+- **THEN** Valve Oil keeps the new file, since Moonraker may already have read it, and reports that the address is saved but not yet confirmed
+
+#### Scenario: A saved address was written by hand
+- **WHEN** Moonraker's `[spoolman]` server is an address Valve Oil would not accept as new input, such as one with credentials
+- **THEN** Valve Oil shows it as written and lets the operator replace it
+
+#### Scenario: The save takes longer than the page waits
+- **WHEN** the printer checks Spoolman and waits for Moonraker
+- **THEN** a name lookup is limited on its own, the check runs before Valve Oil takes the locks that keep prints from starting, and the service answers before Valve Oil UI stops waiting

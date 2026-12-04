@@ -7,11 +7,11 @@
 ## Setting it up
 
 1. Run Spoolman on a computer the printer can reach. For live browser updates, allow the addresses you open Valve Oil or Fluidd at in Spoolman's `SPOOLMAN_CORS_ORIGIN`, separated by commas. Filament use is recorded even without this browser setting.
-2. In Valve Oil, open **Settings → Add-ons → Spoolman**. With the printer idle, enter the Spoolman address (for example `http://spoolman.local:7912`) and choose **Save and connect**. The printer checks the address before saving and restarts Moonraker. Once it connects, use the Spoolman card on Home to assign your spools.
+2. In Valve Oil, open **Settings → Add-ons → Spoolman**. With the printer idle, enter the Spoolman address (for example `http://spoolman.local:7912`) and choose **Save and connect**. The printer checks the address before saving and restarts Moonraker. Once it connects, use the Spoolman card on Home to assign your spools. If Moonraker doesn't restart, the address you had is put back. If Moonraker restarts but takes longer than 30 seconds to come back, the new address stays saved and applies once it's back.
 
 For `https://`, use the hostname on a certificate the printer trusts. If Spoolman is behind a reverse proxy, include its path prefix if it has one (for example `https://print.example.com/spoolman`). The proxy must also allow WebSocket upgrades to `/api/v1/spool` under that prefix. Otherwise the address can be saved but Spoolman will stay disconnected.
 
-If you change to a different Spoolman inventory, check the slot assignments before printing: existing spool IDs are kept.
+If you change to a different Spoolman inventory, check the slot assignments before printing. Existing spool IDs are kept.
 
 **Fluidd-only setup:** open **Configuration**, edit `moonraker.conf`, and add:
 ```ini

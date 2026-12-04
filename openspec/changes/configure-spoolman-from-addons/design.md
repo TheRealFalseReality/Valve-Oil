@@ -17,7 +17,8 @@ Valve Oil already maps spools to slots. Moonraker owns the transport to Spoolman
 ## Risks / Trade-offs
 
 - An HTTP check can pass while a reverse proxy rejects WebSocket upgrades. Keep the saved address visible and report it as disconnected until Moonraker reports success.
-- A restart request can close before acknowledging. Wait for effective config read-back before deciding whether to restore the file, and do not overwrite concurrent edits during restoration.
+- A restart request can close before acknowledging. Wait for effective config read-back before deciding whether to restore the file, and do not overwrite concurrent edits during restoration. Moonraker restarts inside its own process, so the only sign it restarted is that it stops answering. Restore the file only when Moonraker refused the restart or answered with the previous address for the whole wait. Once it has stopped answering, it may already have read the new file, so keep it.
+- A name lookup isn't covered by socket timeouts and can take 5 s per nameserver. Limit it on its own, probe before taking the locks that keep prints from starting, and keep the whole save under the page's wait.
 - A valid URL can point at a different inventory. Keep spool IDs intact and tell operators to check their assignments when switching inventories.
 
 ## Migration Plan
