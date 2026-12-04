@@ -3,7 +3,8 @@
 
 Each changed path picks the checks in CHECKS whose paths match it. A path that no check covers fails the run:
 add it to a check's paths, or to UNCHECKED when nothing beyond the checks every change runs applies to it.
-`--all` runs every check, and `--plan` lists what would run and why without running it.
+`--all` runs every check, and `--plan` lists what would run and why without running it. `--only` and `--skip` narrow
+the chosen checks, so CI can run a slow one on a runner of its own; only a run without `--only` fails on uncovered paths.
 
 Checks run in parallel, except those sharing a lane, and each check's output prints when it ends. `--jobs 1` runs
 them one at a time with their output as it happens.
@@ -187,14 +188,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--plan", action="store_true", help="list the checks and why, without running them")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1,
                         help="lanes of checks to run at once (default: one per CPU); 1 shows output as it happens")
+    parser.add_argument("--only", action="append", default=[], metavar="CHECK",
+                        help="run only this check if it is chosen (repeatable); uncovered paths are left to other runs")
+    parser.add_argument("--skip", action="append", default=[], metavar="CHECK",
+                        help="don't run this check (repeatable)")
     parser.add_argument("--github-output", metavar="FILE",
-                        help="with --plan, write the toolchains the checks need (node=true, ...) to FILE")
+                        help="with --plan, write whether any check runs (run=true) and the toolchains the checks "
+                             "need (node=true, ...) to FILE")
     args = parser.parse_args(argv)
+    by_name = {check.name: check for check in CHECKS}
+    unknown = sorted(set(args.only + args.skip) - set(by_name))
+    if unknown:
+        parser.error(f"no check named {', '.join(unknown)}")
 
     paths = [] if args.all else changed_paths(args.base)
     run_all = args.all or any(path in RUN_ALL for path in paths)
     chosen, uncovered = plan(paths, run_all)
-    by_name = {check.name: check for check in CHECKS}
+    chosen = {name: reasons for name, reasons in chosen.items()
+              if (not args.only or name in args.only) and name not in args.skip}
+    if args.only:
+        uncovered = []
     for name, reasons in chosen.items():
         shown = ", ".join(reasons[:3]) + (f", and {len(reasons) - 3} more" if len(reasons) > 3 else "")
         print(f"{name}: {shown}")
@@ -207,9 +220,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.github_output:
         needs = {need for name in chosen for need in by_name[name].needs}
         with open(args.github_output, "a", encoding="utf-8") as out:
+            out.write(f"run={'true' if chosen else 'false'}\n")
             for need in ("node", "openspec", "firmware", "bundle"):
                 out.write(f"{need}={'true' if need in needs else 'false'}\n")
     if args.plan:
+        return 1 if uncovered else 0
+    if not chosen:
+        print("No checks to run.")
         return 1 if uncovered else 0
 
     failed = run_checks([by_name[name] for name in chosen], args.jobs)

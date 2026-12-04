@@ -25,17 +25,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Every chosen check but the core tests, which run alongside on a runner of their own.
   check-changed:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - &checkout
+        uses: actions/checkout@v6
         with:
           # The base commit for the diff, and the release tags the version and changelog checks compare with.
           fetch-depth: 0
-      - uses: actions/setup-python@v6
+      - &setup-python
+        uses: actions/setup-python@v6
         with:
           python-version: '3.11'
-      - name: Choose what to compare with
+      - &base
+        name: Choose what to compare with
         id: base
         env:
           EVENT: ${{ github.event_name }}
@@ -55,7 +59,7 @@ jobs:
           fi
       - name: Plan
         id: plan
-        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --plan --github-output "$GITHUB_OUTPUT"
+        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --skip core-tests --plan --github-output "$GITHUB_OUTPUT"
       - if: steps.plan.outputs.node == 'true' || steps.plan.outputs.openspec == 'true'
         uses: actions/setup-node@v6
         with:
@@ -84,11 +88,27 @@ jobs:
       - name: Install test requirements
         run: python3 -m pip install -r installer/tests/requirements.txt
       - name: Run checks
-        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }}
+        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --skip core-tests
+
+  core-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout
+      - *setup-python
+      - *base
+      - name: Plan
+        id: plan
+        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --only core-tests --plan --github-output "$GITHUB_OUTPUT"
+      - if: steps.plan.outputs.run == 'true'
+        name: Install test requirements
+        run: python3 -m pip install -r installer/tests/requirements.txt
+      - if: steps.plan.outputs.run == 'true'
+        name: Run core tests
+        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --only core-tests
 
   # The dev prerelease, built once the checks for the push pass.
   publish-dev-installer:
-    needs: check-changed
+    needs: [check-changed, core-tests]
     if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     permissions:
