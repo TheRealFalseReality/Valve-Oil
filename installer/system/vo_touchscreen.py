@@ -793,6 +793,8 @@ class MoonrakerFetcher:
                 elif job.startswith("file:"):
                     self._load_file(job[5:])
             except Exception:
+                with self._lock:
+                    self._queued.discard(filename)
                 continue
 
     def _load_filament_db(self) -> None:
@@ -1160,6 +1162,9 @@ class TouchscreenApp:
         self.preheat_aux_fan: int = 75
         self.preheat_exhaust_fan: int = 0
         self.ext_cleared: bool = False
+        self.sys_timezone: str = "UTC"
+        self.sys_ntp_server: str = ""
+        self.sys_ntp_synced: bool = False
         self.control_tab = "move"          # move, heat, fans
         self.files_source = "printer"      # printer, usb
         self.files_page = 0
@@ -1583,8 +1588,8 @@ class TouchscreenApp:
             return "file_confirm"
         if self.tab == "box" and self.subscreen in ("slot_edit", "box_dry"):
             return self.subscreen
-        if self.tab == "settings" and self.subscreen == "settings_about":
-            return "settings_about"
+        if self.tab == "settings" and self.subscreen in ("settings_about", "settings_screen"):
+            return self.subscreen
         return self.tab
 
     # ---- Slot Editor helpers ----
@@ -1637,6 +1642,34 @@ class TouchscreenApp:
         fan_note = f" · Aux {self.preheat_aux_fan}%" if self.preheat_aux_fan > 0 else ""
         self._set_toast(f"Preheating {name}{fan_note}")
         self.subscreen = None
+
+    def _refresh_clock_info(self) -> None:
+        try:
+            out = subprocess.run(["timedatectl", "status"], check=False, capture_output=True, text=True, timeout=2).stdout
+            for line in out.splitlines():
+                line = line.strip()
+                if line.startswith("Time zone:"):
+                    self.sys_timezone = line.split(":", 1)[1].strip().split()[0]
+                elif line.startswith("System clock synchronized:"):
+                    self.sys_ntp_synced = "yes" in line.lower()
+            ts = subprocess.run(["timedatectl", "timesync-status"], check=False, capture_output=True, text=True, timeout=2).stdout
+            for line in ts.splitlines():
+                if line.strip().startswith("Server:"):
+                    self.sys_ntp_server = line.split(":", 1)[1].strip()
+                    break
+        except Exception:
+            self.sys_timezone = time.tzname[0] if time.tzname else "UTC"
+
+    def _set_timezone(self, tz: str) -> None:
+        res = subprocess.run(["timedatectl", "set-timezone", tz], check=False, capture_output=True, text=True, timeout=4)
+        if res.returncode == 0:
+            os.environ["TZ"] = tz
+            if hasattr(time, "tzset"):
+                time.tzset()
+            self.sys_timezone = tz
+            self._set_toast(f"Timezone set to {tz}")
+        else:
+            self._set_toast("Could not set timezone (needs root/timedatectl)")
 
     def _open_slot_editor(self, slot_index: int) -> None:
         self.edit_slot_index = slot_index
@@ -1802,7 +1835,7 @@ class TouchscreenApp:
             return
         if btn_id == "box:ext_clear":
             self.ext_cleared = not self.ext_cleared
-            self._set_toast("External spool set to Empty" if self.ext_cleared else "External spool restored")
+            self._set_toast("External spool set to Empty" if self.ext_cleared else "External spool set to Loaded")
             return
         if btn_id.startswith("dry_preset:"):
             _, t_str, h_str = btn_id.split(":")
@@ -1811,6 +1844,13 @@ class TouchscreenApp:
             return
         if btn_id == "settings:about":
             self.subscreen = "settings_about"
+            return
+        if btn_id == "settings:screen":
+            self._refresh_clock_info()
+            self.subscreen = "settings_screen"
+            return
+        if btn_id.startswith("set_tz:"):
+            self._set_timezone(btn_id.split(":", 1)[1])
             return
         if btn_id.startswith("settings:"):
             tile = btn_id.split(":")[1]
@@ -2160,6 +2200,8 @@ class TouchscreenApp:
                     self._draw_settings(c)
                 elif screen == "settings_about":
                     self._draw_settings_about(c)
+                elif screen == "settings_screen":
+                    self._draw_settings_screen(c)
                 if self.toast:
                     self._draw_toast(c, self.toast)
             t1 = time.perf_counter()
@@ -2658,17 +2700,18 @@ class TouchscreenApp:
 
         if self.selected_box == "ext":
             ext = next((s for s in st.slots if s.index == EXTERNAL_SLOT), BoxSlot(EXTERNAL_SLOT, 0, 0))
-            is_empty = self.ext_cleared and not st.toolhead_filament
-            c.round_rect(MAIN_X, BODY_Y, MAIN_W, 240, 14, SURFACE, AMBER if ext.status == "loaded" else LINE)
-            col = None if is_empty else (_parse_hex_color(ext.color_hex) if ext.color_hex else (INK_2 if st.toolhead_filament else None))
+            ext_loaded = ext.status == "loaded" and not self.ext_cleared
+            is_empty = self.ext_cleared
+            c.round_rect(MAIN_X, BODY_Y, MAIN_W, 240, 14, SURFACE, AMBER if ext_loaded else LINE)
+            col = None if is_empty else (_parse_hex_color(ext.color_hex) if ext.color_hex else (INK_2 if ext_loaded else None))
             draw_spool(c, MAIN_X + 90, BODY_Y + 120, 56, col, SURFACE)
-            title_txt = "Empty (None)" if is_empty else f"{ext.brand} {ext.material or 'External spool'}".strip()
+            title_txt = "Empty" if is_empty else f"{ext.brand} {ext.material or 'External spool'}".strip()
             c.text(MAIN_X + 176, _baseline(BODY_Y + 42, 32, c.font("title_small")), title_txt, c.font("title_small"),
                    INK_3 if is_empty else INK, SURFACE)
-            sub = "No external spool set" if is_empty else ("Filament detected at toolhead" if st.toolhead_filament else "No filament detected at toolhead")
+            sub = "No external spool loaded" if is_empty else ("Loaded at toolhead" if ext_loaded else "Ready on external holder")
             c.text(MAIN_X + 176, _baseline(BODY_Y + 86, 26, c.font("body")), sub, c.font("body"), INK_2, SURFACE)
-            self._draw_button(c, "box:ext_clear", MAIN_R - 144, BODY_Y + 18, 128, 38,
-                              "Restore" if is_empty else "Set empty", font_name="chip")
+            self._draw_button(c, "box:ext_clear", MAIN_R - 152, BODY_Y + 18, 136, 38,
+                              "Set loaded" if is_empty else "Set empty", font_name="chip")
             self._btn(f"box_slot:{EXTERNAL_SLOT}", MAIN_X, BODY_Y, MAIN_W - 156, 240)
             bw = (MAIN_W - 24) / 3.0
             self._draw_button(c, "box:unload", MAIN_X, BOTTOM_Y, bw, BOTTOM_H, "Unload")
@@ -3168,7 +3211,7 @@ class TouchscreenApp:
         tiles = (
             ("wifi", "wifi", "Wi-Fi", st.ip_address or "Connected" if st.connected else "Disconnected"),
             ("valve_oil", "drop", "Valve Oil", f"{len(st.filament_db)} filaments · {st.box_count} Box(es)"),
-            ("screen", "sun", "Screen", "800×480 · Pillow on" if Image is not None else "800×480"),
+            ("screen", "sun", "Screen & Clock", f"{time.strftime('%H:%M')} · {time.tzname[0] if time.tzname else 'UTC'}"),
             ("bed_mesh", "box", "Bed mesh", "Adaptive / saved meshes"),
             ("input_shaper", "tune", "Input shaper", "Resonance calibration"),
             ("load_cell", "move", "Nozzle load cell", "Probe accuracy & bed screws"),
@@ -3191,6 +3234,47 @@ class TouchscreenApp:
             c.text(tx + 64, _baseline(ty + 46, 22, sf), sub, sf, INK_2, SURFACE, clip=tx + tw - 28)
             c.text(tx + tw - 20, _baseline(ty, th, tf), "›", tf, INK_3, SURFACE)
             self._btn(bid, tx, ty, tw, th)
+
+    def _draw_settings_screen(self, c: Canvas) -> None:
+        self._draw_topbar(c, "Screen & Clock", back=True)
+        c.round_rect(MAIN_X, BODY_Y, MAIN_W, 148, 14, SURFACE, LINE)
+        bf = c.font("body")
+        ntp_txt = self.sys_ntp_server or ("Synced" if self.sys_ntp_synced else "Not synced")
+        rows = (
+            ("Local time", f"{time.strftime('%Y-%m-%d  %H:%M')}  ({self.sys_timezone})"),
+            ("NTP server", ntp_txt),
+            ("Moonraker", self.moonraker_url),
+        )
+        for idx, (k, v) in enumerate(rows):
+            ry = BODY_Y + 10 + idx * 44
+            if idx:
+                c.fill(MAIN_X + 16, ry - 4, MAIN_W - 32, 1, LINE)
+            c.text(MAIN_X + 18, _baseline(ry, 34, bf), k, bf, INK_2, SURFACE)
+            c.text(MAIN_X + 175, _baseline(ry, 34, bf), v, bf, INK, SURFACE, clip=MAIN_R - 18)
+
+        ty = BODY_Y + 166
+        dim_f = c.font("button_note")
+        c.text(MAIN_X, _baseline(ty, 18, dim_f), "TIMEZONE", dim_f, INK_3, BG)
+        zones = (
+            ("America/Toronto", "Eastern (Toronto)"),
+            ("America/New_York", "Eastern (NY)"),
+            ("America/Chicago", "Central"),
+            ("America/Denver", "Mountain"),
+            ("America/Los_Angeles", "Pacific"),
+            ("Europe/London", "London"),
+            ("UTC", "UTC"),
+        )
+        cf = c.font("chip")
+        cols = 2
+        bw = (MAIN_W - 12) / 2.0
+        for i, (tz, lbl) in enumerate(zones):
+            r, col = divmod(i, cols)
+            bx = MAIN_X + col * (bw + 12)
+            by = ty + 24 + r * 48
+            on = self.sys_timezone == tz
+            c.round_rect(bx, by, bw, 40, 11, AMBER_TINT if on else SURFACE_2, AMBER if on else BUTTON_LINE)
+            c.text(bx + 14, _baseline(by, 40, cf), lbl, cf, AMBER if on else INK, AMBER_TINT if on else SURFACE_2)
+            self._btn(f"set_tz:{tz}", bx, by, bw, 40)
 
     def _draw_settings_about(self, c: Canvas) -> None:
         self._draw_topbar(c, "About & stats", back=True)
