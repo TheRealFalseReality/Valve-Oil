@@ -43,8 +43,8 @@ export type PrinterState = {
   server: { components: string[]; registered_directories: string[]; warnings: string[] } | null
   /** Moonraker's host statistics (machine.proc_stats / notify_proc_stat_update). */
   host: HostStats | null
-  /** Bumped when Moonraker reports a file-list change. */
-  filesRev: number
+  /** Per file root (gcodes, config, timelapse, ...), bumped when Moonraker reports a change in it; see fileChanged. */
+  fileRevs: Record<string, number>
   /** Bumped when Moonraker reports a print-history change. */
   historyRev: number
 }
@@ -88,7 +88,7 @@ export const printer = createStore<PrinterState>({
   settings: {},
   server: null,
   host: null,
-  filesRev: 0,
+  fileRevs: {},
   historyRev: 0,
   ...loadSnapshot(),
 })
@@ -98,6 +98,9 @@ export function usePrinter<S>(selector: (s: PrinterState) => S): S {
 }
 
 export const useConnected = () => usePrinter((s) => s.conn === 'open')
+
+/** The revision of one file root's contents, which moves when Moonraker reports a change in that root. */
+export const useFilesRev = (root = 'gcodes') => usePrinter((s) => s.fileRevs[root] ?? 0)
 
 /** Whether Klipper knows a G-code command. */
 export const useHasCommand = (name: string) => usePrinter((s) => s.commands.includes(name.toUpperCase()))
@@ -434,6 +437,39 @@ export function onKlippyReady(fn: () => void) {
   return () => readyHandlers.delete(fn)
 }
 
+// ---- file changes ----
+// Every list and folder on screen is read again when its root changes, and Moonraker reads a whole root for a list,
+// which takes seconds with a large library or a USB drive in gcodes. A change in config (a saved variable, a bed soak
+// run) no longer re-reads gcodes, and changes that come back to back are taken together, at most once a second, so
+// Valve Oil UI doesn't keep Moonraker reading (issue #489). The first change after a quiet second is taken at once.
+const FILE_CHANGES_EVERY_MS = 1000
+let changedRoots = new Set<string>()
+let fileChangeTimer: ReturnType<typeof setTimeout> | null = null
+let fileChangesTaken = 0
+
+function fileChanged(params: unknown[]) {
+  const change = params[0] as { item?: { root?: unknown }; source_item?: { root?: unknown } } | undefined
+  for (const item of [change?.item, change?.source_item]) if (typeof item?.root === 'string') changedRoots.add(item.root)
+  // A change that doesn't say where is taken as one in gcodes, as every change was before.
+  if (!changedRoots.size) changedRoots.add('gcodes')
+  if (fileChangeTimer) return
+  const wait = fileChangesTaken + FILE_CHANGES_EVERY_MS - Date.now()
+  if (wait <= 0) takeFileChanges()
+  else fileChangeTimer = setTimeout(takeFileChanges, wait)
+}
+
+function takeFileChanges() {
+  fileChangeTimer = null
+  fileChangesTaken = Date.now()
+  const roots = changedRoots
+  changedRoots = new Set()
+  printer.set((s) => {
+    const fileRevs = { ...s.fileRevs }
+    for (const root of roots) fileRevs[root] = (fileRevs[root] ?? 0) + 1
+    return { ...s, fileRevs }
+  })
+}
+
 let started = false
 export function startPrinterConnection() {
   if (started) return
@@ -467,7 +503,7 @@ export function startPrinterConnection() {
     klippyPoll = setTimeout(initKlippy, 2000)
   })
   client.on('notify_proc_stat_update', (p) => applyHost(p[0] as ProcStat, false))
-  client.on('notify_filelist_changed', () => printer.set((s) => ({ ...s, filesRev: s.filesRev + 1 })))
+  client.on('notify_filelist_changed', fileChanged)
   client.on('notify_history_changed', () => printer.set((s) => ({ ...s, historyRev: s.historyRev + 1 })))
   client.connect()
 }

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Flame, Square } from 'lucide-react'
 import { Card, Segmented, Spinner, confirm } from '../ui'
 import { attempt } from '../toast'
-import { client, useObject, usePrinter } from '../../state/printer'
+import { client, useFilesRev, useObject, usePrinter } from '../../state/printer'
 import { BED_SOAK_FOLDER, BED_SOAK_PATH, BED_SOAK_ROOT, parseBedSoakFilename, parseBedSoakRun, type BedSoakRun, type BedSoakTemp, type VoBedSoakState } from '../../qidi/vo-bed-soak'
 import { BedSoakSetup } from './BedSoakSetup'
 import { BedSoakRunView, useChamberTemp } from './BedSoakRun'
@@ -33,7 +33,7 @@ async function readRun(path: string): Promise<BedSoakRun | null> {
 /** The fork's Bed soak card: setup or the run in progress, and past runs. */
 export function BedSoakTab() {
   const status = useObject('vo_bed_soak') as unknown as VoBedSoakState
-  const filesRev = usePrinter((s) => s.filesRev)
+  const filesRev = useFilesRev(BED_SOAK_ROOT)
   const bedNow = usePrinter((s) => s.status.heater_bed?.temperature as number | undefined)
   const chamberNow = useChamberTemp()
   const [tab, setTab] = useState<'run' | 'past'>('run')

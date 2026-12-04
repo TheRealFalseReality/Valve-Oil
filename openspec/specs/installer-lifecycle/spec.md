@@ -90,6 +90,13 @@ Install, reinstall, restore, and uninstall SHALL execute as serialized, idle-pri
 - **AND** commands inside a print that has started, including resumes, are not held up
 - **AND** an update check fetches the latest release before it takes the lock, so the network wait does not stop a start, and on a printer not enrolled in automatic updates it holds the lock only shared
 
+#### Scenario: Nothing Valve Oil runs ends a print
+- **WHEN** the installer, an update check, a board firmware operation, or a Valve Oil service is about to stop or restart Klipper, Moonraker, or QIDI's touchscreen app, send a firmware restart, or reboot the host
+- **THEN** it asks Klipper right then, whatever it checked earlier in the run, and leaves the action undone while a print is running, paused, or starting, or while a Klipper that took the request doesn't answer
+- **AND** a Klipper that isn't running or isn't ready counts as no print
+- **AND** a run reports what it left undone; a Klipper restart it leaves undone stays pending for a later run, and a reboot waits for a later check
+- **AND** `scripts/check_print_disruption.py` fails on any such command in the installer or Valve Oil's services built without that check before it
+
 #### Scenario: A competing update cannot replace active progress
 - **WHEN** Update now races another installer or automatic update for the installer lock
 - **THEN** only the lock owner creates or finishes its update run and clears its pending release
@@ -1017,6 +1024,7 @@ Normal install and update SHALL install the package's Klipper tree (`klipper/`, 
 - **WHEN** the operator chooses QIDI's or Valve Oil's Klipper in Valve Oil UI or with `VO_KLIPPER USE=`
 - **THEN** the status service writes the choice and restarts Klipper through Moonraker
 - **AND** it refuses while a print is running or paused, or while an installer run is in progress, and refuses Valve Oil's Klipper while it isn't available or a QIDI firmware update is pending
+- **AND** a print that starts between the switch and its restart leaves Klipper running, with the choice saved, and the status says to restart Klipper once no print is running
 
 #### Scenario: Uninstall returns to QIDI's Klipper
 - **WHEN** uninstall runs
