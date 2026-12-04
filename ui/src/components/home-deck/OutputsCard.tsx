@@ -49,14 +49,28 @@ export function OutputsDeck() {
         <PhoneFoldTitle fold={fold}>
           <Fan size={14} /> {t('control.screen.tab_outputs')}
         </PhoneFoldTitle>
-        {fold.open && tab === 'fans' && settable.length > 0 && (
-          <button type="button" className="btn btn-sm aside px-2! py-0.5! text-[11.5px]" disabled={running.length === 0} onClick={fansOff}>
+        {/* Kept on the Light control tab too, hidden, so the title row keeps its height when the tab changes. */}
+        {fold.open && settable.length > 0 && (
+          <button
+            type="button"
+            className={`btn btn-sm aside px-2! py-0.5! text-[11.5px] ${tab === 'fans' ? '' : 'invisible'}`}
+            disabled={running.length === 0}
+            onClick={fansOff}
+          >
             {t('home.outputs.fans_off')}
           </button>
         )}
       </h3>
       {fold.open && (
         <>
+          {(switches.length > 0 || leds.length > 0) && (
+            <div className="oc-quick">
+              {switches.map((o) => (
+                <SwitchPill key={o} obj={o} />
+              ))}
+              {leds.map((o) => (o === effectLight ? <EffectPowerPill key={o} obj={o} /> : <LedPowerPill key={o} obj={o} />))}
+            </div>
+          )}
           {hasLights && (
             <div className="oc-tabs mb-3 flex justify-end">
               <Segmented
@@ -68,14 +82,6 @@ export function OutputsDeck() {
                   { value: 'lights', label: t('home.outputs.tab_lights') },
                 ]}
               />
-            </div>
-          )}
-          {(switches.length > 0 || leds.length > 0) && (
-            <div className="oc-quick">
-              {switches.map((o) => (
-                <SwitchPill key={o} obj={o} />
-              ))}
-              {leds.map((o) => (o === effectLight ? <EffectPowerPill key={o} obj={o} /> : <LedPowerPill key={o} obj={o} />))}
             </div>
           )}
           <div className="oc-panes">

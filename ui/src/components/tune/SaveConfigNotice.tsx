@@ -17,7 +17,8 @@ export function pendingLabel(section: string) {
 
 /**
  * Calibration Klipper holds until SAVE_CONFIG writes it to printer.cfg, which restarts Klipper. `only` keeps the
- * notice to the sections a tab is about, but a removed profile has no section, so pending without any is shown too.
+ * notice to the sections a tab is about. Pending with no sections means the last save couldn't be confirmed on
+ * storage, which every tab shows.
  */
 export function SaveConfigNotice({ only }: { only?: (section: string) => boolean }) {
   const cf = useObject('configfile')
@@ -37,7 +38,7 @@ export function SaveConfigNotice({ only }: { only?: (section: string) => boolean
           ? only && items.length > shown.length
             ? t('tune.save_config.changed_more', { list: shown.map(pendingLabel).join(', '), more: items.length - shown.length })
             : t('tune.save_config.changed', { list: shown.map(pendingLabel).join(', ') })
-          : t('tune.save_config.other_change')}
+          : t('tune.save_config.unconfirmed')}
       </div>
       <button className="btn btn-sm btn-primary" disabled={printing} onClick={save} title={printing ? t('tune.save_config.not_printing') : t('tune.save_config.runs_save_config')}>
         {t('tune.save_config.button')}

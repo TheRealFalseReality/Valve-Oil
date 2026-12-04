@@ -18,6 +18,27 @@ Valve Oil SHALL report pending configuration changes when current saveable value
 - **THEN** the pending items reflect differences from that saved state
 - **AND** with no newer differences the native pending flag is false for all UI consumers
 
+#### Scenario: A saved value spans several lines
+
+- **WHEN** a bed mesh profile's indented `points` are saved and read back with the indentation stripped
+- **THEN** the saved profile is not pending
+
+#### Scenario: A re-added section lacks a saved option
+
+- **WHEN** a saved autosave section is removed and added again without one of its saved options
+- **THEN** the section is pending, since saving would drop that option
+
+#### Scenario: A native save without restart is confirmed
+
+- **WHEN** QIDI's `SAVE_CONFIG_QD` has written printer.cfg
+- **THEN** reading it back to confirm the save runs off Klipper's main loop, and later saves wait for it
+
+#### Scenario: A native save is refused before writing
+
+- **WHEN** a native save fails before printer.cfg changes, such as for an option that conflicts with an included file
+- **THEN** persistence is not marked unconfirmed
+- **AND** reverting the edit leaves nothing pending
+
 #### Scenario: Edits arrive while a background save is running
 
 - **WHEN** the worker saves one snapshot and newer values or section removals arrive before completion is reconciled

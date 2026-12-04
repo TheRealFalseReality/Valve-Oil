@@ -30,6 +30,14 @@
 - [x] 5.2 Reconcile native pending state in Valve Oil’s owned save module; preserve background I/O, command guards and newer edits.
 - [x] 5.3 Run focused regressions and the installer core suite, update the changelog, and strictly validate OpenSpec against the final implementation.
 
+## 6. Review fixes
+
+- [x] 6.1 Compare multi-line values as configparser reads them back, and count saved options a save would drop; add tests for a saved mesh's `points` and a re-added section.
+- [x] 6.2 Read back after QIDI's native `SAVE_CONFIG_QD` in the save thread, and leave certainty unchanged when a native save fails before printer.cfg changes; add tests for both.
+- [x] 6.3 Pass keyword arguments through the wrapped setters.
+- [x] 6.4 Keep fan shutdown mounted, hidden, on Light control; move the tabs below the power pills; reword the pending notice for unsaved and unconfirmed saves in en, es and ru.
+- [x] 6.5 Move the release to 26.12.03.2 after merging dev.
+
 ## Review
 
 Keep the change open with PR #487 until accepted; archive only after acceptance. Browser checks use fake Moonraker, not a physical printer.

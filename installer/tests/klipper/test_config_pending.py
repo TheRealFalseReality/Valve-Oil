@@ -110,6 +110,12 @@ class PendingConfigLegacyTest(unittest.TestCase):
         self.printer.finish_saves()
         self.printer.callbacks()
 
+    def native_save(self):
+        # QIDI's handler writes on the main loop; the read-back that confirms it runs in the save thread.
+        self.printer.run("SAVE_CONFIG_QD")
+        self.printer.finish_saves()
+        self.printer.callbacks()
+
     def disk(self):
         _regular, saved = split_autosave(self.path.read_text())
         values = parse_config(saved, self.path.parent).fileconfig
@@ -143,8 +149,50 @@ class PendingConfigLegacyTest(unittest.TestCase):
 
     def test_native_save_without_restart_clears_pending(self):
         self.config.set("probe", "z_offset", "0.250")
-        self.printer.run("SAVE_CONFIG_QD")
-        self.assertEqual(self.disk()["probe"]["z_offset"], "0.250")
+        threads = []
+        original = self.printer.extra._read_saved
+        def recorded(*args):
+            threads.append(threading.current_thread())
+            return original(*args)
+        with mock.patch.object(self.printer.extra, "_read_saved", side_effect=recorded):
+            self.printer.run("SAVE_CONFIG_QD")
+            self.assertEqual(self.disk()["probe"]["z_offset"], "0.250")
+            self.assertTrue(self.pending())
+            self.printer.finish_saves()
+            self.printer.callbacks()
+        self.assertEqual(self.pending(), {})
+        self.assertTrue(threads)
+        self.assertNotIn(threading.current_thread(), threads)
+
+    def test_saved_multiline_mesh_is_not_pending(self):
+        # bed_mesh.save_profile indents each row of points; reading printer.cfg back strips the indentation.
+        points = "\n  0.100000, 0.200000\n  0.300000, 0.400000"
+        for save in (self.save, self.native_save):
+            with self.subTest(save=save.__name__):
+                self.config.set("bed_mesh kamp", "version", "1")
+                self.config.set("bed_mesh kamp", "points", points)
+                self.assertIn("bed_mesh kamp", self.pending())
+                save()
+                self.assertEqual(self.disk()["bed_mesh kamp"]["points"], "\n0.100000, 0.200000\n0.300000, 0.400000")
+                self.assertEqual(self.pending(), {})
+                self.config.set("bed_mesh kamp", "points", points)
+                self.assertEqual(self.pending(), {})
+                self.config.remove_section("bed_mesh kamp")
+                save()
+
+    def test_keyword_arguments_reach_the_native_setter(self):
+        self.config.set("probe", "z_offset", value="0.250")
+        self.assertEqual(self.pending(), {"probe": {"z_offset": "0.250"}})
+
+    def test_saved_option_missing_from_readded_section_is_pending(self):
+        self.config.set("probe", "samples", "3")
+        self.save()
+        self.assertEqual(self.pending(), {})
+        self.config.remove_section("probe")
+        self.config.set("probe", "z_offset", "0.100")
+        self.assertEqual(self.pending(), {"probe": {"z_offset": "0.100"}})
+        self.save()
+        self.assertEqual(self.disk(), {"probe": {"z_offset": "0.100"}})
         self.assertEqual(self.pending(), {})
 
     def test_final_saved_section_can_be_removed_and_saved(self):
@@ -266,6 +314,18 @@ class PendingConfigLegacyTest(unittest.TestCase):
                 self.printer.run("SAVE_CONFIG_QD")
         self.assertEqual(self.pending(), {"probe": {"z_offset": "0.250"}})
 
+    def test_native_save_refused_before_writing_then_reverted_is_not_pending(self):
+        self.config.set("probe", "z_offset", "0.250")
+        before = self.path.read_text()
+        with mock.patch.object(os, "rename", side_effect=OSError("rename failed")), \
+             mock.patch.object(os, "replace", side_effect=OSError("replace failed")):
+            with self.assertRaises((ConfigError, OSError)):
+                self.printer.run("SAVE_CONFIG_QD")
+        self.assertEqual(self.path.read_text(), before)
+        self.config.set("probe", "z_offset", "0.100")
+        self.assertEqual(self.pending(), {})
+        self.assertFalse(self.config.get_status(0)["save_config_pending"])
+
     def test_restart_save_preserves_the_native_restart_request(self):
         self.config.set("probe", "z_offset", "0.250")
         self.printer.run("SAVE_CONFIG")
@@ -280,6 +340,8 @@ class PendingConfigLegacyTest(unittest.TestCase):
         self.printer.finish_saves()
         self.config.set("probe", "z_offset", "0.300")
         self.printer.run("SAVE_CONFIG_QD")
+        self.printer.finish_saves()
+        self.printer.reactor.callbacks.reverse()
         self.printer.callbacks()
         self.assertEqual(self.disk()["probe"]["z_offset"], "0.300")
         self.assertEqual(self.pending(), {})

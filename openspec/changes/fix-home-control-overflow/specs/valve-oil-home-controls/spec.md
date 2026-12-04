@@ -24,7 +24,7 @@ Home's current-print actions SHALL display their complete localized labels withi
 
 ### Requirement: Fan status updates preserve the control layout
 
-In Home's expanded Fans and lights card, the Fans tab SHALL show the shutdown action whenever controllable fans exist, disabling it when none are running. The action SHALL sit beside the title when space permits, with the tab selector on a separate row below; narrower layouts SHALL keep all controls and labels contained.
+In Home's expanded Fans and lights card, the Fans tab SHALL show the shutdown action whenever controllable fans exist, disabling it when none are running. The action SHALL sit beside the title when space permits. The tab selector SHALL sit on its own row below the switch and light power pills, directly above the panes it chooses between. Narrower layouts SHALL keep all controls and labels contained.
 
 #### Scenario: A controllable fan starts or stops
 
@@ -36,4 +36,5 @@ In Home's expanded Fans and lights card, the Fans tab SHALL show the shutdown ac
 
 - **WHEN** the operator selects Light control or folds the card on a phone
 - **THEN** the fan shutdown action is not shown
+- **AND** switching tabs does not change the title row's height
 - **AND** the existing tab selection and folding behavior is preserved

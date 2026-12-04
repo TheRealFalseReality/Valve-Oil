@@ -48,7 +48,9 @@ class BackgroundSaveConfig:
         # Legacy Klipper populates status only after loading all extras.
         loaded = config.fileconfig
         self.saved_values = {s: dict(loaded.items(s)) for s in loaded.sections()}
-        self.saved_sections = set(self.pconfig.autosave.fileconfig.sections())
+        autosave = self.pconfig.autosave.fileconfig
+        self.saved_autosave = {s: set(autosave.options(s))
+                               for s in autosave.sections()}
         self.save_serial = self.finished_serial = 0
         self.persistence_uncertain = False
         for name in ("set", "remove_section"):
@@ -59,30 +61,36 @@ class BackgroundSaveConfig:
             original = self.gcode.register_command(name, None)
             if original is not None:
                 self.gcode.register_command(
-                    name, self._waiting(original),
+                    name, self._waiting(name, original),
                     desc="Overwrite config file (waits for a background save)")
         self.gcode.register_command(
             "VO_SAVE_CONFIG_QD", self.cmd_VO_SAVE_CONFIG_QD,
             desc="Save pending SAVE_CONFIG values without blocking Klipper")
 
     def _track_changes(self, original):
-        def change(*args):
-            result = original(*args)
+        def change(*args, **kwargs):
+            result = original(*args, **kwargs)
             self._refresh_pending()
             return result
         return change
 
     def _refresh_pending(self):
+        # Values read back from printer.cfg have each line stripped, as
+        # configparser strips continuation lines, so compare them that way.
+        # A saved autosave option missing from the current section counts
+        # too, since saving would drop it from printer.cfg.
         current = self.pconfig.autosave.fileconfig
         pending = {}
-        for section in self.saved_sections.difference(current.sections()):
+        for section in set(self.saved_autosave).difference(current.sections()):
             pending[section] = None
         for section in current.sections():
             saved = self.saved_values.get(section, {})
-            changed = {key: value for key, value in current.items(section)
-                       if value != saved.get(key)}
-            if changed:
-                pending[section] = changed
+            values = dict(current.items(section))
+            changed = {key: value for key, value in values.items()
+                       if _normal(value) != _normal(saved.get(key))}
+            dropped = self.saved_autosave.get(section, set()).difference(values)
+            if changed or dropped:
+                pending[section] = values if dropped else changed
         self.pending_owner.status_save_pending = pending
         self.pending_owner.save_config_pending = (
             bool(pending) or self.persistence_uncertain)
@@ -99,7 +107,8 @@ class BackgroundSaveConfig:
         autosave = api.parse(autosave, cfgname)
         for section in autosave.sections():
             values.setdefault(section, {}).update(autosave.items(section))
-        return values, set(autosave.sections())
+        return values, {s: set(autosave.options(s))
+                        for s in autosave.sections()}
 
     def _finish_save(self, serial, saved):
         # A queued background completion can arrive after a newer native save.
@@ -108,32 +117,75 @@ class BackgroundSaveConfig:
         self.finished_serial = serial
         self.persistence_uncertain = saved is None
         if saved is not None:
-            self.saved_values, self.saved_sections = saved
+            self.saved_values, self.saved_autosave = saved
         self._refresh_pending()
 
-    def _waiting(self, original):
+    def _waiting(self, name, original):
         def handler(gcmd):
             self._wait_for_save()
             serial = self._next_save()
+            cfgname = self.printer.get_start_args()["config_file"]
+            before = _file_id(cfgname)
             try:
                 result = original(gcmd)
             except Exception:
-                self._finish_save(serial, None)
+                # A save refused before it wrote anything, such as for an
+                # option that conflicts with an included file, leaves
+                # printer.cfg as it was.
+                if _file_id(cfgname) != before:
+                    self._finish_save(serial, None)
                 raise
-            cfgname = self.printer.get_start_args()["config_file"]
+            if _file_id(cfgname) == before:
+                # Nothing to save, as with no pending sections.
+                return result
             try:
                 _fsync_saved(cfgname)
-                saved = self._read_saved(self.pconfig, cfgname)
             except Exception as e:
                 self._finish_save(serial, None)
-                logging.exception("vo_background_save_config: confirming"
-                                  " '%s' failed", cfgname)
-                gcmd.respond_raw("!! Unable to confirm %s on storage: %s"
-                                 % (cfgname, e))
+                self._confirm_failed(gcmd.respond_raw, cfgname, e)
+                return result
+            if name == "SAVE_CONFIG":
+                # Klipper restarts after this and reads printer.cfg again,
+                # so holding the main loop to read it back costs no print.
+                try:
+                    saved = self._read_saved(self.pconfig, cfgname)
+                except Exception as e:
+                    self._finish_save(serial, None)
+                    self._confirm_failed(gcmd.respond_raw, cfgname, e)
+                else:
+                    self._finish_save(serial, saved)
             else:
-                self._finish_save(serial, saved)
+                self._confirm_in_background(serial, cfgname)
             return result
         return handler
+
+    def _confirm_failed(self, respond, cfgname, e):
+        logging.error("vo_background_save_config: confirming '%s' failed:"
+                      " %s", cfgname, e)
+        respond("!! Unable to confirm %s on storage: %s" % (cfgname, e))
+
+    def _confirm_in_background(self, serial, cfgname):
+        # QIDI's SAVE_CONFIG_QD already held the main loop to parse and write
+        # printer.cfg, so the read-back runs in the save thread, which every
+        # later save waits for.
+        global _save_thread
+        pconfig = self.pconfig
+        def confirm():
+            try:
+                saved = self._read_saved(pconfig, cfgname)
+            except Exception as e:
+                error = e
+                def failed(eventtime):
+                    self._finish_save(serial, None)
+                    self._confirm_failed(self.gcode.respond_raw, cfgname,
+                                         error)
+                self.reactor.register_async_callback(failed)
+                return
+            self.reactor.register_async_callback(
+                lambda eventtime: self._finish_save(serial, saved))
+        _save_thread = threading.Thread(target=confirm,
+                                        name="vo-save-config-confirm")
+        _save_thread.start()
 
     def _wait_for_save(self):
         while _save_thread is not None and _save_thread.is_alive():
@@ -241,6 +293,20 @@ class _config_api:
 class _Wrapped:
     def __init__(self, fileconfig):
         self.fileconfig = fileconfig
+
+
+def _normal(value):
+    if value is None:
+        return None
+    return "\n".join(line.strip() for line in str(value).split("\n"))
+
+
+def _file_id(path):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_ino, st.st_mtime_ns, st.st_size)
 
 
 def _fsync_path(path):

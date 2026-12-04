@@ -34,7 +34,7 @@ Russian labels SHALL describe the bed-soak option as completing the test when be
 
 ### Requirement: Pending configuration notice separates heading and action
 
-The pending-save notice SHALL give its heading a full-width row above the change description and save action. Its Russian heading SHALL read "Несохранённые изменения". All content SHALL remain contained at narrow widths, preserving pending-item filtering, save confirmation and print-state safeguards.
+The pending-save notice SHALL give its heading a full-width row above the change description and save action. Its Russian heading SHALL read "Несохранённые изменения". Its description SHALL name what is not yet saved to printer.cfg, or, with nothing listed, say that the last save couldn't be confirmed. All content SHALL remain contained at narrow widths, preserving pending-item filtering, save confirmation and print-state safeguards.
 
 #### Scenario: Pending changes during printing or pause
 
