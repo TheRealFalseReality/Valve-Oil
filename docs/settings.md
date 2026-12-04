@@ -8,8 +8,6 @@ Every setting this project adds, in one place. Run these from Fluidd's console. 
 
 Set with `SAVE_VARIABLE VARIABLE=<name> VALUE=<value>`. They survive restarts and updates, and work with files you've already sliced unless noted.
 
-Before 26.11.18.2 these were named `tltg_` instead of `vo_`, for example `tltg_keep_loaded_between_prints`. The first time Klipper starts after the update, each setting you saved is saved under its `vo_` name too, with the same value. From then on only the `vo_` name does anything; the `vo_` one is kept for going back to an earlier release.
-
 | Setting | Default | What it does |
 |---|---|---|
 | [`vo_keep_loaded_between_prints`](print-start.md#end-of-print-filament) | `1` | `1` keeps Box filament loaded after a print; `0` cuts and unloads it. |
@@ -32,7 +30,7 @@ Before 26.11.18.2 these were named `tltg_` instead of `vo_`, for example `tltg_k
 
 ## Commands
 
-Before 26.11.18.2 these were named `TLTG_` instead of `VO_`, and several print macros `OPTIMIZED_`. The earlier names still work for now: each runs the new command and says what it's called now. The `OPTIMIZED_` macros the slicer packs call kept their names.
+Valve Oil's earlier `TLTG_` command names, and the earlier `OPTIMIZED_` names of several print macros, still work. Each runs the `VO_` command and says what it's called now. The `OPTIMIZED_` macros the slicer packs call keep their names.
 
 | Command | What it does |
 |---|---|
@@ -40,7 +38,7 @@ Before 26.11.18.2 these were named `TLTG_` instead of `VO_`, and several print m
 | [`VO_BOX_MOTION`](qidi-box.md#load-and-unload-speed) | Shows or sets QIDI Box load and unload speeds, for all slots or one. |
 | [`VO_BOX_SLOT_JOG SLOT= DISTANCE=`](qidi-box.md#moving-a-slot-by-hand) | Moves a QIDI Box slot's filament in or out by a set distance. |
 | [`VO_BOX_HUMIDITY`](qidi-box.md#box-humidity) | Shows each QIDI Box's humidity and temperature, how long it has been at or above the warning level, and the humidity warning settings. |
-| [`VO_BOX_RFID_REPORT SLOT= [SECONDS=]`](qidi-box.md#spools-that-dont-read) | Reads the spool tag in a QIDI Box slot into a report you can share. Needs the Valve Oil Box firmware. Before 26.11.16.1 it was `TLTG_BOX_RFID_REPORT`, which still works. |
+| [`VO_BOX_RFID_REPORT SLOT= [SECONDS=]`](qidi-box.md#spools-that-dont-read) | Reads the spool tag in a QIDI Box slot into a report you can share. Needs the Valve Oil Box firmware. |
 | [`VO_BOX_RFID_WRITE SLOT= [FILAMENT=] [COLORS=] [NAME=0] [SECONDS=]`](qidi-box.md#writing-spool-tags) | Writes a filament to the spool tag in a QIDI Box slot, turning an empty slot's spool until the tag comes past. Needs the Valve Oil Box firmware. |
 | [`VO_BOX_RFID_TEST SLOT= ACTION=SCAN\|WRITE`](qidi-box.md#writing-spool-tags) | Diagnostic: lists the tags a QIDI Box reader sees, or writes one with every option. |
 | [`VO_CUT_FILAMENT`](qidi-box.md#cutting-the-filament) | Cuts the filament at the toolhead, at any nozzle temperature, homing X and Y first if needed. Not during a print. |

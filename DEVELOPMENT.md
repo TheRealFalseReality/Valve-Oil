@@ -31,7 +31,8 @@ Slice and print as you normally would, but note the printer, filament, and slice
 ## Working on the code
 
 - **Try a local build on your printer:** `scripts/build_copy_dry_run.sh --host <printer-ip>` builds a dev bundle from your checkout, copies it over, and runs a dry run. Add `--install` to install it after the dry run; the script returns when the installer ends and fails unless it installed. Options: `--user <name>` (default `qidi`), `--password '<password>'` (needs `sshpass`), `--sudo-password '<password>'` (the `qidi` user's, when it isn't QIDI's default; `--password` is used when this isn't given), `--install-timeout <seconds>` (default 3600), `--debug`.
-- **Before opening a PR,** run the checks for what you touched, listed under **Checks** in [AGENTS.md](AGENTS.md#checks).
+- **Before opening a PR,** run `python3 scripts/check_changed.py`. It works out from your changes since `origin/dev` which checks apply and runs them, as CI does on every pull request. `--plan` lists them without running them, and `--all` runs every one. A changed path no check covers fails the run; add it to a check in that script.
+- **Names:** Valve Oil's macros and commands are `VO_` (`_VO_` when only macros call them), saved variables `vo_`, and systemd units `vo-`. `scripts/check_identifiers.py` checks this.
 - **Docs:** see [Writing docs](#writing-docs).
 - **Run slicer G-code without a printer:** `installer/tests/gcode_flow/` installs Valve Oil into each printer's stock config and runs the slicer packs' G-code through Klipper's own G-code and macro code, with stand-ins for the hardware and QIDI's Box code, then checks where the printer moved, purged, and cut. `python3 scripts/run_installer_core_tests.py` runs it with the other tests.
 - **Trace QIDI's Box code:** `scripts/box_trace/box_trace.sh install qidi@<printer-ip>` adds a log-only tracer that records each QIDI Box call, the settings it reads, its G-code, and the Box motor positions during loads and unloads. `fetch` copies the log back and `remove` takes the tracer off. See [`scripts/box_trace/README.md`](scripts/box_trace/README.md).
@@ -46,7 +47,7 @@ The [README](README.md) is the operator's landing page. It has the install steps
 
 Leave these out of `docs/`:
 
-- **How it works inside.** Mechanisms, timings, protocol details, and the names of modules, threads, or state files an operator never types belong in the spec (`openspec/specs/`) and the code.
+- **How it works inside.** Mechanisms, timings, protocol details, and the names of modules or threads an operator never types belong in the spec (`openspec/specs/`) and the code. [`docs/under-the-hood.md`](docs/under-the-hood.md) is the exception. It lists every file and service the installer touches.
 - **Release history.** "Before 26.x" and "26.x and later" belong in the [changelog](CHANGELOG.md). Describe the release being documented.
 - **Every edge case.** Describe what happens in the cases someone will meet. A rare branch earns a line only when the operator has to do something about it.
 - **Console messages that need nothing from the operator.** Quote an error someone will search for, not every message along the way.
@@ -54,3 +55,5 @@ Leave these out of `docs/`:
 - **Log lines.** Say which `vo_…` lines to include in a report when it helps. The [support bundle](docs/troubleshooting.md#reporting-a-problem) collects the logs.
 
 Each topic lives on one page, and other pages link to it. A new setting or command also goes in [`docs/settings.md`](docs/settings.md), and a new file or service the installer touches gets a row in [`docs/under-the-hood.md`](docs/under-the-hood.md) saying what it is.
+
+`scripts/check_docs.py` checks the parts a script can. It checks that links and their headings resolve, from code too, and that no release history is left in `docs/`. It also checks that each setting, command, service, and state file is documented, and that each setting is in Valve Oil UI. Keep a heading's text when something links to it.

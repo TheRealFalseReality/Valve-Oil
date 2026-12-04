@@ -1,0 +1,31 @@
+name: check-pr-base
+
+# Pull requests target dev. Only a release, dev merged from this repository, targets main.
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  check-pr-base:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the base branch
+        env:
+          BASE: ${{ github.event.pull_request.base.ref }}
+          HEAD: ${{ github.event.pull_request.head.ref }}
+          SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          case "$BASE" in
+            dev) exit 0 ;;
+            main)
+              if [ "$HEAD" = dev ] && [ "$SAME_REPO" = true ]; then exit 0; fi
+              echo "::error::Pull requests target dev. Only a release (dev from this repository) targets main. Change the base branch to dev."
+              exit 1 ;;
+            *)
+              echo "::error::Pull requests target dev, not $BASE. Change the base branch to dev."
+              exit 1 ;;
+          esac

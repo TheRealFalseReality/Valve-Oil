@@ -227,6 +227,8 @@ With the [Valve Oil Box firmware](firmware.md#qidi-box-firmware), which the inst
 - Each reader serves two slots, 1A with 1B and 1C with 1D. A spool may need a full turn before it reads.
 - With [Spoolman](spoolman.md#spools-with-tags), a tag also brings its spool to the slot.
 
+<a id="anycubic-elegoo-and-bambu-lab-filaments"></a>
+
 ### Anycubic, Elegoo, Bambu Lab, and Creality filaments
 
 Klipper adds 30 Anycubic, 32 Elegoo, 49 Bambu Lab, and 34 Creality filaments to [QIDI's filament list](#editing-qidis-filament-list) when it starts, if they're missing, so you can pick them with or without tags. Their names and nozzle temperatures come from the vendors' slicer profiles, and their Box and drying settings from QIDI's filament of the same type. QIDI's filaments and yours are never changed. The touchscreen offers them for a print by their type, so an Anycubic PLA+ slot can print a PLA file (see [Touchscreen greying out filament of the right type](fixes.md#touchscreen-greying-out-filament-of-the-right-type)). After a firmware update replaces QIDI's list, they're added again once Valve Oil is reinstalled.

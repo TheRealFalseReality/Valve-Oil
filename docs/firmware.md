@@ -55,6 +55,8 @@ Valve Oil finishes a THR flash that something interrupts, such as the installer 
 
 **Keep the printer powered on while the THR is flashed.** It takes a few seconds, once per printer. On most printers, Valve Oil finishes the flash after a power cut. Some THR bootloaders only listen for a few seconds after power-on, and on those a power cut at the wrong moment can leave the THR needing a programmer on its SWD pins. Which bootloaders do what is in [THR-only operations](../firmware/FLASHING.md).
 
+<a id="qidi-box-shutdown-fix"></a>
+
 ## QIDI Box firmware
 
 QIDI's USB Box firmware turns every Klipper shutdown of the Box, such as an emergency stop or a heater safety limit, into a restart. Klipper then reports `Lost communication with MCU 'mcu_boxN'` instead of the reason, and every other Box drops too. The Valve Oil Box firmware keeps the Box connected, so Klipper shows what actually happened.
