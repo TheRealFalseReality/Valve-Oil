@@ -42,6 +42,31 @@ sys.modules.setdefault("requests", types.ModuleType("requests"))
 
 import configfile  # noqa: E402  (Klipper's)
 import gcode as klipper_gcode  # noqa: E402  (Klipper's)
+import jinja2  # noqa: E402
+
+_jinja_compile = jinja2.Environment.compile
+_compiled: dict[tuple, object] = {}
+
+
+def _cached_compile(env, source, name=None, filename=None, raw=False, defer_init=False):
+    """Environment.compile, compiling each macro's source once per process instead of once per printer built.
+
+    Each test builds its own printer, which loads every macro and compiles its template, and compiling is most of
+    a flow test's time. The code object doesn't hold the environment: Template.from_code runs it with the one given.
+    """
+    if not isinstance(source, str):
+        return _jinja_compile(env, source, name, filename, raw, defer_init)
+    key = (source, name, filename, raw, defer_init, env.block_start_string, env.block_end_string,
+           env.variable_start_string, env.variable_end_string, env.comment_start_string, env.comment_end_string,
+           env.line_statement_prefix, env.line_comment_prefix, env.trim_blocks, env.lstrip_blocks,
+           env.newline_sequence, env.keep_trailing_newline, env.optimized, env.autoescape, env.is_async,
+           tuple(sorted(env.extensions)))
+    if key not in _compiled:
+        _compiled[key] = _jinja_compile(env, source, name, filename, raw, defer_init)
+    return _compiled[key]
+
+
+jinja2.Environment.compile = _cached_compile
 
 FIRMWARE = {"max4": "01.01.07.02", "plus5": "01.01.02.02", "smart5": "smart5-01.01.02.01"}
 

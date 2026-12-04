@@ -23,6 +23,7 @@ from installer.runtime import static_build
 from installer.runtime import moonraker_speedups
 from installer.runtime.compatibility import load_supported_upgrade_sources, validate_manifest_compatibility
 from installer.runtime.manifest import load_manifest
+from scripts.vo_cache import cache_dir
 from installer.runtime.mirror import managed_tree_source_files
 from scripts import usb_drive_image
 from installer.runtime.naming import (
@@ -77,8 +78,8 @@ ALLOWED_DIRECTORIES = [
     # Valve Oil's Klipper, which the installer builds its tree from on the printer.
     "klipper",
 ]
-# Release downloads are cached by checksum outside the bundled tree.
-DOWNLOAD_CACHE = REPO_ROOT / "build/downloads"
+# Release downloads are cached by checksum outside the checkout (scripts/vo_cache.py).
+DOWNLOAD_CACHE = cache_dir("downloads")
 VALVE_OIL_UI_BUILD = REPO_ROOT / "build/valve-oil-ui"
 # Fixed entry metadata keeps the Valve Oil UI archive identical for identical build output.
 ZIP_TIMESTAMP = (1980, 1, 1, 0, 0, 0)

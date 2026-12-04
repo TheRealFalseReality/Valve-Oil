@@ -77,7 +77,7 @@ jobs:
       - name: Restore download cache
         uses: actions/cache@v4
         with:
-          path: build/downloads
+          path: ~/.cache/valve-oil/downloads
           key: installer-downloads-${{ hashFiles('installer/package.yaml') }}
           restore-keys: installer-downloads-
       - name: Build release installer bundle and USB drive image

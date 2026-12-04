@@ -23,7 +23,7 @@ REPO_URL = re.compile(r"https://github\.com/thelegendtubaguy/valve-oil/(?:blob|t
 MD_LINK = re.compile(r"\]\(([^)\s]+)\)")
 CODE_DOC_LINK = re.compile(r"[\"'`/](?:docs/)?([a-z0-9-]+\.md)#([\w-]+)[\"'`]")
 FENCE = re.compile(r"^```.*?^```", re.MULTILINE | re.DOTALL)
-SKIP_DIRS = {".git", "node_modules", "openspec", "stock", ".pi", "build", "dist"}
+SKIP_DIRS = {".git", "node_modules", "openspec", "stock", ".agents", "build", "dist"}
 
 HISTORY = re.compile(r"\b(?:before|since|until|from) (?:v?26\.\d+\.\d+\.\d+|26\.\d+)|"
                      r"\b26\.\d+\.\d+\.\d+ (?:and|or) (?:later|newer|earlier|older)|releases? (?:before|after) 26\.", re.IGNORECASE)
