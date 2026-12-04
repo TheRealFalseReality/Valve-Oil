@@ -20,6 +20,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Callable
 
+from . import printer_disruption
 from .errors import InstallerError
 from .fs_atomic import atomic_write_text, fsync_directory
 from .models import RuntimePaths
@@ -407,7 +408,7 @@ def retire_earlier_host_files(
     units = [(unit, stop) for unit, stop in EARLIER_UNITS if _owned(_map(root, f"{SYSTEMD_DIR}/{unit}"))]
     for unit, stop in units:
         if stop:
-            _sudo(["systemctl", "stop", unit], root=root, run=run, password=sudo_password)
+            _sudo(printer_disruption.systemctl(None, "stop", unit), root=root, run=run, password=sudo_password)
         if unit in EARLIER_PARENT_UNITS and _active(unit, root=root, run=run):
             continue
         _sudo(["systemctl", "disable", unit], root=root, run=run, password=sudo_password)

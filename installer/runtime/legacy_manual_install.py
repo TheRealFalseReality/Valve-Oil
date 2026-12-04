@@ -7,6 +7,7 @@ from pathlib import Path
 
 from . import messages
 from .backup import create_config_backup, format_backup_timestamp, utc_now
+from . import printer_disruption
 from .errors import InstallerError, OperationCancelled
 from .fs_atomic import atomic_delete, atomic_write_bytes, atomic_write_text
 from .install_screen import touchscreen_held
@@ -123,7 +124,7 @@ def maybe_reset_legacy_manual_install(
         backup_path=backup_path,
         detected_firmware=detected_firmware,
     )
-    _restart_qidiclient(reporter=reporter, input_stream=input_stream, environ=environ, run=run)
+    _restart_qidiclient(paths=paths, reporter=reporter, input_stream=input_stream, environ=environ, run=run)
     reporter.line(messages.LEGACY_MANUAL_INSTALL_RESET_COMPLETE)
     reporter.debug(
         event="install.legacy_manual.reset_complete",
@@ -245,7 +246,7 @@ def _restore_stock_files(*, source_root: Path, paths: RuntimePaths, journal: Rol
             atomic_write_bytes(target, data, mode=0o644)
 
 
-def _restart_qidiclient(*, reporter, input_stream, environ: dict[str, str], run) -> None:
+def _restart_qidiclient(*, paths: RuntimePaths, reporter, input_stream, environ: dict[str, str], run) -> None:
     if touchscreen_held():
         return  # the install starts the app when it ends (install_screen.py)
     if shutil.which("systemctl") is None:
@@ -260,7 +261,7 @@ def _restart_qidiclient(*, reporter, input_stream, environ: dict[str, str], run)
             input_stream=input_stream,
         )
         run_sudo_or_raise(
-            ["systemctl", "restart", QIDICLIENT_SERVICE],
+            printer_disruption.systemctl(paths, "restart", QIDICLIENT_SERVICE),
             messages.LEGACY_MANUAL_QIDICLIENT_RESTART_FAILED,
             run=run,
             password=sudo_password,

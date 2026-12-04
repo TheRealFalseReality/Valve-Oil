@@ -3,10 +3,11 @@ from __future__ import annotations
 import io
 import subprocess
 import unittest
+from unittest import mock
 from datetime import datetime, timezone
 from pathlib import Path
 
-from installer.runtime import host_reboot
+from installer.runtime import host_reboot, printer_disruption
 from installer.runtime.host_reboot import (
     HostRebootError,
     arm_auto_update_reboot_followup,
@@ -21,7 +22,7 @@ from installer.runtime.host_reboot import (
 )
 from installer.runtime.models import RuntimePaths
 from installer.runtime.reporter import PlainReporter
-from installer.tests.helpers import _JsonResponse, add_merged_usr, moonraker_urlopen, temp_path
+from installer.tests.helpers import FakeKlipperSocket, _JsonResponse, add_merged_usr, moonraker_urlopen, temp_path
 from installer.runtime import boot_path
 
 
@@ -121,6 +122,25 @@ class HostRebootTests(unittest.TestCase):
             )
         )
         self.assertEqual(calls[-1][-2:], ["systemctl", "reboot"])
+
+    def test_a_print_started_after_the_idle_check_is_never_rebooted_under(self):
+        # Moonraker answered idle; a print started before the reboot command. Klipper is asked again right before
+        # it, and the reboot waits for a later run.
+        self._write_marker()
+        klipper = FakeKlipperSocket(status={"print_stats": {"state": "printing"}, "virtual_sdcard": {"is_active": True}})
+        self.addCleanup(klipper.close)
+        calls: list[list[str]] = []
+
+        def run(command, **kwargs):
+            calls.append(command)
+            return subprocess.CompletedProcess(command, 0)
+
+        stream = io.StringIO()
+        with mock.patch.object(printer_disruption, "klipper_sockets", lambda paths=None: [klipper.path]):
+            self.assertFalse(perform_scheduled_host_reboot(self.paths, reporter=PlainReporter(stream), environ={},
+                                                           urlopen=moonraker_urlopen("standby"), run=run))
+        self.assertFalse([command for command in calls if command[-2:] == ["systemctl", "reboot"]])
+        self.assertIsNotNone(read_host_reboot_marker(self.paths))
 
     def test_a_printer_that_would_not_start_again_is_never_rebooted(self):
         # QIDI's Format External Storage replaced /sbin with a directory: no /sbin/init, so the next start would stop

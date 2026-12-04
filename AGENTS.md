@@ -26,7 +26,7 @@ The checks under **Checks** hold the project's rules; a failing check says what 
 
 Run what applies to what you touched:
 
-- Installer, macros, Klipper modules, slicer packs: `python3 scripts/run_installer_core_tests.py` (also runs the G-code path checks)
+- Installer, macros, Klipper modules, slicer packs: `python3 scripts/run_installer_core_tests.py` (also runs the G-code path checks and `scripts/check_print_disruption.py`)
 - G-code path contracts: `python3 scripts/check_gcode_paths.py --write`, then `python3 scripts/check_gcode_paths.py`
 - Valve Oil macro `.cfg`: `python3 scripts/format_klipper_configs.py`
 - Slicer G-code: `python3 scripts/check_slicer_macros.py`
