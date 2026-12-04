@@ -35,7 +35,7 @@ from .box_enablement import (
     maybe_repair_saved_variables,
     verify_pending_saved_variable_expectations,
 )
-from . import earlier_names, messages, safety, update_window
+from . import earlier_names, messages, printer_disruption, safety, update_window
 from .errors import (
     ActivePrintError,
     FirmwareDetectionError,
@@ -226,7 +226,7 @@ def remove_auto_update_units(*, environ: dict[str, str] | None, run: RunFn, pass
             (directory / name).unlink()
         return
     if TIMER_NAME in owned:
-        _run_sudo_ignore_failure(["systemctl", "disable", "--now", TIMER_NAME], run=run, password=password or "")
+        _run_sudo_ignore_failure(printer_disruption.systemctl(None, "disable", "--now", TIMER_NAME), run=run, password=password or "")
     for name in owned:
         _run_sudo_ignore_failure(["rm", "-f", str(directory / name)], run=run, password=password or "")
     _run_sudo_ignore_failure(["systemctl", "daemon-reload"], run=run, password=password or "")

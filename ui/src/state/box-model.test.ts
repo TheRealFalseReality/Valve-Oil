@@ -48,7 +48,7 @@ function box({
     settings: {},
     server: null,
     host: null,
-    filesRev: 0,
+    fileRevs: {},
     historyRev: 0,
   }
   return deriveBox(printer, lists)

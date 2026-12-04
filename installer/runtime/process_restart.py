@@ -8,6 +8,7 @@ import urllib.request
 from collections.abc import Mapping, Sequence
 from pathlib import PurePosixPath
 
+from . import printer_disruption
 from .errors import InstallerError
 from .fs_atomic import atomic_delete, atomic_write_text
 from .source_patches import destination_path, sha256_bytes
@@ -39,16 +40,6 @@ def server_info_url(moonraker_url: str) -> str:
     return urllib.parse.urlunsplit((parts.scheme, parts.netloc, f"{prefix}/server/info", "", ""))
 
 
-def service_restart_url(moonraker_url: str) -> str:
-    parts = urllib.parse.urlsplit(moonraker_url)
-    prefix = parts.path.removesuffix("/printer/objects/query")
-    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, f"{prefix}/machine/services/restart", "", ""))
-
-
-def firmware_restart_url(moonraker_url: str) -> str:
-    parts = urllib.parse.urlsplit(moonraker_url)
-    prefix = parts.path.removesuffix("/printer/objects/query")
-    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, f"{prefix}/printer/firmware_restart", "", ""))
 
 
 def restart_entries(manifest) -> dict[str, str]:
@@ -211,9 +202,10 @@ def restart_klipper_service(
 
 
 def request_klipper_restart(paths, *, urlopen=urllib.request.urlopen) -> None:
-    """Ask Moonraker to restart the Klipper service, without waiting for it."""
+    """Ask Moonraker to restart the Klipper service, without waiting for it. Raises ActivePrintError, and restarts
+    nothing, while a print is running or paused."""
     request = urllib.request.Request(
-        service_restart_url(paths.moonraker_url),
+        printer_disruption.klipper_restart_url(paths),
         data=b'{"service":"klipper"}',
         method="POST",
         headers={"Content-Type": "application/json"},
