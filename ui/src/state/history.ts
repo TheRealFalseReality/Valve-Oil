@@ -2,7 +2,8 @@
 // (notify_history_changed, notify_job_queue_changed, notify_timelapse_event) as Fluidd's history, jobQueue, and
 // timelapse stores are.
 import { useEffect, useState } from 'react'
-import { client, printer, useConnected, usePrinter } from './printer'
+import { client, printer, useConnected, useFilesRev, usePrinter } from './printer'
+import { callShared } from './files'
 import { createStore, useStore } from '../lib/store'
 import { toast } from '../components/toast'
 import { t } from '../i18n'
@@ -156,14 +157,13 @@ function onTimelapseEvent(e: TimelapseEvent) {
 
 /** The timelapse folder, re-read when Moonraker reports file changes. */
 export function useTimelapseFiles(): TimelapseFile[] | null {
-  const rev = usePrinter((s) => s.filesRev)
+  const rev = useFilesRev('timelapse')
   const ready = useConnected()
   const [files, setFiles] = useState<TimelapseFile[] | null>(null)
   useEffect(() => {
     if (!ready) return
     let live = true
-    client
-      .call<TimelapseFile[]>('server.files.list', { root: 'timelapse' })
+    callShared<TimelapseFile[]>('server.files.list', { root: 'timelapse' }, rev)
       .then((f) => live && setFiles(f.filter((x) => !x.path.startsWith('.') && !x.path.includes('/.'))))
       .catch(() => live && setFiles([]))
     return () => {
