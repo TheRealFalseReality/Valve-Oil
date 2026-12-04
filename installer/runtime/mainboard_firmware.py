@@ -21,6 +21,7 @@ from .board_guard import critical_window, detached
 from .board_images import BOARD_MANIFESTS, board_manifest_path, installed_printer, pinned_for_installed_printer, runs_target_firmware
 from .box_firmware import (SERVICES, _write_image, admitted_backup, pending_record, start_recorded_services,
                            support_message, tool_finding, usb_path_for_serial)
+from . import printer_disruption
 from .errors import InstallerError
 from .fs_atomic import atomic_write_text, fsync_directory
 from .path_safety import ensure_runtime_path_has_no_symlink_components
@@ -295,7 +296,7 @@ def run_mainboard_firmware(
         return result
 
     def service_action(verb_name, service):
-        result = run_sudo(["systemctl", verb_name, service], run=session, password=password, timeout=60)
+        result = run_sudo(printer_disruption.systemctl(paths, verb_name, service), run=session, password=password, timeout=60)
         if result.returncode:
             raise MainboardFirmwareError("Could not " + verb_name + " " + service)
 

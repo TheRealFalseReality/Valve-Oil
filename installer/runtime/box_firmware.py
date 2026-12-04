@@ -21,6 +21,7 @@ from pathlib import Path
 from .auto_update import LOCK_HELD_ENV
 from .board_guard import critical_window, detached
 from .board_images import BOARD_MANIFESTS, runs_target_firmware
+from . import printer_disruption
 from .errors import InstallerError
 from .fs_atomic import atomic_delete, atomic_write_text, fsync_directory
 from .path_safety import ensure_runtime_path_has_no_symlink_components
@@ -507,7 +508,7 @@ def run_box_firmware(
         return result
 
     def service_action(verb_name, service):
-        result = run_sudo(["systemctl", verb_name, service], run=session, password=password, timeout=60)
+        result = run_sudo(printer_disruption.systemctl(paths, verb_name, service), run=session, password=password, timeout=60)
         if result.returncode:
             raise BoxFirmwareError("Could not " + verb_name + " " + service)
 

@@ -837,6 +837,10 @@ def _restart_klipper_later() -> None:
     time.sleep(KLIPPER_RESTART_DELAY)
     try:
         restart_klipper()
+    except PrintRunning as exc:
+        _klipper_restart["error"] = f"Klipper wasn't restarted because {exc}; restart Klipper once no print is running to finish switching"
+        log(f"Klipper restart for the switch refused: {exc}")
+        return
     except (OSError, ValueError) as exc:
         _klipper_restart["error"] = "Moonraker didn't restart Klipper; restart Klipper to finish switching"
         log(f"Klipper restart failed: {exc}")
@@ -845,7 +849,7 @@ def _restart_klipper_later() -> None:
         _klipper_restart["restarting"] = False
     try:
         firmware_restart_if_board_shut_down()
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, PrintRunning) as exc:
         log(f"Klipper firmware restart after the switch failed: {exc}")
 
 
@@ -867,14 +871,38 @@ def firmware_restart_if_board_shut_down(wait: float = 60.0) -> None:
         if state == "error":
             if "as it is shutdown" in message:
                 log("Klipper: a board is still shut down; firmware restart")
+                ensure_no_print()  # a halted Klipper can't print; checked all the same
                 request = urllib.request.Request(f"{MOONRAKER}/printer/firmware_restart", data=b"", method="POST")
                 with urllib.request.urlopen(request, timeout=30.0) as response:
                     response.read()
             return
 
 
+class PrintRunning(Exception):
+    """A print is running or paused, or its state can't be read, so Klipper isn't restarted under it."""
+
+
+def ensure_no_print() -> None:
+    """Raise PrintRunning unless no print can be running: Klipper isn't ready, or it reports none running, paused, or
+    starting. installer/runtime/printer_disruption.py checks the same before the installer ends a print's services."""
+    if _klipper_state() not in ("ready", None):
+        return
+    try:
+        status = _moonraker_objects(("print_stats", "virtual_sdcard", "pause_resume"))
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise PrintRunning("the print state can't be read") from exc
+    state = _record(status.get("print_stats")).get("state")
+    active = _record(status.get("virtual_sdcard")).get("is_active")
+    if not isinstance(state, str) or not isinstance(active, bool):
+        raise PrintRunning("the print state can't be read")
+    if active or state in ("printing", "paused", "extracting") or _record(status.get("pause_resume")).get("is_paused") is True:
+        raise PrintRunning("a print is running or paused")
+
+
 def restart_klipper() -> None:
-    """Ask Moonraker to restart the Klipper service, as installer/runtime/process_restart.py does."""
+    """Ask Moonraker to restart the Klipper service, as installer/runtime/process_restart.py does, once no print is
+    running: the switch was allowed a moment ago, and a print may have started since."""
+    ensure_no_print()
     request = urllib.request.Request(f"{MOONRAKER}/machine/services/restart", data=b'{"service": "klipper"}',
                                      method="POST", headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(request, timeout=30.0) as response:
