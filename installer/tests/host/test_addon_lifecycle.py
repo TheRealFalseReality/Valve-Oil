@@ -1,18 +1,23 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import io
 import json
 import os
+import shutil
 import tarfile
 import tempfile
 import threading
+import time
+import types
 import unittest
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from subprocess import CompletedProcess
+from unittest.mock import patch
 
 from installer.runtime import addons
 from installer.runtime.models import AddonSpec, AddonsSpec, SystemKernelModuleSpec, SystemWheelSpec
@@ -449,6 +454,185 @@ def _deb(members: dict[str, bytes]) -> bytes:
 def _load_server():
     path = Path(__file__).resolve().parents[2] / "system/vo_addons.py"
     return load_source("vo_addons_under_test", path)
+
+
+class SpoolmanSetupTests(unittest.TestCase):
+    def setUp(self):
+        self.server = _load_server()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "moonraker.conf"
+        self.server.MOONRAKER_CONF = self.path
+        self.original = b"[server]\r\nport: 7125\r\n"
+        self.path.write_bytes(self.original)
+        self.address = "http://spoolman.local:7912"
+        self.config = {"orig": {}, "files": [{"filename": "moonraker.conf", "sections": ["server"]}]}
+        self.server._spoolman_config = lambda: self.config
+        self.server._spoolman_busy = lambda: False
+        self.server._check_spoolman = lambda _: None
+        self.server._moonraker = lambda _: {"spoolman_connected": False}
+
+    def test_idle_save_waits_for_reload_and_reports_actual_connection(self):
+        def restart():
+            self.assertEqual(self.path.read_bytes(), self.original + b"\r\n[spoolman]\r\nserver: http://spoolman.local:7912\r\n")
+            self.config["orig"]["spoolman"] = {"server": self.address}
+
+        self.server._restart_moonraker = restart
+        self.assertEqual(self.server.save_spoolman({"server": self.address, "previous": None}), {
+            "server": self.address, "connected": False, "printer_busy": False,
+        })
+        self.server._moonraker = lambda _: {"spoolman_connected": True}
+        self.assertTrue(self.server.spoolman_status()["connected"])
+
+    def test_busy_or_unreachable_leaves_config_untouched(self):
+        self.server._spoolman_busy = lambda: True
+        with patch.object(self.server, "_restart_moonraker") as restart, patch.object(self.server, "_check_spoolman") as probe:
+            with self.assertRaises(self.server.Conflict):
+                self.server.save_spoolman({"server": self.address, "previous": None})
+            probe.assert_not_called()
+            self.server._spoolman_busy = lambda: False
+            probe.side_effect = self.server.RequestError(502, "unreachable")
+            with self.assertRaises(self.server.RequestError):
+                self.server.save_spoolman({"server": self.address, "previous": None})
+            restart.assert_not_called()
+        self.assertEqual(self.path.read_bytes(), self.original)
+
+    def _clock(self):
+        clock = types.SimpleNamespace(now=0.0)
+        clock.monotonic = lambda: clock.now
+        clock.sleep = lambda seconds: setattr(clock, "now", clock.now + seconds)
+        self.server.time = clock
+        return clock
+
+    def test_restart_that_never_happens_restores_original(self):
+        # Moonraker kept answering with the old address for the whole wait, so it still runs on the old file.
+        clock = self._clock()
+        with patch.object(self.server, "_restart_moonraker", side_effect=OSError):
+            with self.assertRaisesRegex(self.server.RequestError, "previous address was put back"):
+                self.server.save_spoolman({"server": self.address, "previous": None})
+        self.assertGreaterEqual(clock.now, self.server.SPOOLMAN_RESTART_SECONDS)
+        self.assertEqual(self.path.read_bytes(), self.original)
+
+    def test_refused_restart_restores_original_at_once(self):
+        clock = self._clock()
+        refused = urllib.error.HTTPError(self.server.MOONRAKER_URL + "/server/restart", 400, "Bad Request", {}, io.BytesIO())
+        self.addCleanup(refused.close)
+        with patch.object(self.server, "_restart_moonraker", side_effect=refused):
+            with self.assertRaisesRegex(self.server.RequestError, "refused"):
+                self.server.save_spoolman({"server": self.address, "previous": None})
+        self.assertEqual(clock.now, 0.0)
+        self.assertEqual(self.path.read_bytes(), self.original)
+
+    def test_slow_restart_keeps_the_new_file(self):
+        # Moonraker stopped answering after the restart and isn't back by the deadline. It may have read the new
+        # file already, so putting the old one back could leave Moonraker and the file disagreeing.
+        self._clock()
+        config = self.server._spoolman_config
+        answers = iter([config()])
+
+        def down():
+            try:
+                return next(answers)
+            except StopIteration:
+                raise self.server.RequestError(503, "down") from None
+
+        self.server._restart_moonraker = lambda: setattr(self.server, "_spoolman_config", down)
+        with self.assertRaisesRegex(self.server.RequestError, "new address is saved"):
+            self.server.save_spoolman({"server": self.address, "previous": None})
+        self.assertIn(b"server: http://spoolman.local:7912", self.path.read_bytes())
+
+    def test_restart_that_comes_back_after_going_down_succeeds(self):
+        self._clock()
+        config = self.server._spoolman_config
+        answers = iter([None, None])
+
+        def restarting():
+            if next(answers, "back") is None:
+                raise self.server.RequestError(503, "down")
+            self.config["orig"]["spoolman"] = {"server": self.address}
+            return config()
+
+        self.server._restart_moonraker = lambda: setattr(self.server, "_spoolman_config", restarting)
+        self.assertEqual(self.server.save_spoolman({"server": self.address, "previous": None})["server"], self.address)
+
+    def test_config_folder_reached_through_a_link_saves(self):
+        real = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, real)
+        link = Path(tempfile.mkdtemp()) / "config"
+        self.addCleanup(shutil.rmtree, link.parent)
+        link.symlink_to(real, target_is_directory=True)
+        self.path = link / "moonraker.conf"
+        self.path.write_bytes(self.original)
+        self.server.MOONRAKER_CONF = self.path
+        self.server._restart_moonraker = lambda: self.config["orig"].update(spoolman={"server": self.address})
+        self.server.save_spoolman({"server": self.address, "previous": None})
+        self.assertIn(b"[spoolman]", (real / "moonraker.conf").read_bytes())
+
+    def test_linked_or_outside_file_is_refused(self):
+        outside = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, outside)
+        (outside / "spoolman.conf").write_text("[spoolman]\nserver: http://previous.local:7912\n")
+        self.path.with_name("linked.conf").symlink_to(outside / "spoolman.conf")
+        self.config["orig"]["spoolman"] = {"server": "http://previous.local:7912"}
+        for name in ("linked.conf", f"../{outside.name}/spoolman.conf"):
+            self.config["files"][1:] = [{"filename": name, "sections": ["spoolman"]}]
+            with self.subTest(name=name), self.assertRaises(self.server.Conflict):
+                self.server.save_spoolman({"server": self.address, "previous": "http://previous.local:7912"})
+        self.assertIn("previous.local", (outside / "spoolman.conf").read_text())
+
+    def test_hand_written_address_is_shown_and_can_be_replaced(self):
+        written = "https://user:pass@proxy.example/spoolman"
+        self.path.write_text(f"[server]\nport: 7125\n\n[spoolman]\nserver: {written}\n")
+        self.config["files"][0]["sections"].append("spoolman")
+        self.config["orig"]["spoolman"] = {"server": written}
+        self.assertEqual(self.server.spoolman_status()["server"], written)
+        self.server._restart_moonraker = lambda: self.config["orig"]["spoolman"].update(server=self.address)
+        self.server.save_spoolman({"server": self.address, "previous": written})
+        self.assertEqual(self.path.read_text(), f"[server]\nport: 7125\n\n[spoolman]\nserver: {self.address}\n")
+
+    def test_moonraker_errors_become_request_errors(self):
+        server = _load_server()
+        for result in (http.client.IncompleteRead(b""), {"orig": {}, "files": [{"filename": 1}]}, {"orig": [], "files": []}):
+            def moonraker(_path, result=result):
+                if isinstance(result, Exception):
+                    raise result
+                return result
+
+            server._moonraker = moonraker
+            with self.subTest(result=result), self.assertRaises(server.RequestError):
+                server._spoolman_config()
+        with patch.object(server, "_get_json", side_effect=http.client.BadStatusLine("")):
+            self.assertTrue(server._spoolman_busy())
+
+    def test_slow_name_lookup_fails_within_its_limit(self):
+        server = _load_server()
+        server.SPOOLMAN_LOOKUP_SECONDS = 0.05
+        release = threading.Event()
+        self.addCleanup(release.set)
+        with patch.object(server.socket, "getaddrinfo", side_effect=lambda *_a, **_k: release.wait(5) and []):
+            started = time.monotonic()
+            with self.assertRaises(server.RequestError):
+                server._check_spoolman("http://spoolman.local:7912")
+        self.assertLess(time.monotonic() - started, 1.0)
+
+    def test_update_preserves_other_options_in_the_included_file(self):
+        other = self.path.with_name("spoolman.conf")
+        previous = "http://previous.local:7912"
+        old = "# Keep me\n[spoolman]\nserver = previous.local:7912 # keep\nsync_rate: 6\n"
+        other.write_text(old)
+        self.config["files"].append({"filename": other.name, "sections": ["spoolman"]})
+        self.config["orig"]["spoolman"] = {"server": "previous.local:7912"}
+        self.server._restart_moonraker = lambda: self.config["orig"]["spoolman"].update(server=self.address)
+        with self.assertRaises(self.server.Conflict):
+            self.server.save_spoolman({"server": self.address, "previous": None})
+        self.server.save_spoolman({"server": self.address, "previous": previous})
+        self.assertEqual(other.read_text(), old.replace("previous.local:7912", self.address))
+        self.assertEqual(self.path.read_bytes(), self.original)
+
+    def test_rejects_addresses_that_could_change_configuration_syntax(self):
+        for value in ("file:///etc/hosts", "http://a:p@spoolman.local", "http://a\n[server]", "http://a/#fragment", "http://a/../x", "http://a:0"):
+            with self.subTest(value=value), self.assertRaises(self.server.RequestError):
+                self.server._spoolman_address(value)
 
 
 class AddonServiceRequestTests(unittest.TestCase):

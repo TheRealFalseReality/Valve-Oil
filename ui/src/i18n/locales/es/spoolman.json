@@ -1,5 +1,17 @@
 {
   "change_spool": "Cambiar bobina",
+  "setup": {
+    "address": "Dirección del servidor Spoolman",
+    "save": "Guardar y conectar",
+    "not_configured": "Sin configurar",
+    "connecting": "Guardando y conectando…",
+    "connected": "Conectado",
+    "disconnected": "Dirección guardada, pero Moonraker no está conectado a Spoolman.",
+    "unavailable": "No se pudo leer la configuración de Spoolman.",
+    "busy": "Espera a que la impresora y los complementos estén inactivos para guardar.",
+    "stale": "La dirección guardada cambió. Recarga la página antes de volver a intentarlo.",
+    "inventory": "Si es otro inventario, revisa las asignaciones en Inicio antes de imprimir. Se conservan los ID de las bobinas."
+  },
   "active_spool": "Bobina activa",
   "open_in_spoolman": "Abrir en Spoolman",
   "inactive": "El seguimiento de filamento está inactivo. Para empezar, selecciona una bobina.",

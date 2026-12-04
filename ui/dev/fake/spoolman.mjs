@@ -111,7 +111,7 @@ function view(s) {
 
 export function install(fake) {
   const { args, set, broadcast, pushConsole, rpcError } = fake
-  const enabled = 'spoolman' in args
+  let enabled = 'spoolman' in args
   const mode = typeof args.spoolman === 'string' && !args.spoolman.startsWith('--') ? args.spoolman : 'live'
   let reachable = mode !== 'offline'
   let active = null
@@ -264,20 +264,44 @@ export function install(fake) {
     return false
   })
 
-  if (!enabled) return
-
   const port = Number(args.port ?? 7125)
-  const server = `http://127.0.0.1:${port}/spoolman`
+  const demo = `http://127.0.0.1:${port}/spoolman`
+  let server = enabled ? demo : null
+
+  fake.http(async (req, res, path) => {
+    const setup = '/vo-addons/api/addons/spoolman'
+    if (path !== setup && path !== `${setup}/configure`) return false
+    const printerBusy = ['printing', 'paused'].includes(st().print_stats?.state) || st().idle_timeout?.state === 'Printing'
+    const send = (code, body) => {
+      res.writeHead(code, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify(body))
+      return true
+    }
+    if (req.method === 'POST' && path !== setup) {
+      if (req.headers['x-valve-oil'] !== 'addons') return send(403, { error: 'Missing X-Valve-Oil header.' })
+      if (printerBusy) return send(409, { error: 'Spoolman can be configured only while the printer is idle.' })
+      let raw = ''
+      for await (const chunk of req) raw += chunk
+      let body
+      try { body = JSON.parse(raw) } catch { return send(400, { error: 'Expected a JSON request.' }) }
+      if (body?.previous !== server) return send(409, { error: 'The saved address changed.' })
+      if (body?.server !== demo || !reachable) return send(502, { error: "The printer couldn't reach Spoolman at that address." })
+      enabled = true
+      server = demo
+      fake.closeMoonrakerSockets()
+    } else if (req.method !== 'GET' || path !== setup) return send(405, { error: 'Method not allowed.' })
+    return send(200, { server, connected: enabled && reachable, printer_busy: printerBusy })
+  })
 
   fake.wrap('server.info', async (p, ws, next) => {
     const info = await next(p, ws)
-    return { ...info, components: [...info.components, 'spoolman'] }
+    return enabled ? { ...info, components: [...info.components, 'spoolman'] } : info
   })
   fake.wrap('server.config', async (p, ws, next) => {
     const r = await Promise.resolve()
       .then(() => next(p, ws))
       .catch(() => ({ config: {}, orig: {}, files: [] }))
-    return { ...r, config: { ...r.config, spoolman: { server, sync_rate: 5 } } }
+    return enabled ? { ...r, config: { ...r.config, spoolman: { server, sync_rate: 5 } } } : r
   })
 
   const proxyError = (status_code, message) => ({ response: null, error: { status_code, message } })
@@ -324,7 +348,7 @@ export function install(fake) {
     if (mode === 'cors') res.removeHeader('Access-Control-Allow-Origin')
     if (path === '/spoolman/api/v1/info') {
       res.writeHead(200, { 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ version: '0.22.1' }))
+      res.end(JSON.stringify({ version: '0.22.1', db_type: 'sqlite' }))
       return true
     }
     const id = /\/spool\/show\/(\d+)$/.exec(path)?.[1]
