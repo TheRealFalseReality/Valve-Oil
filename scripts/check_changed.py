@@ -75,9 +75,8 @@ CHECKS = (
                  "scripts/render_touchscreen_images.py", "scripts/fonts/", "scripts/thr_bootloaders.py",
                  "scripts/klipper_debug_read.py", "scripts/build_kernel_modules.py", "scripts/build_klipper_chelper.py",
                  "scripts/lock_addon.py", "scripts/vo_cache.py"),
-          needs=("node", "bundle"), lane="ui"),
-    Check("ui", ("sh", "-c", "npm ci && npm run typecheck && npm test && npm run build"), cwd="ui",
-          paths=("ui/",), needs=("node",), lane="ui"),  # npm ci in ui/, as the bundle build does
+          # Building the bundle runs Valve Oil UI's npm ci, tests, typecheck, and build.
+          needs=("node", "bundle")),
     Check("openspec", ("openspec", "validate", "--all", "--strict"), paths=("openspec/",), needs=("openspec",)),
     Check("firmware", (FIRMWARE_PY, "scripts/check_firmware.py"),
           paths=("firmware/", "scripts/build_*_firmware.py", "scripts/check_*_firmware.py",
