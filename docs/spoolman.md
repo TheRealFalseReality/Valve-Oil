@@ -7,7 +7,7 @@
 ## Setting it up
 
 1. Run Spoolman on a computer the printer can reach. For live browser updates, allow the addresses you open Valve Oil or Fluidd at in Spoolman's `SPOOLMAN_CORS_ORIGIN`, separated by commas. Filament use is recorded even without this browser setting.
-2. In Valve Oil, open **Settings → Add-ons → Spoolman**. With the printer idle, enter the Spoolman address (for example `http://spoolman.local:7912`) and choose **Save and connect**. The printer checks the address before saving and restarts Moonraker. Once it connects, use the Spoolman card on Home to assign your spools. If Moonraker doesn't restart, the address you had is put back. If Moonraker restarts but takes longer than 30 seconds to come back, the new address stays saved and applies once it's back.
+2. In Valve Oil, open **Settings → Add-ons → Spoolman**. With the printer idle, enter the Spoolman address (for example `http://spoolman.local:7912`) and choose **Save and connect**. The printer checks the address before saving and restarts Moonraker. Once it connects, use the Spoolman card on Home to assign your spools. If Moonraker doesn't restart, the address you had is put back.
 
 For `https://`, use the hostname on a certificate the printer trusts. If Spoolman is behind a reverse proxy, include its path prefix if it has one (for example `https://print.example.com/spoolman`). The proxy must also allow WebSocket upgrades to `/api/v1/spool` under that prefix. Otherwise the address can be saved but Spoolman will stay disconnected.
 
@@ -47,7 +47,7 @@ With a USB Box on the [Valve Oil Box firmware](firmware.md#qidi-box-firmware), w
 - **A tag with no spool yet** clears the slot's spool, so the spool that was in the slot isn't charged for the new one. The console says so, and Valve Oil UI's Spoolman card lists the slot as **New spool**. Tap it to choose its spool. Until you do, the slot has no spool and its filament isn't charged.
 - **A spool without a tag**, or one whose tag the Box doesn't read, keeps the spool you gave the slot. Give the slot its new spool yourself when you change it.
 
-Tags change nothing while no slot has a spool, so Spoolman works as it does without this project. The Box reads a tag when you insert filament, or with **Read RFID** on the touchscreen. After updating to a release with this, each tagged spool is new to Valve Oil until you give it its spool once, so the first read of a spool you already gave a slot clears that slot's spool. Boxes on QIDI's firmware and RS-485 Boxes don't pass on which tag they read, so their slots keep the spool you give them.
+Tags change nothing while no slot has a spool, so Spoolman works as it does without this project. The Box reads a tag when you insert filament, or with **Read RFID** on the touchscreen. Boxes on QIDI's firmware and RS-485 Boxes don't pass on which tag they read, so their slots keep the spool you give them.
 
 ## How filament use is charged
 
@@ -58,4 +58,4 @@ When the printer records a slot as loaded, that slot's spool becomes Spoolman's 
 - **A load that fails** before the filament reaches the extruder is still charged for the extruder's draw, about 30 mm, because Spoolman charges whatever the extruder moves.
 - **Fluidd's spool prompt at print start** asks for one spool and gives it to whichever slot is loaded at that moment, which may not be the first one the print uses. If you give each slot its spool, turn off **Show spool selection dialog on print start** in Fluidd's Spoolman settings.
 
-Install and update also fix two problems in QIDI's Moonraker that came from the Moonraker version it's based on, 0.9.3. After a filament change, the new spool wasn't charged until the extruder had pushed past where the previous spool's filament had reached, so the length a Box unload pulls back went uncharged on every change. And Moonraker's connection to Spoolman could drop and reconnect, because QIDI's copy of Tornado, the web library Moonraker uses, can close a connection early when it's kept alive with pings.
+Valve Oil also fixes two problems in QIDI's Moonraker. The new spool after a filament change is charged from the start, where QIDI's skipped the length a Box unload pulled back. And Moonraker's connection to Spoolman no longer drops and reconnects.

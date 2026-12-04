@@ -23,7 +23,7 @@ Take any USB drive or SD card out of the printer before you start. Recovery mode
 
 ## 1. Try ADB first
 
-Valve Oil 26.11.15.1 and later keep ADB on the USB-C port of the board inside the printer. If the printer gets far enough into its boot, that's enough to get in.
+Valve Oil keeps ADB on the USB-C port of the board inside the printer. If the printer gets far enough into its boot, that's enough to get in.
 
 1. Install the Google USB Driver and extract Platform-Tools.
 2. Connect the board's USB-C port, marked `USB-OTG`, to a USB-A port on the computer.
@@ -44,11 +44,11 @@ Maskrom is the chip's built-in USB mode. It works however broken the system on t
 
 Never use **Upgrade Firmware**, **Upgrade**, **EraseAll**, **Erase Sectors**, or a ticked **Loader** row. They rewrite the board's own bootloader or wipe it.
 
-This loader reads and writes only within the first 32 MB of the eMMC. That covers the partition table, U-Boot, misc, and recovery, but not the system itself. Everything after this goes through the rescue system.
+This loader reaches only the start of the eMMC, not the system itself, so everything after this goes through the rescue system.
 
 ## 3. Start the rescue system
 
-QIDI's recovery partition has its own small Linux system. On the Max 4 it can't see the eMMC, because its device tree waits for a power-management chip the board doesn't have. The rescue image is that same recovery system started with the printer's normal kernel, which does see the eMMC. It also doesn't start QIDI's recovery program, which otherwise reboots the board every few seconds.
+The rescue image is QIDI's recovery system started with the printer's normal kernel, so it can reach the printer's storage.
 
 1. Load the loader as in [step 2](#2-maskrom).
 2. On **Download Image**, untick every row. Then tick only these two:
@@ -67,7 +67,7 @@ The eMMC is the 29.1 GiB device with six partitions. On the Max 4 it's `mmcblk1`
 
 ## 4. Save the logs
 
-Run `.\adb.exe shell`, then mount the system read-only. `noload` keeps even the filesystem journal from being replayed, so nothing on the eMMC changes:
+Run `.\adb.exe shell`, then mount the system read-only, so nothing on the eMMC changes:
 
 ```sh
 mkdir -p /mnt/root && mount -o ro,noload /dev/mmcblk1p6 /mnt/root && echo MOUNTED
@@ -101,11 +101,11 @@ On a working printer:
 - `sbin`, `bin`, and `lib` are links: `sbin -> usr/sbin`, `bin -> usr/bin`, and `lib -> usr/lib`.
 - `/usr/sbin/init` is a link to `/lib/systemd/systemd`.
 - `e2fsck -n` reports no errors.
-- The boot partition's sha256 matches `written` in `.vo_boot_logo.json` (`.tltg_boot_logo.json` on releases before 26.11.22.3), or `original` if Valve Oil's boot logo isn't installed.
+- The boot partition's sha256 matches `written` in `.vo_boot_logo.json` (or `.tltg_boot_logo.json`), or `original` if Valve Oil's boot logo isn't installed.
 
 ### `sbin` is a folder instead of a link
 
-This is the cause found so far. QIDI's touchscreen app does it when **Format External Storage** is used on a printer that doesn't have the FAT formatting tools; see [Why `sbin` breaks](#why-sbin-breaks). The folder then holds only `fatlabel`, `fsck.fat`, `mkfs.fat`, and their aliases, and the printer can't find `/sbin/init` when it boots.
+This is the cause found so far. QIDI's touchscreen app does it when **Format External Storage** is used on a printer that doesn't have the FAT formatting tools ([why](../scripts/RESCUE_KIT.md#why-sbin-breaks)). The folder then holds only `fatlabel`, `fsck.fat`, `mkfs.fat`, and their aliases, and the printer can't find `/sbin/init` when it boots.
 
 ```sh
 stat /mnt/root/sbin
@@ -119,7 +119,7 @@ ls -la /mnt/root/sbin/init /mnt/root/sbin/start-stop-daemon
 sync
 ```
 
-The `stat` line records when the folder was made, which dates the change in the journal. `e2fsck -fy` checks and repairs the filesystem before anything is written to it. The broken folder is kept as `/sbin.broken`.
+`e2fsck -fy` repairs the filesystem before anything is written to it. The broken folder is kept as `/sbin.broken`.
 
 ### `e2fsck -n` reports errors
 
@@ -132,7 +132,7 @@ e2fsck -fy /dev/mmcblk1p6
 
 ### The boot partition doesn't match
 
-Valve Oil keeps QIDI's boot partition as `vo_system_backups/boot-partition-<hash>.img` (`tltg_optimized_system_backups/` on releases before 26.11.22.3). Check that the backup's sha256 is the `original` in `.vo_boot_logo.json`, then write it back:
+Valve Oil keeps QIDI's boot partition as `vo_system_backups/boot-partition-<hash>.img` (or in `tltg_optimized_system_backups/`). Check that the backup's sha256 is the `original` in `.vo_boot_logo.json`, then write it back:
 
 ```sh
 B=$(ls /mnt/root/home/qidi/printer_data/vo_system_backups/boot-partition-*.img /mnt/root/home/qidi/printer_data/tltg_optimized_system_backups/boot-partition-*.img 2>/dev/null)
@@ -164,33 +164,10 @@ The printer should show the boot animation, then QIDI's touchscreen, and join th
 
 3. Run `~/valve-oil/install.sh` once Klipper is ready, to finish anything an earlier install left undone.
 
-The rescue image can stay on the recovery partition; QIDI's own recovery system doesn't see the eMMC on a Max 4 anyway. To put QIDI's back, write `recovery-original.img` at `0x00004800` in maskrom.
-
-## Why `sbin` breaks
-
-QIDI's system is merged-/usr. `/sbin`, `/bin`, and `/lib` are links into `/usr`, and `/sbin/init`, the first program the kernel starts, is found through the `/sbin` link.
-
-The touchscreen's **Format External Storage** button formats a USB drive as FAT32. Before it does, it looks for `mkfs.vfat` or `mkfs.fat` in `/usr/sbin`, `/sbin`, `/usr/bin`, and `/bin`. When neither is there, it runs `dpkg-deb -x /home/qidi/QIDI_Client/resource/mkfs_tools/dosfstools_4.2-1_arm64.deb /`. `dpkg-deb -x` unpacks the package like an archive, and the package's `sbin` folder replaces the `/sbin` link with a real folder holding only the FAT tools.
-
-The printer keeps running, because everything it needs is already loaded, but the next time Klipper starts it stops with `No library named udev`. The next boot then stops at the logo with no network, whenever it comes: a power cut, a QIDI update, or an installer reboot.
-
-Printers that came with the FAT tools installed never take this path. On those, `/usr/sbin` holds `mkfs.fat` and `/var/lib/dpkg/info/dosfstools.list` exists.
-
-Valve Oil installs QIDI's FAT tools with `dpkg` when they're missing, puts a `/sbin`, `/bin`, or `/lib` folder back to a link when it finds one, and refuses to reboot the printer while `/sbin/init` can't be found. See [The files the printer starts from](install.md#the-files-the-printer-starts-from).
+The rescue image can stay on the recovery partition. To put QIDI's back, write `recovery-original.img` at `0x00004800` in maskrom.
 
 ## Plus 5 and Smart 5
 
-The Plus 5 and Smart 5 have the same RK3308 host board, MODE and SOC-RST buttons, and maskrom. Their systems are merged-/usr too, and their touchscreen apps carry the same `dosfstools` package and unpack it the same way, so `/sbin` breaks the same way on one that came without the FAT tools. On the Smart 5, the boot image sits at the same sector, `0xe800`, as on the Max 4. Their rescue image must be built from that printer's own boot and recovery partitions, and whether QIDI's own recovery system sees their eMMC hasn't been checked.
+The Plus 5 and Smart 5 have the same host board, MODE and SOC-RST buttons, and maskrom, and `/sbin` breaks on them the same way. Their rescue kit has to be built from that printer's own firmware. Ask for it in a [GitHub issue](https://github.com/thelegendtubaguy/valve-oil/issues/new/choose).
 
-## Building the rescue kit
-
-`scripts/build_rescue_kit.py` builds the images from a working printer on the same QIDI firmware:
-
-```sh
-python3 scripts/build_rescue_kit.py --boot boot-partition-<hash>.img --recovery recovery.img --output-dir rescue-kit
-```
-
-- `--boot` is QIDI's boot partition. On a printer with Valve Oil, use its backup in `~/printer_data/vo_system_backups/` (`tltg_optimized_system_backups/` on releases before 26.11.22.3). Valve Oil's boot logo doesn't change the kernel or device tree, but QIDI's own copy keeps the kit to stock bytes.
-- `--recovery` is `/dev/block/by-name/recovery`, read with `sudo dd`.
-
-The loader is built from Rockchip's [rkbin](https://github.com/rockchip-linux/rkbin) with `tools/boot_merger` and an RK3308 `MINIALL` file that uses `rk3308_ddr_589MHz_uart2_m1_v2.11.bin`, `rk3308_usbplug_wo_ftl_v1.46.bin`, and `rk3308_miniloader_wo_ftl_v1.43.bin`.
+Building the kit is covered in [`scripts/RESCUE_KIT.md`](../scripts/RESCUE_KIT.md).

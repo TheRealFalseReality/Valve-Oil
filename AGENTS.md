@@ -11,7 +11,7 @@ The checks under **Checks** hold the project's rules; a failing check says what 
   - Valve Oil UI, served at `/valve-oil/` beside Fluidd: `ui/`; read `ui/README.md` (translations, and the `ui/src/qidi/` port of the Fluidd fork);
   - installer and runtime: `installer/`.
 - Fluidd: the fork `https://github.com/thelegendtubaguy/fluidd`, branch `qidi`, rebased onto upstream `fluidd-core/fluidd`. `installer/package.yaml` `system_optimizations.fluidd_build` pins a fork release. `installer/runtime/fluidd_box_filaments.py` patches QIDI's own Fluidd only when that build can't be served, and takes fixes only. Fluidd's UI is documented in the fork.
-- Docs: `README.md` (landing page) and `docs/` (index `docs/README.md`); new settings and commands in `docs/settings.md`, new files or services the installer touches in `docs/under-the-hood.md`. How to write them: `DEVELOPMENT.md`.
+- Docs: `README.md` (landing page) and `docs/` (index `docs/README.md`), written for operators; new settings and commands in `docs/settings.md`, new files or services the installer touches in `docs/under-the-hood.md`. Read `DEVELOPMENT.md` "Writing docs" first. Internals, timings, release history, and edge cases nobody acts on stay out of `docs/`; they go in the spec, the code, or `CHANGELOG.md`.
 - Specs, contracts, and observations: `openspec/` (`config.yaml`, `contracts/README.md`, `observations/README.md`).
 - Tests: `installer/tests/` (`README.md`).
 
