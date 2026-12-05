@@ -11,7 +11,8 @@ import { accentCss, iconHref, isSvgIcon, normalizeHex, pageTitle, tintedFavicon 
 
 export const COLOR_KEY = 'identity.color'
 export const ICON_KEY = 'identity.icon'
-/** Browser storage for index.html's first paint: `{ title, css, icon }`, as last applied. */
+/** Browser storage for the first paint: `{ title, css, icon, logo }`, as last applied. `logo` is the printer's own
+ * icon for the top-left logo, or null for Valve Oil's. */
 export const IDENTITY_CACHE = 'vo-identity'
 export const DEFAULT_ICON = './favicon.svg'
 
@@ -71,7 +72,23 @@ function setFavicon(href: string) {
   currentIcon.set(href)
 }
 
-function remember(look: { title: string; css: string | null; icon: string }) {
+/** The printer's own icon's address as last shown, so the top-left logo doesn't flash Valve Oil's while it loads. */
+function cachedLogo(): string | null {
+  try {
+    const logo = JSON.parse(localStorage.getItem(IDENTITY_CACHE) ?? 'null')?.logo
+    return typeof logo === 'string' && logo.startsWith('data:image/svg+xml,') ? logo : null
+  } catch {
+    return null
+  }
+}
+
+/** The printer's own icon's address for the top-left logo, or null for Valve Oil's. */
+export function useLogo(): string | null {
+  const [icon, , loaded] = useIcon()
+  return loaded ? (icon ? iconHref(icon) : null) : cachedLogo()
+}
+
+function remember(look: { title: string; css: string | null; icon: string; logo: string | null }) {
   try {
     localStorage.setItem(IDENTITY_CACHE, JSON.stringify(look))
   } catch {
@@ -103,7 +120,7 @@ export function useApplyIdentity() {
       if (!current) return
       setFavicon(href)
       // A color still being picked isn't kept for the next page.
-      if (!picking) remember({ title: pageTitle(name), css: saved ? accentCss(saved) : null, icon: href })
+      if (!picking) remember({ title: pageTitle(name), css: saved ? accentCss(saved) : null, icon: href, logo: icon ? iconHref(icon) : null })
     })
     return () => void (current = false)
   }, [loaded, icon, color, picking, saved, name])

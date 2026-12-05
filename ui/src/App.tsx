@@ -27,6 +27,7 @@ import { UploadsPanel } from './components/Upload'
 import { BedScrewsDialog, ManualProbeDialog } from './components/tune/HelperDialogs'
 import { AskHost, Loading, confirm, useModalFocus } from './components/ui'
 import { LogoMark } from './components/Logo'
+import { PrinterLogo } from './components/PrinterLogo'
 import { NotificationsButton } from './components/Notifications'
 import { HealthButton } from './components/Panels'
 import { useUiSetting } from './components/settings/fluidd'
@@ -114,7 +115,7 @@ export function App() {
     <div className="flex h-full">
       <aside className="rail hidden md:flex">
         <a href={href('home')} className="mb-2 grid place-items-center pt-1 pb-1" title="Valve Oil" aria-label={t('app.nav.home')}>
-          <LogoMark height={40} />
+          <PrinterLogo height={40} />
         </a>
         {NAV.map((n) => (
           <RailItem key={n.route} item={n} on={shown === n.route} />
@@ -351,7 +352,7 @@ function TopBar() {
   return (
     <div className="topbar relative flex flex-wrap items-center gap-x-2 border-b border-line px-3.5 py-2.5 pt-[max(10px,env(safe-area-inset-top))] lg:gap-x-3 md:px-[18px]" style={{ background: 'var(--page)' }}>
       <a href={href('home')} className="flex flex-none items-center gap-2.5 md:hidden" aria-label={t('app.nav.home')}>
-        <LogoMark height={30} />
+        <PrinterLogo height={30} />
       </a>
       {/* i18n-ignore: the product's wordmark */}
       <span className="wordmark hidden md:inline">VALVE OIL</span>
