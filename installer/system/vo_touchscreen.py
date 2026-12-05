@@ -1574,8 +1574,11 @@ class TouchscreenApp:
         self.sleep_dy: float = 4.6
         self.sleep_color_idx: int = 0
         self.control_tab = "move"          # move, heat, fans
-        self.files_source = "printer"      # printer, usb
+        self.files_source = "printer"      # printer, folders, usb
+        self.files_folder: str = ""
         self.files_page = 0
+        self._usb_present: bool = False
+        self._usb_last_check: float = 0.0
         self.selected_file: FileEntry | None = None
         self.selected_box: int | str = 1   # 1..4 or "ext"
         self.selected_slot_index: int = 0
@@ -2991,11 +2994,104 @@ class TouchscreenApp:
                 if (now - self._calib_last_tick) >= 1.0:
                     self._calib_last_tick = now
                     self.dirty = True
+            if self.tab == "files" and (now - self._usb_last_check) >= 2.0:
+                prev_usb = self._usb_present
+                now_usb = self._has_usb_storage(force=True)
+                if now_usb != prev_usb:
+                    if not now_usb and self.files_source == "usb":
+                        self.files_source = "printer"
+                        self.files_page = 0
+                    self.dirty = True
+
+    def _has_usb_storage(self, *, force: bool = False) -> bool:
+        now = time.monotonic()
+        if not force and (now - self._usb_last_check) < 2.0:
+            return self._usb_present
+        self._usb_last_check = now
+        present = any(f.path.upper().startswith("USB/") for f in self.state.files)
+        if not present and ("127.0.0.1" in self.moonraker_url or "localhost" in self.moonraker_url):
+            try:
+                with open("/proc/mounts", "r", encoding="utf-8", errors="ignore") as mf:
+                    for line in mf:
+                        parts = line.split()
+                        if len(parts) < 2:
+                            continue
+                        dev, mnt = parts[0], parts[1].lower()
+                        if dev.startswith("/dev/sd") and any(
+                            tok in mnt for tok in ("/usb", "/udisk", "/media/", "/mnt/", "/gcodes/")
+                        ):
+                            present = True
+                            break
+            except OSError:
+                pass
+        self._usb_present = present
+        return present
 
     def _filtered_files(self) -> list[FileEntry]:
         if self.files_source == "usb":
             return [f for f in self.state.files if f.path.upper().startswith("USB/")]
         return [f for f in self.state.files if not f.path.upper().startswith("USB/")]
+
+    def _folder_items(self) -> list[tuple]:
+        prefix = f"{self.files_folder}/" if self.files_folder else ""
+        dirs: dict[str, dict] = {}
+        direct_files: list[FileEntry] = []
+        for entry in self.state.files:
+            if entry.path.upper().startswith("USB/"):
+                continue
+            if prefix:
+                if not entry.path.startswith(prefix):
+                    continue
+                rel = entry.path[len(prefix):]
+            else:
+                rel = entry.path
+            if not rel:
+                continue
+            if "/" in rel:
+                child, rest = rel.split("/", 1)
+                if not child or child.startswith("."):
+                    continue
+                info = dirs.get(child)
+                if info is None:
+                    info = {
+                        "full_path": f"{prefix}{child}",
+                        "name": child,
+                        "files": 0,
+                        "subdirs": set(),
+                        "modified": 0.0,
+                    }
+                    dirs[child] = info
+                info["files"] += 1
+                if entry.modified > info["modified"]:
+                    info["modified"] = entry.modified
+                if "/" in rest:
+                    sub = rest.split("/", 1)[0]
+                    if sub and not sub.startswith("."):
+                        info["subdirs"].add(sub)
+            else:
+                direct_files.append(entry)
+
+        dir_items = [
+            ("dir", d["full_path"], d["name"], d["files"], len(d["subdirs"]), d["modified"])
+            for d in sorted(dirs.values(), key=lambda x: x["name"].lower())
+        ]
+        direct_files.sort(key=lambda e: e.modified, reverse=True)
+        file_items = [("file", e) for e in direct_files]
+        return dir_items + file_items
+
+    def _visible_file_items(self) -> list[tuple]:
+        if self.files_source == "folders":
+            return self._folder_items()
+        return [("file", e) for e in self._filtered_files()]
+
+    def _prefetch_files_page(self) -> None:
+        items = self._visible_file_items()
+        start = self.files_page * 4
+        for item in items[start:start + 4]:
+            if item[0] == "file":
+                entry = item[1]
+                if not entry.meta_loaded:
+                    self.fetcher.request_file(entry.path)
 
     def _on_tap(self, btn_id: str) -> None:
         st = self.state
@@ -3549,24 +3645,47 @@ class TouchscreenApp:
 
         # Files actions
         if btn_id.startswith("files_src:"):
-            self.files_source = btn_id.split(":")[1]
+            new_src = btn_id.split(":")[1]
+            if new_src != self.files_source or new_src == "folders":
+                if new_src != self.files_source:
+                    self.files_folder = ""
+                self.files_source = new_src
+                self.files_page = 0
+                self._prefetch_files_page()
+            return
+        if btn_id == "files_dir:up":
+            if "/" in self.files_folder:
+                self.files_folder = self.files_folder.rsplit("/", 1)[0]
+            else:
+                self.files_folder = ""
             self.files_page = 0
+            self._prefetch_files_page()
+            return
+        if btn_id == "files_dir:root":
+            self.files_folder = ""
+            self.files_page = 0
+            self._prefetch_files_page()
+            return
+        if btn_id.startswith("files_dir_open:"):
+            idx = int(btn_id.split(":")[1])
+            visible = self._visible_file_items()
+            if 0 <= idx < len(visible) and visible[idx][0] == "dir":
+                self.files_folder = visible[idx][1]
+                self.files_page = 0
+                self._prefetch_files_page()
             return
         if btn_id.startswith("files_page:"):
             delta = int(btn_id.split(":")[1])
-            total = len(self._filtered_files())
+            total = len(self._visible_file_items())
             max_page = max(0, (total - 1) // 4)
             self.files_page = max(0, min(max_page, self.files_page + delta))
-            start = self.files_page * 4
-            for entry in self._filtered_files()[start:start + 4]:
-                if not entry.meta_loaded:
-                    self.fetcher.request_file(entry.path)
+            self._prefetch_files_page()
             return
         if btn_id.startswith("file_open:"):
             idx = int(btn_id.split(":")[1])
-            visible = self._filtered_files()
-            if 0 <= idx < len(visible):
-                self._open_print_setup(visible[idx])
+            visible = self._visible_file_items()
+            if 0 <= idx < len(visible) and visible[idx][0] == "file":
+                self._open_print_setup(visible[idx][1])
             return
         if btn_id == "file_start" and self.selected_file:
             self._start_selected_print()
@@ -4838,51 +4957,110 @@ class TouchscreenApp:
         c.text(rx - nf.measure(t_lbl) - 4, _baseline(sy, 42, nf), t_lbl, nf, INK_2, BG)
 
     def _draw_files(self, c: Canvas) -> None:
+        usb_ready = self._has_usb_storage()
+        if not usb_ready and self.files_source == "usb":
+            self.files_source = "printer"
+            self.files_page = 0
         segs = [
             ("files_src:printer", "Printer", self.files_source == "printer"),
-            ("files_src:usb", "USB", self.files_source == "usb"),
+            ("files_src:folders", "Folders", self.files_source == "folders"),
         ]
+        if usb_ready:
+            segs.append(("files_src:usb", "USB", self.files_source == "usb"))
         self._draw_topbar(c, "Files", segs=segs)
-        all_files = self._filtered_files()
-        total_pages = max(1, math.ceil(len(all_files) / 4))
+        all_items = self._visible_file_items()
+        total_pages = max(1, math.ceil(len(all_items) / 4))
         self.files_page = min(self.files_page, total_pages - 1)
         start = self.files_page * 4
-        page_files = all_files[start:start + 4]
+        page_items = all_items[start:start + 4]
 
+        in_subdir = (self.files_source == "folders" and bool(self.files_folder))
+        list_y = BODY_Y
         row_h = 84
-        card_h = max(row_h, len(page_files) * row_h)
-        c.round_rect(MAIN_X, BODY_Y, MAIN_W, min(338, card_h), 14, SURFACE, LINE)
-        if not page_files:
-            msg = "No USB files found." if self.files_source == "usb" else "No G-code files found."
-            c.text(MAIN_X + 20, _baseline(BODY_Y + 24, 30, c.font("body")), msg, c.font("body"), INK_2, SURFACE)
+        thumb_sz = 68
+
+        if in_subdir:
+            # Breadcrumb & Up navigation bar
+            c.round_rect(MAIN_X, BODY_Y, MAIN_W, 42, 12, SURFACE, LINE)
+            self._draw_button(c, "files_dir:up", MAIN_X + 6, BODY_Y + 5, 78, 32, "Up", icon="left", font_name="button_note")
+            crumb_f = c.font("body_semibold")
+            has_root = "/" in self.files_folder
+            right_limit = MAIN_R - (84 if has_root else 14)
+            crumb = " / ".join(self.files_folder.split("/"))
+            max_cw = max(80, right_limit - (MAIN_X + 96))
+            if crumb_f.measure(crumb) > max_cw:
+                parts = self.files_folder.split("/")
+                while len(parts) > 1 and crumb_f.measure("… / " + " / ".join(parts)) > max_cw:
+                    parts.pop(0)
+                crumb = "… / " + " / ".join(parts)
+            c.text(MAIN_X + 94, _baseline(BODY_Y, 42, crumb_f), crumb, crumb_f, AMBER, SURFACE, clip=right_limit)
+            if has_root:
+                self._draw_button(c, "files_dir:root", MAIN_R - 74, BODY_Y + 5, 68, 32, "Root", font_name="button_note")
+            list_y = BODY_Y + 48
+            row_h = 72
+            thumb_sz = 56
+
+        max_card_h = BOTTOM_Y - 8 - list_y
+        card_h = max(row_h, len(page_items) * row_h)
+        c.round_rect(MAIN_X, list_y, MAIN_W, min(max_card_h, card_h), 14, SURFACE, LINE)
+        if not page_items:
+            if self.files_source == "usb":
+                msg = "No USB files found."
+            elif in_subdir:
+                msg = "This folder has no G-code files."
+            else:
+                msg = "No G-code files found."
+            c.text(MAIN_X + 20, _baseline(list_y + 20, 30, c.font("body")), msg, c.font("body"), INK_2, SURFACE)
         else:
             name_f = c.font("body_semibold")
             meta_f = c.font("small")
-            for i, entry in enumerate(page_files):
-                ry = BODY_Y + i * row_h
+            for i, item in enumerate(page_items):
+                ry = list_y + i * row_h
                 if i:
                     c.fill(MAIN_X + 12, ry, MAIN_W - 24, 1, LINE)
-                used_colors, used_mats = self._used_colors_and_materials(entry)
-                accent = used_colors[0] if used_colors else "#2F7FD8"
-                self._draw_thumb(c, MAIN_X + 12, ry + 8, 68, entry.path, accent, SURFACE)
-                disp = entry.path.split("/")[-1]
-                c.text(MAIN_X + 94, _baseline(ry + 12, 26, name_f), disp, name_f, INK, SURFACE, clip=MAIN_R - 140)
-                meta_s = _fmt_file_meta(entry)
-                mx = MAIN_X + 94
-                if meta_s:
-                    mx += c.text(mx, _baseline(ry + 44, 24, meta_f), meta_s, meta_f, INK_2, SURFACE) + 10
-                for col_hex in used_colors[:5]:
-                    draw_swatch(c, round(mx + 8), ry + 56, 8, _parse_hex_color(col_hex), SURFACE)
-                    mx += 22
-                date_s = _fmt_date(entry.modified)
-                dw = meta_f.measure(date_s)
-                date_x = MAIN_R - 36 - dw
-                if used_mats and (entry.used_tools_named or len(used_mats) == 1) and mx < date_x - 32:
-                    mat_s = _truncate(meta_f, " / ".join(used_mats[:2]), date_x - mx - 14)
-                    c.text(mx + 2, _baseline(ry + 44, 24, meta_f), mat_s, meta_f, INK_2, SURFACE)
-                c.text(date_x, _baseline(ry, row_h, meta_f), date_s, meta_f, INK_3, SURFACE)
-                c.text(MAIN_R - 22, _baseline(ry, row_h, name_f), "›", name_f, INK_3, SURFACE)
-                self._btn(f"file_open:{start + i}", MAIN_X, ry, MAIN_W, row_h)
+                if item[0] == "dir":
+                    _, _full_path, dname, fcnt, scnt, dmod = item
+                    badge_y = ry + (row_h - thumb_sz) // 2
+                    c.round_rect(MAIN_X + 12, badge_y, thumb_sz, thumb_sz, 12, AMBER_TINT, AMBER_BORDER)
+                    draw_icon(c, "files", MAIN_X + 12 + thumb_sz / 2.0, badge_y + thumb_sz / 2.0, 28, AMBER)
+                    tx = MAIN_X + 12 + thumb_sz + 14
+                    c.text(tx, _baseline(ry + (8 if in_subdir else 12), 26, name_f), dname, name_f, INK, SURFACE, clip=MAIN_R - 140)
+                    parts = [f"{fcnt} file" + ("" if fcnt == 1 else "s")]
+                    if scnt > 0:
+                        parts.append(f"{scnt} folder" + ("" if scnt == 1 else "s"))
+                    c.text(tx, _baseline(ry + (38 if in_subdir else 44), 24, meta_f), " · ".join(parts), meta_f, INK_2, SURFACE, clip=MAIN_R - 140)
+                    if dmod > 0:
+                        date_s = _fmt_date(dmod)
+                        dw = meta_f.measure(date_s)
+                        c.text(MAIN_R - 36 - dw, _baseline(ry, row_h, meta_f), date_s, meta_f, INK_3, SURFACE)
+                    c.text(MAIN_R - 22, _baseline(ry, row_h, name_f), "›", name_f, AMBER, SURFACE)
+                    self._btn(f"files_dir_open:{start + i}", MAIN_X, ry, MAIN_W, row_h)
+                else:
+                    entry = item[1]
+                    used_colors, used_mats = self._used_colors_and_materials(entry)
+                    accent = used_colors[0] if used_colors else "#2F7FD8"
+                    ty_off = (row_h - thumb_sz) // 2
+                    self._draw_thumb(c, MAIN_X + 12, ry + ty_off, thumb_sz, entry.path, accent, SURFACE)
+                    tx = MAIN_X + 12 + thumb_sz + 14
+                    disp = entry.path.split("/")[-1]
+                    c.text(tx, _baseline(ry + (8 if in_subdir else 12), 26, name_f), disp, name_f, INK, SURFACE, clip=MAIN_R - 140)
+                    meta_s = _fmt_file_meta(entry)
+                    mx = tx
+                    meta_y = ry + (38 if in_subdir else 44)
+                    if meta_s:
+                        mx += c.text(mx, _baseline(meta_y, 24, meta_f), meta_s, meta_f, INK_2, SURFACE) + 10
+                    for col_hex in used_colors[:5]:
+                        draw_swatch(c, round(mx + 8), meta_y + 12, 8, _parse_hex_color(col_hex), SURFACE)
+                        mx += 22
+                    date_s = _fmt_date(entry.modified)
+                    dw = meta_f.measure(date_s)
+                    date_x = MAIN_R - 36 - dw
+                    if used_mats and (entry.used_tools_named or len(used_mats) == 1) and mx < date_x - 32:
+                        mat_s = _truncate(meta_f, " / ".join(used_mats[:2]), date_x - mx - 14)
+                        c.text(mx + 2, _baseline(meta_y, 24, meta_f), mat_s, meta_f, INK_2, SURFACE)
+                    c.text(date_x, _baseline(ry, row_h, meta_f), date_s, meta_f, INK_3, SURFACE)
+                    c.text(MAIN_R - 22, _baseline(ry, row_h, name_f), "›", name_f, INK_3, SURFACE)
+                    self._btn(f"file_open:{start + i}", MAIN_X, ry, MAIN_W, row_h)
 
         if total_pages > 1:
             py = BOTTOM_Y + 6
