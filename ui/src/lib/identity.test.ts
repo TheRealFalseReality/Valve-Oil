@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
-import { accentCss, accentVars, contrast, DEFAULT_TITLE, ICON_MAX_BYTES, iconFileProblem, iconHref, isSvgIcon, normalizeHex, pageTitle, TEXT_CONTRAST, tintedFavicon } from './identity'
+import { accentCss, accentVars, contrast, DEFAULT_TITLE, ICON_MAX_BYTES, iconFileProblem, iconHref, isSvgIcon, normalizeHex, pageTitle, PALETTE, TEXT_CONTRAST, tintedFavicon } from './identity'
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
@@ -45,7 +45,7 @@ const hue = (hex: string) => {
 }
 
 describe('accentVars', () => {
-  const colors = ['#f2b05a', '#ffff00', '#ffffff', '#000000', '#1a237e', '#00c853', '#e91e63', '#808080', '#00bcd4', '#7c4dff', '#3a2a10']
+  const colors = ['#f2b05a', '#ffff00', '#ffffff', '#000000', '#1a237e', '#00c853', '#e91e63', '#808080', '#00bcd4', '#7c4dff', '#3a2a10', ...PALETTE.map((p) => p.hex)]
 
   it.each(colors.flatMap((c) => [[c, 'light'], [c, 'dark']] as const))('%s in %s: accent text reads on every background and the tint', (color, theme) => {
     const v = accentVars(color, theme)
@@ -153,5 +153,13 @@ describe("index.html's first paint", () => {
 
   it.each(['https://example.com/x.svg', 'javascript:alert(1)', 'data:text/html,<script>', './favicon.svg?x'])('refuses the icon %j', (icon) => {
     expect(paint(JSON.stringify({ icon })).icon).toBe('./favicon.svg')
+  })
+})
+
+describe('PALETTE', () => {
+  it("starts with TubaMakes' brand orange and red", () => expect(PALETTE.slice(0, 2).map((p) => p.hex)).toEqual(['#f0b158', '#c94558']))
+  it('has unique, normalized colors', () => {
+    expect(new Set(PALETTE.map((p) => p.hex)).size).toBe(PALETTE.length)
+    for (const p of PALETTE) expect(normalizeHex(p.hex)).toBe(p.hex)
   })
 })

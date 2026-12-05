@@ -9,7 +9,8 @@ import { useUiSetting } from './fluidd'
 import { browserLanguage, LANGUAGES, languageStore, setLanguage, t, type LangChoice } from '../../i18n'
 import { useStore } from '../../lib/store'
 import { valveOil } from '../../state/valve-oil'
-import { ICON_MAX_BYTES, iconFileProblem, iconHref, isSvgIcon } from '../../lib/identity'
+import { ICON_MAX_BYTES, iconFileProblem, iconHref, isSvgIcon, PALETTE } from '../../lib/identity'
+import type { MessageKey } from '../../i18n'
 import { previewColor, useAccentColor, useCurrentIcon, useIcon } from '../../state/identity'
 import { fmtBytes } from '../../lib/format'
 
@@ -104,6 +105,24 @@ function ColorRow() {
 
   return (
     <Row title={t('settings.general.color')} sub={t('settings.general.color_sub')}>
+      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t('settings.general.palette')}>
+        {PALETTE.map((p) => {
+          const name = t(`settings.general.palette_colors.${p.id}` as MessageKey)
+          const on = (draft ?? color) === p.hex
+          return (
+            <button
+              key={p.id}
+              type="button"
+              className={`h-6 w-6 cursor-pointer rounded-full border border-line ${on ? 'ring-2 ring-ink ring-offset-2 ring-offset-[var(--surface)]' : ''}`}
+              style={{ background: p.hex }}
+              title={name}
+              aria-label={name}
+              aria-pressed={on}
+              onClick={() => (setDraft(null), previewColor(null), void attempt(() => setColor(p.hex)))}
+            />
+          )
+        })}
+      </div>
       <input
         ref={input}
         type="color"

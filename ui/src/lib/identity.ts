@@ -24,6 +24,21 @@ export function normalizeHex(value: unknown): string | null {
   return null
 }
 
+/**
+ * Suggested accent colors. TubaMakes' brand orange and red come first. The rest are companions at the brand red's
+ * saturation and lightness, so several printers can each have their own color that still sits with the brand.
+ */
+export const PALETTE = [
+  { id: 'orange', hex: '#f0b158' },
+  { id: 'red', hex: '#c94558' },
+  { id: 'teal', hex: '#30a6a6' },
+  { id: 'blue', hex: '#3f82cf' },
+  { id: 'purple', hex: '#8b5ec9' },
+  { id: 'green', hex: '#3ea35f' },
+  { id: 'pink', hex: '#d161a2' },
+  { id: 'slate', hex: '#6f819b' },
+] as const
+
 const rgb = (hex: string): Rgb => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as Rgb
 const hex = (c: Rgb) => `#${c.map((v) => Math.round(Math.min(255, Math.max(0, v))).toString(16).padStart(2, '0')).join('')}`
 const mix = (a: Rgb, b: Rgb, t: number): Rgb => [0, 1, 2].map((i) => a[i] + (b[i] - a[i]) * t) as Rgb

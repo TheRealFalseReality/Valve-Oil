@@ -6,6 +6,17 @@
     "color": "Color",
     "color_sub": "The accent color of this printer's pages and tab icon. Kept on the printer.",
     "color_default": "Default",
+    "palette": "Suggested colors",
+    "palette_colors": {
+      "orange": "Orange",
+      "red": "Red",
+      "teal": "Teal",
+      "blue": "Blue",
+      "purple": "Purple",
+      "green": "Green",
+      "pink": "Pink",
+      "slate": "Slate"
+    },
     "icon": "Icon",
     "icon_sub": "An SVG file of up to {{size}} shown in place of Valve Oil's logo in the top left and on this printer's browser tabs. Kept on the printer.",
     "icon_upload": "Upload SVG",

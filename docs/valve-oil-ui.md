@@ -28,7 +28,7 @@ When Klipper stops, every screen stays as it was, and a strip across the top giv
 With several printers open in one browser, **Settings → General** sets each one apart. They're kept on the printer, so every browser shows them.
 
 - **Printer name** shows in the top bar and in the browser tab's title. Without one, the top bar shows the printer's model on wide screens.
-- **Color** replaces Valve Oil's amber on that printer's pages and tab icon. Text in the color is made darker or lighter where it needs to be readable. **Default** puts the amber back.
+- **Color** replaces Valve Oil's amber on that printer's pages and tab icon. Text in the color is made darker or lighter where it needs to be readable. **Default** puts the amber back. The swatches beside the picker are suggested colors, starting with TubaMakes' orange and red, and the picker takes any other color.
 - **Icon** takes an SVG file of up to 64 KB and shows it in place of Valve Oil's logo, in the top left of the page and on the browser tab.
 
 ## Printer settings

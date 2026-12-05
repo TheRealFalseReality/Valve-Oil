@@ -6,6 +6,17 @@
     "color": "Color",
     "color_sub": "El color de acento de las páginas y el icono de pestaña de esta impresora. Se guarda en la impresora.",
     "color_default": "Predeterminado",
+    "palette": "Colores sugeridos",
+    "palette_colors": {
+      "orange": "Naranja",
+      "red": "Rojo",
+      "teal": "Verde azulado",
+      "blue": "Azul",
+      "purple": "Morado",
+      "green": "Verde",
+      "pink": "Rosa",
+      "slate": "Pizarra"
+    },
     "icon": "Icono",
     "icon_sub": "Un archivo SVG de hasta {{size}} que sustituye al logotipo de Valve Oil arriba a la izquierda y en las pestañas del navegador de esta impresora. Se guarda en la impresora.",
     "icon_upload": "Subir SVG",
