@@ -18,10 +18,18 @@ The screens are along the left, or along the bottom on a phone with the rest und
 - **Tune** shows and calibrates the bed mesh, runs the [bed soak test](tools.md#bed-soak-test), and has the printer's calibrations. The mesh's corners are named as you face the printer, and X0 Y0 is the front left on every supported printer.
 - **History**, **Queue**, and **Timelapse** are past prints, Moonraker's job queue, and timelapse videos.
 - **System** shows the printer's load, each board's firmware, services (including `qidi-client`, QIDI's touchscreen app), logs, the [Printer screen](fluidd.md#printer-screen), and [Diagnostics](#diagnostics).
-- **Settings** has the language, theme, [Printer settings](#printer-settings), cameras, temperature presets, which can also set the auxiliary fan's speed, [Add-ons](addons.md), and **Klipper**, which chooses [QIDI's Klipper or Valve Oil's](klipper.md).
+- **Settings** has the printer's name, color, and tab icon, the language, theme, [Printer settings](#printer-settings), cameras, temperature presets, which can also set the auxiliary fan's speed, [Add-ons](addons.md), and **Klipper**, which chooses [QIDI's Klipper or Valve Oil's](klipper.md).
 - **Updates** is covered [below](#updates).
 
 When Klipper stops, every screen stays as it was, and a strip across the top gives Klipper's error with **Firmware restart** and **Restart Klipper**.
+
+## Telling printers apart
+
+With several printers open in one browser, **Settings → General** sets each one apart. They're kept on the printer, so every browser shows them.
+
+- **Printer name** shows in the top bar and in the browser tab's title. Without one, the top bar shows the printer's model on wide screens.
+- **Color** replaces Valve Oil's amber on that printer's pages and tab icon. Text in the color is made darker or lighter where it needs to be readable. **Default** puts the amber back.
+- **Tab icon** takes an SVG file of up to 64 KB for the browser tab, in place of Valve Oil's.
 
 ## Printer settings
 
