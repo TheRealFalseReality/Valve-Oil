@@ -1104,7 +1104,13 @@ class MoonrakerClient:
             return
         req_id = msg.get("id")
         method = self._pending.pop(req_id, None)
-        if not method or "result" not in msg:
+        if not method:
+            return
+        if "error" in msg and isinstance(msg["error"], dict):
+            err_msg = str(msg["error"].get("message") or "Moonraker request failed").strip()
+            self.on_update("rpc_error", {"req_id": req_id, "method": method, "message": err_msg})
+            return
+        if "result" not in msg:
             return
         result = msg["result"]
         if method == "printer.info":
@@ -1128,6 +1134,8 @@ class MoonrakerClient:
             self.on_update("timelapse", result)
         elif method == "printer.gcode.script":
             self.on_update("gcode_done", req_id)
+        elif method == "printer.print.start":
+            self.on_update("print_started", req_id)
 
 
 # ---- Formatting & system helpers -------------------------------------------------------------------------------------
@@ -1273,6 +1281,7 @@ class TouchscreenApp:
         self.mesh_pick_page: int = 0
         self._mesh_mode_synced: bool = False
         self._pending_start_req_id: int | None = None
+        self._pending_print_req_id: int | None = None
         self._pending_start_filename: str = ""
 
         self.toast: str = ""
@@ -1366,9 +1375,25 @@ class TouchscreenApp:
                 if self._pending_start_req_id is not None and data == self._pending_start_req_id:
                     fname = self._pending_start_filename
                     self._pending_start_req_id = None
-                    self._pending_start_filename = ""
                     if fname:
-                        self.client.call("printer.print.start", {"filename": fname})
+                        self._pending_print_req_id = self.client.call("printer.print.start", {"filename": fname})
+            elif kind == "print_started":
+                if self._pending_print_req_id is not None and data == self._pending_print_req_id:
+                    self._pending_print_req_id = None
+                    fname = self._pending_start_filename
+                    self._pending_start_filename = ""
+                    self.tab = "home"
+                    self.subscreen = None
+                    if fname:
+                        self._set_toast(f"Starting {fname.split('/')[-1]}")
+            elif kind == "rpc_error" and isinstance(data, dict):
+                err_msg = str(data.get("message") or "Moonraker request failed").strip()
+                req_id = data.get("req_id")
+                if req_id is not None and req_id in (self._pending_start_req_id, self._pending_print_req_id):
+                    self._pending_start_req_id = None
+                    self._pending_print_req_id = None
+                    self._pending_start_filename = ""
+                self._set_toast(err_msg, 3.8)
             elif kind == "status" and isinstance(data, dict):
                 self._merge_status(data)
             elif kind == "files" and isinstance(data, list):
@@ -1943,6 +1968,11 @@ class TouchscreenApp:
         if st.print_state in ("printing", "paused"):
             self._set_toast("A print is already running")
             return
+        drying = [b for b, (_, _, _, is_dry) in sorted(st.box_temps.items()) if is_dry]
+        if drying:
+            who = f"Box {drying[0]} is" if len(drying) == 1 else f"Boxes {', '.join(str(b) for b in drying)} are"
+            self._set_toast(f"{who} drying — stop drying before starting a print", 3.6)
+            return
 
         fname = self.selected_file.path
         tools = self._file_tools(self.selected_file)
@@ -1999,23 +2029,17 @@ class TouchscreenApp:
         if st.has_polar_cooler:
             lines.append(f"SAVE_VARIABLE VARIABLE=enable_polar_cooler VALUE={1 if st.polar_cooler_enabled else 0}")
 
+        self._pending_start_filename = fname
         if lines:
             req_id = self.client.call("printer.gcode.script", {"script": "\n".join(lines)})
             if req_id is not None:
                 self._pending_start_req_id = req_id
-                self._pending_start_filename = fname
+                self._pending_print_req_id = None
             else:
-                self.client.call("printer.print.start", {"filename": fname})
+                self._pending_print_req_id = self.client.call("printer.print.start", {"filename": fname})
         else:
-            self.client.call("printer.print.start", {"filename": fname})
-
-        self.tab = "home"
-        self.subscreen = None
-        short = fname.split("/")[-1]
-        if self.print_mesh_mode == "full":
-            self._set_toast(f"Starting {short} (fresh bed mesh)")
-        else:
-            self._set_toast(f"Starting {short}")
+            self._pending_print_req_id = self.client.call("printer.print.start", {"filename": fname})
+        self._set_toast(f"Sending {fname.split('/')[-1]}…", 1.8)
 
     # ---- Slot Editor helpers ----
 
