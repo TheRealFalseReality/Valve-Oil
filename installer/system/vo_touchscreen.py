@@ -715,7 +715,12 @@ class PrinterState:
     progress: float = 0.0
     print_duration: float = 0.0
     status_message: str = ""
+    print_message: str = ""
+    filament_used_mm: float = 0.0
+    current_tool: int | None = None
     print_started_at: float = 0.0
+    completed_at: float = 0.0
+    completed_bed_temp: float = 0.0
     total_duration: float = 0.0
     estimated_time: float = 0.0
     current_layer: int = 0
@@ -747,6 +752,129 @@ class PrinterState:
 
 
 # ---- Background metadata, thumbnails & filament database fetcher -----------------------------------------------------
+
+SLEEP_LOGO_COLORS = (
+    (0xF0, 0xF0, 0xF0),  # white
+    (0xF2, 0xB0, 0x5A),  # amber
+    (0x62, 0xC2, 0x8E),  # green
+    (0x6F, 0xB3, 0xF2),  # blue
+    (0xF0, 0x8A, 0x97),  # rose
+)
+SLEEP_DIM_PCT = 12
+SLEEP_FRAME_SECONDS = 0.08
+PREFS_PATH = Path.home() / ".vo_touchscreen_prefs.json"
+
+
+class Backlight:
+    """Best-effort Linux sysfs backlight helper (/sys/class/backlight/*)."""
+
+    def __init__(self) -> None:
+        self.dir: Path | None = None
+        self.max_brightness: int = 255
+        base = Path("/sys/class/backlight")
+        if base.is_dir():
+            cand = base / "backlight"
+            if not (cand / "brightness").exists():
+                cand = next((d for d in sorted(base.iterdir()) if (d / "brightness").exists()), None)
+            if cand is not None and (cand / "brightness").exists():
+                self.dir = cand
+                try:
+                    self.max_brightness = max(1, int((cand / "max_brightness").read_text().strip()))
+                except (OSError, ValueError):
+                    self.max_brightness = 255
+
+    def read_percent(self, default: int = 80) -> int:
+        if self.dir is None:
+            return default
+        try:
+            cur = int((self.dir / "brightness").read_text().strip())
+            return max(10, min(100, round(cur * 100.0 / self.max_brightness)))
+        except (OSError, ValueError):
+            return default
+
+    def set_percent(self, pct: int) -> None:
+        if self.dir is None:
+            return
+        clamped = max(0, min(100, int(pct)))
+        raw = 0 if clamped == 0 else max(1, round(self.max_brightness * clamped / 100.0))
+        try:
+            (self.dir / "brightness").write_text(f"{raw}\n", encoding="utf-8")
+        except OSError:
+            pass
+
+
+@lru_cache(maxsize=8)
+def _sleep_logo_rgb(color_idx: int) -> tuple[int, int, bytes]:
+    """Render the full Valve Oil logo (248x84) onto BG with wordmark tinted to SLEEP_LOGO_COLORS[color_idx]."""
+    w, h = 248, 84
+    word_col = SLEEP_LOGO_COLORS[color_idx % len(SLEEP_LOGO_COLORS)]
+    if Image is not None and ImageDraw is not None:
+        ss = 2
+        bw, bh = w * ss, h * ss
+        img = Image.new("RGB", (bw, bh), BG)
+        d = ImageDraw.Draw(img)
+        sx = bw / 1440.0
+        sy = bh / 490.0
+
+        def pt(x: float, y: float, ox: float = 0.0, oy: float = 0.0) -> tuple[float, float]:
+            return ((x + ox - 20.0) * sx, (y + oy) * sy)
+
+        def poly(pts, fill, ox: float = 0.0, oy: float = 0.0) -> None:
+            d.polygon([pt(px, py, ox, oy) for px, py in pts], fill=fill)
+
+        def oval(x0: float, y0: float, x1: float, y1: float, fill, outline=None, width: int = 1) -> None:
+            d.ellipse([pt(x0, y0), pt(x1, y1)], fill=fill, outline=outline, width=width)
+
+        def rect(x0: float, y0: float, x1: float, y1: float, fill, ox: float = 0.0, oy: float = 0.0, outline=None, width: int = 1) -> None:
+            d.rectangle([pt(x0, y0, ox, oy), pt(x1, y1, ox, oy)], fill=fill, outline=outline, width=width)
+
+        white = (0xF0, 0xF0, 0xF0)
+        amber = (0xF2, 0xB0, 0x5A)
+        amber_d = (0xE3, 0x9A, 0x3E)
+        red_d = (0xA9, 0x3C, 0x4B)
+        red_l = (0xC8, 0x4A, 0x5A)
+
+        rect(50, 150, 250, 340, white)
+        oval(50, 308, 250, 372, white)
+        d.line([pt(52, 198), pt(150, 214), pt(248, 198)], fill=amber, width=3)
+        d.line([pt(52, 308), pt(150, 324), pt(248, 308)], fill=amber, width=3)
+        oval(50, 118, 250, 182, amber, outline=BG, width=2)
+        oval(116, 139, 184, 161, amber_d)
+        rect(136, 70, 164, 152, white, outline=BG, width=2)
+        rect(88, 34, 212, 72, red_d)
+        oval(88, 53, 212, 91, red_d)
+        oval(88, 15, 212, 53, red_l, outline=BG, width=2)
+        oval(120, 416, 180, 472, amber)
+        poly([(150, 392), (178, 434), (122, 434)], amber)
+
+        ox, oy = 370.0, 15.0
+        poly([(0, 0), (68, 0), (105, 128), (142, 0), (210, 0), (145, 200), (65, 200)], word_col, ox, oy)
+        poly([(297, 0), (385, 0), (448, 200), (234, 200)], word_col, ox, oy)
+        poly([(341, 72), (381, 170), (301, 170)], red_l, ox, oy)
+        poly([(472, 0), (538, 0), (538, 140), (642, 140), (642, 200), (472, 200)], word_col, ox, oy)
+        poly([(666, 0), (734, 0), (771, 128), (808, 0), (876, 0), (811, 200), (731, 200)], word_col, ox, oy)
+        poly([(900, 0), (1070, 0), (1070, 50), (966, 50), (966, 77), (1056, 77),
+              (1056, 123), (966, 123), (966, 150), (1070, 150), (1070, 200), (900, 200)], word_col, ox, oy)
+
+        ox, oy = 370.0, 255.0
+        oval(ox + 0, oy + 58, ox + 176, oy + 206, word_col)
+        poly([(88, 0), (168, 108), (8, 108)], word_col, ox, oy)
+        oval(ox + 50, oy + 102, ox + 126, oy + 170, amber)
+        poly([(88, 78), (122, 128), (54, 128)], amber, ox, oy)
+        rect(200, 0, 266, 200, word_col, ox, oy)
+        poly([(290, 0), (356, 0), (356, 140), (460, 140), (460, 200), (290, 200)], word_col, ox, oy)
+
+        resample = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.BICUBIC)
+        small = img.resize((w, h), resample)
+        return w, h, small.tobytes()
+
+    c = Canvas(w, h, BG, load_assets())
+    mw, mh, mrgb = _rail_mark_rgb()
+    c.blit(10, (h - mh) // 2, mw, mh, mrgb)
+    draw_scaled_text(c, 48, 8, "VALVE", "title", 32.0, word_col, BG)
+    draw_scaled_text(c, 48, 44, "OIL", "title", 32.0, word_col, BG)
+    return w, h, bytes(c.pixels)
+
 
 class MoonrakerFetcher:
     """Fetches file metadata, slicer thumbnails (Pillow), and filament-0.4.json off the UI thread."""
@@ -1241,6 +1369,26 @@ class TouchscreenApp:
         self.sys_timezone: str = "UTC"
         self.sys_ntp_server: str = ""
         self.sys_ntp_synced: bool = False
+        self.runout_selected_slot: int | None = None
+        self.runout_box_page: int = 0
+        self.done_dismissed_key: tuple[str, int] | None = None
+        self._last_printing_slot: int | None = None
+        self._last_printing_tool: int | None = None
+        self._last_printing_tool_map: dict[int, int] = {}
+        self.backlight = Backlight()
+        self.screen_brightness_pct: int = self.backlight.read_percent(80)
+        self.sleep_timeout_min: int = 5  # 0 = Never
+        self._load_display_prefs()
+        self.backlight.set_percent(self.screen_brightness_pct)
+        self.asleep: bool = False
+        self._wake_swallow: bool = False
+        self._last_activity: float = time.monotonic()
+        self._sleep_last_step: float = 0.0
+        self.sleep_x: float = 150.0
+        self.sleep_y: float = 70.0
+        self.sleep_dx: float = 3.0
+        self.sleep_dy: float = 2.3
+        self.sleep_color_idx: int = 0
         self.control_tab = "move"          # move, heat, fans
         self.files_source = "printer"      # printer, usb
         self.files_page = 0
@@ -1548,6 +1696,17 @@ class TouchscreenApp:
                 st.print_state = str(ps["state"])
                 if st.print_state == "printing" and prev_state != "printing":
                     st.print_started_at = time.monotonic()
+                    self.done_dismissed_key = None
+                    self.runout_selected_slot = None
+                    self.runout_box_page = 0
+                elif st.print_state == "paused" and prev_state != "paused":
+                    self.runout_selected_slot = None
+                    self.runout_box_page = 0
+                    self._wake()
+                elif st.print_state == "complete" and prev_state != "complete":
+                    st.completed_at = time.monotonic()
+                    st.completed_bed_temp = st.bed
+                    self._wake()
                 elif st.print_state not in ("printing", "paused"):
                     st.print_started_at = 0.0
             if "filename" in ps:
@@ -1560,6 +1719,10 @@ class TouchscreenApp:
                 st.print_duration = float(ps["print_duration"] or 0.0)
             if "total_duration" in ps:
                 st.total_duration = float(ps["total_duration"] or 0.0)
+            if "filament_used" in ps:
+                st.filament_used_mm = float(ps["filament_used"] or 0.0)
+            if "message" in ps:
+                st.print_message = str(ps["message"] or "").strip()
             info = ps.get("info") or {}
             if info.get("current_layer") is not None:
                 st.current_layer = int(info["current_layer"] or 0)
@@ -1633,8 +1796,20 @@ class TouchscreenApp:
             if snum is not None:
                 tmap[t] = snum
         st.tool_map = tmap
+        raw_ext = variables.get("extrude_state")
+        try:
+            st.current_tool = int(raw_ext) if raw_ext is not None and str(raw_ext).strip() != "" else None
+        except (TypeError, ValueError):
+            st.current_tool = None
 
         self._rebuild_box_state()
+        if st.print_state == "printing":
+            if st.loaded_slot is not None:
+                self._last_printing_slot = st.loaded_slot
+            if st.current_tool is not None:
+                self._last_printing_tool = st.current_tool
+            if st.tool_map:
+                self._last_printing_tool_map = dict(st.tool_map)
 
     def _rebuild_box_state(self) -> None:
         """Exact port of Valve Oil UI's qidi-box.ts and qidi-box-task.ts."""
@@ -1799,16 +1974,77 @@ class TouchscreenApp:
     def _btn(self, btn_id: str, x: float, y: float, w: float, h: float) -> None:
         self.buttons.setdefault(btn_id, []).append((round(x), round(y), round(w), round(h)))
 
+    def _load_display_prefs(self) -> None:
+        try:
+            data = json.loads(PREFS_PATH.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if isinstance(data, dict):
+            b = data.get("brightness_pct")
+            if isinstance(b, int) and 10 <= b <= 100:
+                self.screen_brightness_pct = b
+            s = data.get("sleep_timeout_min")
+            if isinstance(s, int) and s in (0, 2, 5, 10, 30):
+                self.sleep_timeout_min = s
+
+    def _save_display_prefs(self) -> None:
+        try:
+            PREFS_PATH.write_text(
+                json.dumps({
+                    "brightness_pct": self.screen_brightness_pct,
+                    "sleep_timeout_min": self.sleep_timeout_min,
+                }) + "\n",
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
+
+    def _enter_sleep(self) -> None:
+        if self.asleep:
+            return
+        self.asleep = True
+        self.pressed_button = None
+        self.hold_start = None
+        self.hold_fired = False
+        self._sleep_last_step = time.monotonic()
+        self.backlight.set_percent(min(SLEEP_DIM_PCT, self.screen_brightness_pct))
+        self.dirty = True
+
+    def _wake(self) -> None:
+        self._last_activity = time.monotonic()
+        if not self.asleep:
+            return
+        self.asleep = False
+        self.backlight.set_percent(self.screen_brightness_pct)
+        self.dirty = True
+
+    def _can_auto_sleep(self) -> bool:
+        if self.sleep_timeout_min <= 0:
+            return False
+        if self.pressed_button is not None or self.hold_start is not None:
+            return False
+        if self.state.klippy_state in ("shutdown", "error"):
+            return False
+        if self._is_starting_print() or self._is_runout_pause():
+            return False
+        return True
+
     def _active_screen(self) -> str:
         if self.state.klippy_state in ("shutdown", "error"):
             return "klipper_error"
+        if self.asleep:
+            return "sleep"
         if self.tab == "home":
             if self.subscreen in ("tune", "preheat"):
                 return self.subscreen
             if self.state.print_state in ("printing", "paused"):
                 if self._is_starting_print():
                     return "starting"
+                if self.state.print_state == "paused" and self._is_runout_pause():
+                    return "runout"
                 return "printing"
+            if self._is_print_finished():
+                return "done"
             return "home"
         if self.tab == "files" and self.subscreen in ("file_confirm", "mesh_pick", "print_slot_pick") and self.selected_file:
             return self.subscreen
@@ -2206,6 +2442,18 @@ class TouchscreenApp:
 
     def handle_touch(self, action: str, x: int, y: int) -> None:
         with self.lock:
+            self._last_activity = time.monotonic()
+            if self.asleep:
+                if action == "press":
+                    self._wake()
+                    self._wake_swallow = True
+                elif action == "release":
+                    self._wake_swallow = False
+                return
+            if self._wake_swallow:
+                if action == "release":
+                    self._wake_swallow = False
+                return
             if action == "press":
                 self._touch_press_pos = (x, y)
                 self._fil_drag_last_y = y
@@ -2291,6 +2539,30 @@ class TouchscreenApp:
                             self.selected_file = None
                             self.subscreen = None
                             self._set_toast(f"Deleted {fname.split('/')[-1]}")
+            if self.asleep:
+                if self.state.klippy_state in ("shutdown", "error") or self._is_runout_pause():
+                    self._wake()
+                elif (now - self._sleep_last_step) >= SLEEP_FRAME_SECONDS:
+                    self._sleep_last_step = now
+                    lw, lh, _ = _sleep_logo_rgb(self.sleep_color_idx)
+                    max_x = float(WIDTH - lw - 4)
+                    max_y = float(HEIGHT - 122 - lh)
+                    self.sleep_x += self.sleep_dx
+                    self.sleep_y += self.sleep_dy
+                    hit = False
+                    if self.sleep_x <= 4.0 or self.sleep_x >= max_x:
+                        self.sleep_dx = -self.sleep_dx
+                        self.sleep_x = max(4.0, min(max_x, self.sleep_x))
+                        hit = True
+                    if self.sleep_y <= 6.0 or self.sleep_y >= max_y:
+                        self.sleep_dy = -self.sleep_dy
+                        self.sleep_y = max(6.0, min(max_y, self.sleep_y))
+                        hit = True
+                    if hit:
+                        self.sleep_color_idx = (self.sleep_color_idx + 1) % len(SLEEP_LOGO_COLORS)
+                    self.dirty = True
+            elif self._can_auto_sleep() and (now - self._last_activity) >= (self.sleep_timeout_min * 60.0):
+                self._enter_sleep()
 
     def _filtered_files(self) -> list[FileEntry]:
         if self.files_source == "usb":
@@ -2365,6 +2637,20 @@ class TouchscreenApp:
         if btn_id.startswith("set_tz:"):
             self._set_timezone(btn_id.split(":", 1)[1])
             return
+        if btn_id.startswith("set_bright:"):
+            pct = int(btn_id.split(":", 1)[1])
+            self.screen_brightness_pct = max(10, min(100, pct))
+            self.backlight.set_percent(self.screen_brightness_pct)
+            self._save_display_prefs()
+            return
+        if btn_id.startswith("set_sleep:"):
+            mins = int(btn_id.split(":", 1)[1])
+            self.sleep_timeout_min = mins
+            self._save_display_prefs()
+            return
+        if btn_id == "screen:sleep_now":
+            self._enter_sleep()
+            return
         if btn_id.startswith("settings:"):
             tile = btn_id.split(":")[1]
             self._set_toast(f"{tile.replace('_', ' ').title()} opens in Settings next")
@@ -2392,7 +2678,7 @@ class TouchscreenApp:
             self.control_tab = "heat"
             return
 
-        # Printing / Tune actions
+        # Printing / Tune / Runout / Finished actions
         if btn_id == "print:pause":
             if st.print_state == "paused":
                 self.client.call("printer.print.resume")
@@ -2400,6 +2686,54 @@ class TouchscreenApp:
             else:
                 self.client.call("printer.print.pause")
                 self._set_toast("Pausing print")
+            return
+        if btn_id.startswith("runout:pick:"):
+            idx = int(btn_id.split(":")[2])
+            slot = next((s for s in st.slots if s.index == idx), None)
+            if slot is None or not slot.present:
+                self._set_toast(f"Box {idx // 4 + 1} slot {idx % 4 + 1} is empty")
+                return
+            self.runout_selected_slot = idx
+            return
+        if btn_id.startswith("runout:box_page:"):
+            delta = int(btn_id.split(":")[2])
+            max_page = max(0, (st.box_count - 1) // 2)
+            self.runout_box_page = max(0, min(max_page, self.runout_box_page + delta))
+            return
+        if btn_id == "runout:refill":
+            rslot = self._runout_slot_index()
+            if rslot is None or rslot == EXTERNAL_SLOT:
+                if st.toolhead_filament:
+                    self.client.call("printer.print.resume")
+                    self._set_toast("Resuming print…")
+                else:
+                    self._set_toast("Push a new spool into the toolhead, then continue", 3.2)
+                return
+            slot = next((s for s in st.slots if s.index == rslot), None)
+            if slot and slot.present:
+                self.runout_selected_slot = rslot
+                self._set_toast(f"Box {rslot // 4 + 1} slot {rslot % 4 + 1} detected — tap Continue")
+            else:
+                self._set_toast(f"Insert a new spool into Box {rslot // 4 + 1} slot {rslot % 4 + 1}, then continue", 3.4)
+            return
+        if btn_id == "runout:continue":
+            self._continue_from_runout()
+            return
+        if btn_id == "done:again":
+            fname = st.filename or st.last_print_name
+            if not fname:
+                return
+            entry = next((f for f in st.files if f.path == fname), None) or FileEntry(path=fname)
+            self.done_dismissed_key = self._done_job_key()
+            self._open_print_setup(entry)
+            self.tab = "files"
+            self.subscreen = "file_confirm"
+            return
+        if btn_id == "done:clear":
+            self.done_dismissed_key = self._done_job_key()
+            self._gcode("SDCARD_RESET_FILE")
+            self.tab = "home"
+            self.subscreen = None
             return
         if btn_id == "print:tune":
             self.subscreen = "tune"
@@ -2756,12 +3090,18 @@ class TouchscreenApp:
             screen = self._active_screen()
             if screen == "klipper_error":
                 self._draw_klipper_error(c)
+            elif screen == "sleep":
+                self._draw_sleep(c)
             else:
                 self._draw_rail(c, self.tab)
                 if screen == "home":
                     self._draw_home(c)
                 elif screen == "starting":
                     self._draw_starting(c)
+                elif screen == "runout":
+                    self._draw_runout(c)
+                elif screen == "done":
+                    self._draw_done(c)
                 elif screen == "printing":
                     self._draw_printing(c)
                 elif screen == "tune":
@@ -3188,6 +3528,361 @@ class TouchscreenApp:
             "Holding…" if cancel_ratio > 0 else "Cancel",
             icon="stop", kind="danger", fill_ratio=cancel_ratio,
         )
+
+    @staticmethod
+    def _color_name(color_hex: str) -> str:
+        if not color_hex:
+            return ""
+        r, g, b = _parse_hex_color(color_hex)
+        mx, mn = max(r, g, b), min(r, g, b)
+        if (mx - mn) < 26:
+            if mx < 52:
+                return "Black"
+            if mn > 215:
+                return "White"
+            return "Gray"
+        if r >= g and r >= b:
+            if g > 175 and b < 95:
+                return "Yellow"
+            if g > 105 and b < 85:
+                return "Orange"
+            if b > 145:
+                return "Pink"
+            if g > 70 and r < 165:
+                return "Brown"
+            return "Red"
+        if g >= r and g >= b:
+            return "Teal" if b > 140 else "Green"
+        return "Purple" if r > 125 else "Blue"
+
+    def _runout_tool(self) -> int:
+        st = self.state
+        if st.current_tool is not None and 0 <= st.current_tool < 16:
+            return st.current_tool
+        if self._last_printing_tool is not None and 0 <= self._last_printing_tool < 16:
+            return self._last_printing_tool
+        rslot = self._runout_slot_index()
+        if rslot is not None:
+            for t, s_idx in sorted((self._last_printing_tool_map or st.tool_map).items()):
+                if s_idx == rslot:
+                    return t
+        return 0
+
+    def _runout_slot_index(self) -> int | None:
+        st = self.state
+        if st.box_count == 0 or not st.enable_box:
+            return EXTERNAL_SLOT
+        tmap = self._last_printing_tool_map or st.tool_map
+        tool = st.current_tool if st.current_tool is not None else self._last_printing_tool
+        for idx in (st.loaded_slot, self._last_printing_slot, tmap.get(tool) if tool is not None else None):
+            if idx is not None and 0 <= idx < st.box_count * 4:
+                return idx
+        return None
+
+    def _is_runout_pause(self) -> bool:
+        st = self.state
+        if st.print_state != "paused":
+            return False
+        msg = f"{st.status_message} {st.print_message}".lower()
+        if any(k in msg for k in ("runout", "ran out", "no filament", "out of filament", "empty")):
+            return True
+        if not st.toolhead_filament:
+            return True
+        return False
+
+    def _suggest_runout_slot(self, rslot: int | None) -> int | None:
+        st = self.state
+        if st.box_count == 0:
+            return EXTERNAL_SLOT if st.toolhead_filament else None
+        src = next((s for s in st.slots if s.index == rslot), None) if rslot is not None else None
+        src_mat = (src.material or "").strip().upper() if src else ""
+        src_rgb = _parse_hex_color(src.color_hex) if (src and src.color_hex) else None
+
+        candidates = []
+        for s in st.slots:
+            if s.index >= st.box_count * 4 or not s.present or s.index == rslot:
+                continue
+            _, _, _, drying = st.box_temps.get(s.box, (0.0, 0.0, 0.0, False))
+            if drying:
+                continue
+            s_mat = (s.material or "").strip().upper()
+            same_mat = bool(src_mat and s_mat == src_mat)
+            dist = math.dist(src_rgb, _parse_hex_color(s.color_hex)) if (src_rgb is not None and s.color_hex) else 999.0
+            candidates.append((0 if same_mat else 1, dist, s.index))
+        candidates.sort()
+        if candidates and candidates[0][0] == 0:
+            return candidates[0][2]
+        if src and src.present:
+            return src.index
+        return candidates[0][2] if candidates else None
+
+    def _continue_from_runout(self) -> None:
+        st = self.state
+        rslot = self._runout_slot_index()
+        target = self.runout_selected_slot if self.runout_selected_slot is not None else self._suggest_runout_slot(rslot)
+        if st.box_count == 0 or target == EXTERNAL_SLOT:
+            if not st.toolhead_filament:
+                self._set_toast("Load filament into the toolhead first", 3.2)
+                return
+            self.client.call("printer.print.resume")
+            self._set_toast("Resuming print…")
+            return
+        if target is None:
+            self._set_toast("Pick a loaded Box slot or insert a new spool", 3.2)
+            return
+        slot = next((s for s in st.slots if s.index == target), None)
+        if slot is None or not slot.present:
+            self._set_toast(f"Box {target // 4 + 1} slot {target % 4 + 1} is empty", 3.2)
+            return
+        _, _, _, drying = st.box_temps.get(slot.box, (0.0, 0.0, 0.0, False))
+        if drying:
+            self._set_toast(f"Box {slot.box} is drying — pick another slot", 3.2)
+            return
+        if target == rslot:
+            self.client.call("printer.print.resume")
+            self._set_toast(f"Resuming from Box {slot.box} slot {slot.slot}…")
+            return
+        tool = self._runout_tool()
+        load_cmd = f"LOAD_FILAMENT_CONTROL SLOT={target}" if st.has_controller else f"E_LOAD slot={target}"
+        script = "\n".join([
+            f'SAVE_VARIABLE VARIABLE=value_t{tool} VALUE=\'"slot{target}"\'',
+            load_cmd,
+            "RESUME",
+        ])
+        self._gcode(script)
+        self._set_toast(f"Switching to Box {slot.box} slot {slot.slot} and resuming…", 3.6)
+
+    def _done_job_key(self) -> tuple[str, int]:
+        st = self.state
+        return (st.filename, round(st.total_duration or st.print_duration))
+
+    def _is_print_finished(self) -> bool:
+        st = self.state
+        if st.print_state != "complete" or not st.filename:
+            return False
+        return self.done_dismissed_key != self._done_job_key()
+
+    def _draw_runout(self, c: Canvas) -> None:
+        st = self.state
+        rslot = self._runout_slot_index()
+        title = f"Paused: slot {rslot + 1} ran out" if (rslot is not None and rslot != EXTERNAL_SLOT) else "Paused: filament ran out"
+        self._draw_topbar(c, title, show_temps=True)
+
+        pct = max(0, min(100, round(st.progress * 100)))
+        where = f"Paused at {pct}%" + (f", layer {st.current_layer}" if st.current_layer else "")
+        nozzle_note = "The nozzle is parked and stays hot." if (st.nozzle >= 150 or st.nozzle_target > 0) else "The nozzle is parked and will reheat on resume."
+        c.text(MAIN_X, _baseline(BODY_Y, 22, c.font("small")),
+               _truncate(c.font("small"), f"{where}. {nozzle_note}", MAIN_W), c.font("small"), INK_2, BG)
+
+        suggested = self._suggest_runout_slot(rslot)
+        if self.runout_selected_slot is not None:
+            sel_obj = next((s for s in st.slots if s.index == self.runout_selected_slot), None)
+            if sel_obj is None or not sel_obj.present:
+                self.runout_selected_slot = None
+        selected = self.runout_selected_slot if self.runout_selected_slot is not None else suggested
+
+        src_slot = next((s for s in st.slots if s.index == rslot), None) if rslot is not None else None
+        src_mat = (src_slot.material or "").strip().upper() if src_slot else ""
+        src_rgb = _parse_hex_color(src_slot.color_hex) if (src_slot and src_slot.color_hex) else None
+
+        y = BODY_Y + 30
+        if st.box_count > 0:
+            dim_f = c.font("button_note")
+            c.text(MAIN_X, _baseline(y, 18, dim_f), "CONTINUE FROM", dim_f, INK_3, BG)
+            if st.box_count > 2:
+                max_page = max(0, (st.box_count - 1) // 2)
+                self.runout_box_page = max(0, min(max_page, self.runout_box_page))
+                if self.runout_box_page > 0:
+                    self._draw_button(c, "runout:box_page:-1", MAIN_R - 136, y - 4, 62, 24, "Prev", font_name="button_note")
+                if self.runout_box_page < max_page:
+                    self._draw_button(c, "runout:box_page:1", MAIN_R - 66, y - 4, 66, 24, "Next", font_name="button_note")
+            y += 22
+
+            start_box = self.runout_box_page * 2 + 1
+            visible_boxes = list(range(start_box, min(st.box_count, start_box + 1) + 1))
+            lbl_w = 50
+            gap = 8
+            card_w = (MAIN_W - lbl_w - gap * 3) / 4.0
+            card_h = 58
+            nf = c.font("button_note")
+            df = c.font("small")
+
+            for bnum in visible_boxes:
+                c.text(MAIN_X, _baseline(y, card_h, dim_f), f"BOX {bnum}", dim_f, INK_3, BG)
+                for local_i in range(4):
+                    s_idx = (bnum - 1) * 4 + local_i
+                    cx = MAIN_X + lbl_w + local_i * (card_w + gap)
+                    slot = next((s for s in st.slots if s.index == s_idx), None)
+                    present = bool(slot and slot.present)
+                    is_sel = (selected == s_idx)
+                    is_runout = (rslot == s_idx)
+                    is_same = False
+                    if present and slot and not is_runout and src_mat and (slot.material or "").strip().upper() == src_mat:
+                        if src_rgb is None or not slot.color_hex or math.dist(src_rgb, _parse_hex_color(slot.color_hex)) <= 75.0:
+                            is_same = True
+
+                    bg = SURFACE_2 if self.pressed_button == f"runout:pick:{s_idx}" else SURFACE
+                    bdr = AMBER if is_sel else (LINE if present else mix(LINE, BG, 0.5))
+                    c.round_rect(cx, y, card_w, card_h, 12, bg, bdr)
+                    if is_sel:
+                        c.round_rect(cx + 1, y + 1, card_w - 2, card_h - 2, 11, bg, AMBER)
+
+                    sx = round(cx + 21)
+                    sy = round(y + card_h / 2.0)
+                    if present and slot and slot.color_hex:
+                        draw_swatch(c, sx, sy, 11, _parse_hex_color(slot.color_hex), bg)
+                    else:
+                        c.round_rect(sx - 11, sy - 11, 22, 22, 11, bg, LINE)
+
+                    tx = cx + 40
+                    tw = card_w - 46
+                    mat = (slot.material or "Spool") if (present and slot) else "Empty"
+                    c.text(tx, _baseline(y + 8, 20, nf), _truncate(nf, f"{local_i + 1} · {mat}", tw),
+                           nf, INK if present else INK_3, bg)
+                    if is_runout and not present:
+                        sub, scol = "ran out", PINK
+                    elif present and slot:
+                        cname = self._color_name(slot.color_hex) or (slot.brand or "Ready")
+                        sub, scol = (f"{cname} · same", AMBER) if is_same else (cname, INK_2)
+                    else:
+                        sub, scol = "empty", INK_3
+                    c.text(tx, _baseline(y + 30, 18, df), _truncate(df, sub, tw), df, scol, bg)
+                    if present:
+                        self._btn(f"runout:pick:{s_idx}", cx, y, card_w, card_h)
+                y += card_h + 10
+
+            refill_y = max(y + 2, BOTTOM_Y - 76)
+            refill_h = 62
+            r_bg = SURFACE_2 if self.pressed_button == "runout:refill" else SURFACE
+            r_ready = bool(src_slot and src_slot.present)
+            c.round_rect(MAIN_X, refill_y, MAIN_W, refill_h, 13, r_bg, GREEN if r_ready else LINE)
+            draw_icon(c, "check" if r_ready else "box", MAIN_X + 28, refill_y + refill_h / 2.0, 22, GREEN if r_ready else AMBER)
+            if rslot is not None and rslot != EXTERNAL_SLOT:
+                r_title = f"Load a new spool into Box {rslot // 4 + 1} slot {rslot % 4 + 1}"
+                r_sub = "Spool detected — tap to continue from this slot" if r_ready else "Put the spool in, then continue"
+            else:
+                r_title = "Load a new spool"
+                r_sub = "Insert filament, then continue"
+            c.text(MAIN_X + 54, _baseline(refill_y + 10, 22, c.font("body_semibold")), r_title, c.font("body_semibold"), INK, r_bg)
+            c.text(MAIN_X + 54, _baseline(refill_y + 34, 18, df), r_sub, df, GREEN if r_ready else INK_2, r_bg)
+            draw_icon(c, "right", MAIN_R - 20, refill_y + refill_h / 2.0, 16, INK_3)
+            self._btn("runout:refill", MAIN_X, refill_y, MAIN_W, refill_h)
+        else:
+            card_h = 96
+            r_bg = SURFACE_2 if self.pressed_button == "runout:refill" else SURFACE
+            c.round_rect(MAIN_X, y + 12, MAIN_W, card_h, 14, r_bg, GREEN if st.toolhead_filament else AMBER_BORDER)
+            draw_icon(c, "check" if st.toolhead_filament else "warn", MAIN_X + 34, y + 12 + card_h / 2.0, 26,
+                      GREEN if st.toolhead_filament else AMBER)
+            et = "New filament detected" if st.toolhead_filament else "Load a new external spool"
+            es = "Tap Continue to heat up and resume printing" if st.toolhead_filament else "Feed filament into the toolhead until the sensor triggers"
+            c.text(MAIN_X + 66, _baseline(y + 26, 26, c.font("body_semibold")), et, c.font("body_semibold"), INK, r_bg)
+            c.text(MAIN_X + 66, _baseline(y + 56, 22, c.font("small")), es, c.font("small"), INK_2, r_bg)
+            self._btn("runout:refill", MAIN_X, y + 12, MAIN_W, card_h)
+
+        cancel_ratio = 0.0
+        if self.pressed_button == "cancel" and self.hold_start is not None:
+            cancel_ratio = min(1.0, (time.monotonic() - self.hold_start) / CANCEL_HOLD_SECONDS)
+        self._draw_button(
+            c, "cancel", MAIN_X, BOTTOM_Y, 186, BOTTOM_H,
+            "Holding…" if cancel_ratio > 0 else "Cancel print",
+            icon="stop", kind="danger", fill_ratio=cancel_ratio,
+        )
+        if selected is not None and selected != EXTERNAL_SLOT:
+            cont_lbl = f"Continue from Box {selected // 4 + 1} slot {selected % 4 + 1}"
+        elif st.box_count == 0 or selected == EXTERNAL_SLOT:
+            cont_lbl = "Continue print"
+        else:
+            cont_lbl = "Pick a slot to continue"
+        self._draw_button(c, "runout:continue", MAIN_R - 360, BOTTOM_Y, 360, BOTTOM_H, cont_lbl, icon="play", kind="primary")
+
+    def _draw_done(self, c: Canvas) -> None:
+        st = self.state
+        self._draw_topbar(c, "Finished", show_temps=True)
+
+        fname = st.filename or st.last_print_name or "Print"
+        entry = next((f for f in st.files if f.path == fname), None)
+        used_colors = self._used_colors_and_materials(entry)[0] if entry else []
+        accent = used_colors[0] if used_colors else "#2F7FD8"
+        self._draw_thumb(c, MAIN_X, BODY_Y + 8, 190, fname, accent, BG)
+
+        tx = MAIN_X + 208
+        tw = MAIN_R - tx
+        short_name = fname.split("/")[-1]
+        nf = c.font("body_semibold")
+        bf = c.font("body")
+        sf = c.font("small")
+        c.text(tx, _baseline(BODY_Y + 6, 28, nf), _truncate(nf, short_name, tw), nf, INK, BG)
+
+        took_s = _fmt_duration(st.total_duration or st.print_duration)
+        est_g = (entry.filament_weight if (entry and entry.filament_weight > 0)
+                 else (st.filament_used_mm / 1000.0) * 2.98)
+        wt_str = f"{round(est_g)} g" if est_g >= 10 else (f"{est_g:.1f} g" if est_g >= 0.5 else "")
+
+        tools = self._file_tools(entry) if (entry and entry.meta_loaded) else []
+        tmap = self._last_printing_tool_map or st.tool_map
+        slot_rows: list[tuple[str, tuple[int, int, int] | None, str, str]] = []
+        if tools:
+            for item in tools[:3]:
+                t = item["tool"]
+                s_idx = tmap.get(t)
+                if s_idx is None and len(tools) == 1:
+                    s_idx = self._last_printing_slot if self._last_printing_slot is not None else st.loaded_slot
+                s_obj = next((s for s in st.slots if s.index == s_idx), None) if s_idx is not None else None
+                left_lbl = "External" if s_idx == EXTERNAL_SLOT else (f"Slot {s_idx + 1}" if s_idx is not None else f"Filament {t + 1}")
+                col_hex = s_obj.color_hex if (s_obj and s_obj.color_hex) else item["color"]
+                sw = _parse_hex_color(col_hex) if col_hex else None
+                mat = (item["type"] or (s_obj.material if s_obj else "") or "Filament").strip()
+                cname = self._color_name(col_hex)
+                slot_rows.append((left_lbl, sw, f"{mat} {cname}".strip(), wt_str if len(tools) == 1 else ""))
+        else:
+            s_idx = self._last_printing_slot if self._last_printing_slot is not None else st.loaded_slot
+            s_obj = next((s for s in st.slots if s.index == s_idx), None) if s_idx is not None else None
+            left_lbl = "External" if s_idx in (None, EXTERNAL_SLOT) else f"Slot {s_idx + 1}"
+            sw = _parse_hex_color(s_obj.color_hex) if (s_obj and s_obj.color_hex) else None
+            mat = s_obj.material if (s_obj and s_obj.material) else "Filament"
+            cname = self._color_name(s_obj.color_hex) if (s_obj and s_obj.color_hex) else ""
+            slot_rows.append((left_lbl, sw, f"{mat} {cname}".strip(), wt_str))
+
+        card_y = BODY_Y + 42
+        row_h = 40
+        card_h = min(176, 10 + (1 + len(slot_rows)) * row_h)
+        c.round_rect(tx, card_y, tw, card_h, 14, SURFACE, LINE)
+
+        ry = card_y + 5
+        c.text(tx + 14, _baseline(ry, row_h, bf), "Took", bf, INK_2, SURFACE)
+        took_val = f"{took_s} · {wt_str}" if (len(tools) > 1 and wt_str) else took_s
+        c.text(tx + tw - 14 - nf.measure(took_val), _baseline(ry, row_h, nf), took_val, nf, INK, SURFACE)
+
+        for idx, (left_lbl, sw, desc, row_wt) in enumerate(slot_rows):
+            ry = card_y + 5 + (idx + 1) * row_h
+            c.fill(tx + 14, ry, tw - 28, 1, LINE)
+            c.text(tx + 14, _baseline(ry, row_h, bf), left_lbl, bf, INK_2, SURFACE)
+            dx = tx + 94
+            if sw is not None:
+                draw_swatch(c, dx + 8, ry + row_h // 2, 8, sw, SURFACE)
+                dx += 24
+            rw = sf.measure(row_wt) if row_wt else 0
+            c.text(dx, _baseline(ry, row_h, bf), _truncate(bf, desc, (tx + tw - 18 - rw) - dx), bf, INK, SURFACE)
+            if row_wt:
+                c.text(tx + tw - 14 - rw, _baseline(ry, row_h, sf), row_wt, sf, INK_2, SURFACE)
+
+        cool_y = card_y + card_h + 14
+        if st.bed <= 40.0:
+            cool_col = GREEN
+            cool_msg = f"Bed is {round(st.bed)} °C. Ready to remove the part."
+        else:
+            cool_col = AMBER
+            elapsed_m = (time.monotonic() - st.completed_at) / 60.0 if st.completed_at > 0 else 0.0
+            drop = st.completed_bed_temp - st.bed
+            rate = max(0.5, min(8.0, drop / elapsed_m)) if (elapsed_m >= 0.5 and drop >= 1.5) else 2.0
+            eta_m = max(1, round((st.bed - 40.0) / rate))
+            cool_msg = f"Bed is {round(st.bed)} °C. Releases below 40 °C, about {eta_m} min."
+        draw_icon(c, "bed", tx + 10, cool_y + 11, 18, cool_col)
+        c.text(tx + 28, _baseline(cool_y, 22, sf), _truncate(sf, cool_msg, tw - 30), sf, cool_col, BG)
+
+        bw = (MAIN_W - 14) / 2.0
+        self._draw_button(c, "done:again", MAIN_X, BOTTOM_Y, bw, BOTTOM_H, "Print again", icon="refresh")
+        self._draw_button(c, "done:clear", MAIN_X + bw + 14, BOTTOM_Y, bw, BOTTOM_H, "Bed is clear", icon="check", kind="primary")
 
     def _draw_printing(self, c: Canvas) -> None:
         st = self.state
@@ -4305,7 +5000,8 @@ class TouchscreenApp:
         tiles = (
             ("wifi", "wifi", "Wi-Fi", st.ip_address or "Connected" if st.connected else "Disconnected"),
             ("valve_oil", "drop", "Valve Oil", f"{len(st.filament_db)} filaments · {st.box_count} Box(es)"),
-            ("screen", "sun", "Screen & Clock", f"{time.strftime('%H:%M')} · {time.tzname[0] if time.tzname else 'UTC'}"),
+            ("screen", "sun", "Screen & Clock",
+             f"Brightness {self.screen_brightness_pct}% · " + (f"sleeps after {self.sleep_timeout_min} min" if self.sleep_timeout_min else "sleep off")),
             ("bed_mesh", "box", "Bed mesh", "Adaptive / saved meshes"),
             ("input_shaper", "tune", "Input shaper", "Resonance calibration"),
             ("load_cell", "move", "Nozzle load cell", "Probe accuracy & bed screws"),
@@ -4329,25 +5025,99 @@ class TouchscreenApp:
             c.text(tx + tw - 20, _baseline(ty, th, tf), "›", tf, INK_3, SURFACE)
             self._btn(bid, tx, ty, tw, th)
 
+    def _draw_sleep(self, c: Canvas) -> None:
+        st = self.state
+        lw, lh, lrgb = _sleep_logo_rgb(self.sleep_color_idx)
+        c.blit(round(self.sleep_x), round(self.sleep_y), lw, lh, lrgb)
+
+        clock_str = time.strftime("%H:%M")
+        clock_col = mix(INK, BG, 0.78)
+        scratch = Canvas(260, 60, BG, self.assets)
+        cw, _ = draw_scaled_text(scratch, 0, 0, clock_str, "title", 44.0, clock_col, BG)
+        draw_scaled_text(c, round((WIDTH - cw) / 2.0), HEIGHT - 98, clock_str, "title", 44.0, clock_col, BG)
+
+        slot_idx = st.loaded_slot
+        if slot_idx == EXTERNAL_SLOT and st.box_count > 0 and st.enable_box:
+            tmap = self._last_printing_tool_map or st.tool_map
+            fallback = (
+                self._last_printing_slot
+                if (self._last_printing_slot is not None and self._last_printing_slot != EXTERNAL_SLOT)
+                else tmap.get(st.current_tool if st.current_tool is not None else 0)
+            )
+            if fallback is not None:
+                slot_idx = fallback
+        active = next((s for s in st.slots if s.index == slot_idx), None)
+        if active is not None:
+            mat = active.material or "Filament"
+            cname = self._color_name(active.color_hex) if active.color_hex else ""
+            fil_s = f"{mat} {cname}".strip()
+        elif st.toolhead_filament:
+            fil_s = "External spool"
+        else:
+            fil_s = ""
+
+        if st.print_state in ("printing", "paused"):
+            pct = max(0, min(100, round(st.progress * 100)))
+            fil_part = f" · {fil_s}" if fil_s else ""
+            if st.print_state == "paused":
+                line = f"Paused {pct}%{fil_part} · Bed {round(st.bed)} °C"
+            else:
+                if st.estimated_time > st.print_duration:
+                    rem = st.estimated_time - st.print_duration
+                elif st.progress > 0.01 and st.print_duration > 0:
+                    rem = st.print_duration * (1.0 - st.progress) / st.progress
+                else:
+                    rem = 0.0
+                tail = f"{_fmt_duration(rem)} left" if rem > 0 else f"Elapsed {_fmt_duration(st.print_duration)}"
+                line = f"Printing {pct}% · {tail}{fil_part} · Bed {round(st.bed)} °C"
+        else:
+            loaded_s = f"{fil_s} loaded" if fil_s else "Ready"
+            line = f"Bed {round(st.bed)} °C · {loaded_s}"
+
+        sf = c.font("body")
+        sw = sf.measure(line)
+        c.text(max(20.0, (WIDTH - sw) / 2.0), _baseline(HEIGHT - 44, 24, sf), line, sf, mix(INK_2, BG, 0.78), BG)
+
     def _draw_settings_screen(self, c: Canvas) -> None:
         self._draw_topbar(c, "Screen & Clock", back=True)
-        c.round_rect(MAIN_X, BODY_Y, MAIN_W, 148, 14, SURFACE, LINE)
-        bf = c.font("body")
-        ntp_txt = self.sys_ntp_server or ("Synced" if self.sys_ntp_synced else "Not synced")
-        rows = (
-            ("Local time", f"{time.strftime('%Y-%m-%d  %H:%M')}  ({self.sys_timezone})"),
-            ("NTP server", ntp_txt),
-            ("Moonraker", self.moonraker_url),
-        )
-        for idx, (k, v) in enumerate(rows):
-            ry = BODY_Y + 10 + idx * 44
-            if idx:
-                c.fill(MAIN_X + 16, ry - 4, MAIN_W - 32, 1, LINE)
-            c.text(MAIN_X + 18, _baseline(ry, 34, bf), k, bf, INK_2, SURFACE)
-            c.text(MAIN_X + 175, _baseline(ry, 34, bf), v, bf, INK, SURFACE, clip=MAIN_R - 18)
-
-        ty = BODY_Y + 166
+        bf = c.font("body_semibold")
+        sf = c.font("small")
         dim_f = c.font("button_note")
+        cf = c.font("chip")
+
+        c.round_rect(MAIN_X, BODY_Y, MAIN_W, 56, 14, SURFACE, LINE)
+        ntp_txt = self.sys_ntp_server or ("NTP synced" if self.sys_ntp_synced else "NTP not synced")
+        c.text(MAIN_X + 16, _baseline(BODY_Y + 6, 22, bf),
+               f"{time.strftime('%Y-%m-%d  %H:%M')}  ·  {self.sys_timezone}", bf, INK, SURFACE, clip=MAIN_R - 156)
+        c.text(MAIN_X + 16, _baseline(BODY_Y + 30, 20, sf), ntp_txt, sf, INK_2, SURFACE, clip=MAIN_R - 156)
+        self._draw_button(c, "screen:sleep_now", MAIN_R - 140, BODY_Y + 9, 128, 38, "Sleep now", font_name="chip")
+
+        by = BODY_Y + 68
+        c.text(MAIN_X, _baseline(by, 18, dim_f), "BRIGHTNESS", dim_f, INK_3, BG)
+        b_opts = (30, 50, 70, 100)
+        bw4 = (MAIN_W - 30) / 4.0
+        for i, pct in enumerate(b_opts):
+            bx = MAIN_X + i * (bw4 + 10)
+            on = abs(self.screen_brightness_pct - pct) <= 10
+            c.round_rect(bx, by + 22, bw4, 38, 11, AMBER_TINT if on else SURFACE_2, AMBER if on else BUTTON_LINE)
+            lbl = f"{pct}%"
+            c.text(bx + (bw4 - cf.measure(lbl)) / 2.0, _baseline(by + 22, 38, cf), lbl, cf,
+                   AMBER if on else INK, AMBER_TINT if on else SURFACE_2)
+            self._btn(f"set_bright:{pct}", bx, by + 22, bw4, 38)
+
+        sy = by + 72
+        c.text(MAIN_X, _baseline(sy, 18, dim_f), "SLEEP AFTER", dim_f, INK_3, BG)
+        s_opts = ((2, "2 min"), (5, "5 min"), (10, "10 min"), (30, "30 min"), (0, "Never"))
+        bw5 = (MAIN_W - 40) / 5.0
+        for i, (mins, lbl) in enumerate(s_opts):
+            bx = MAIN_X + i * (bw5 + 10)
+            on = self.sleep_timeout_min == mins
+            c.round_rect(bx, sy + 22, bw5, 38, 11, AMBER_TINT if on else SURFACE_2, AMBER if on else BUTTON_LINE)
+            c.text(bx + (bw5 - cf.measure(lbl)) / 2.0, _baseline(sy + 22, 38, cf), lbl, cf,
+                   AMBER if on else INK, AMBER_TINT if on else SURFACE_2)
+            self._btn(f"set_sleep:{mins}", bx, sy + 22, bw5, 38)
+
+        ty = sy + 72
         c.text(MAIN_X, _baseline(ty, 18, dim_f), "TIMEZONE", dim_f, INK_3, BG)
         zones = (
             ("America/Toronto", "Eastern (Toronto)"),
@@ -4358,17 +5128,16 @@ class TouchscreenApp:
             ("Europe/London", "London"),
             ("UTC", "UTC"),
         )
-        cf = c.font("chip")
         cols = 2
-        bw = (MAIN_W - 12) / 2.0
+        bw2 = (MAIN_W - 12) / 2.0
         for i, (tz, lbl) in enumerate(zones):
             r, col = divmod(i, cols)
-            bx = MAIN_X + col * (bw + 12)
-            by = ty + 24 + r * 48
+            bx = MAIN_X + col * (bw2 + 12)
+            zy = ty + 22 + r * 43
             on = self.sys_timezone == tz
-            c.round_rect(bx, by, bw, 40, 11, AMBER_TINT if on else SURFACE_2, AMBER if on else BUTTON_LINE)
-            c.text(bx + 14, _baseline(by, 40, cf), lbl, cf, AMBER if on else INK, AMBER_TINT if on else SURFACE_2)
-            self._btn(f"set_tz:{tz}", bx, by, bw, 40)
+            c.round_rect(bx, zy, bw2, 36, 10, AMBER_TINT if on else SURFACE_2, AMBER if on else BUTTON_LINE)
+            c.text(bx + 14, _baseline(zy, 36, cf), lbl, cf, AMBER if on else INK, AMBER_TINT if on else SURFACE_2)
+            self._btn(f"set_tz:{tz}", bx, zy, bw2, 36)
 
     def _draw_settings_about(self, c: Canvas) -> None:
         self._draw_topbar(c, "About & stats", back=True)
@@ -4474,7 +5243,7 @@ async function poll() {
     }
   } catch (_) {}
 }
-setInterval(poll, 100);
+setInterval(poll, 75);
 poll();
 </script>
 </body>
@@ -4508,7 +5277,10 @@ def run_web_simulator(app: TouchscreenApp, host: str, port: int) -> None:
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
 
         def do_GET(self):
             path = urllib.parse.urlparse(self.path).path
@@ -4583,7 +5355,7 @@ def run_framebuffer(app: TouchscreenApp, device: str) -> None:
         app.render_now(panel)
         last_min = time.strftime("%H:%M")
         while running:
-            timeout = 0.05 if app.pressed_button in ("cancel", "file_delete") else 0.20
+            timeout = 0.05 if app.pressed_button in ("cancel", "file_delete") else (0.075 if app.asleep else 0.20)
             if touch is not None:
                 ready, _, _ = select.select([touch.fd], [], [], timeout)
                 if ready:
@@ -4602,6 +5374,7 @@ def run_framebuffer(app: TouchscreenApp, device: str) -> None:
     except KeyboardInterrupt:
         pass
     finally:
+        app.backlight.set_percent(app.screen_brightness_pct)
         if touch is not None:
             touch.close()
         panel.close()
