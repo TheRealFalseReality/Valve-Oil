@@ -1369,6 +1369,15 @@ class TouchscreenApp:
         self.sys_timezone: str = "UTC"
         self.sys_ntp_server: str = ""
         self.sys_ntp_synced: bool = False
+        self.wifi_ssid: str = ""
+        self.wifi_signal: str = ""
+        self.wifi_iface: str = ""
+        self.wifi_networks: list[tuple[str, str, bool]] = []
+        self.wifi_note: str = ""
+        self.vo_settings_page: int = 0
+        self.bed_mesh_page: int = 0
+        self.webcams: list[dict] = []
+        self.webcams_loaded: bool = False
         self.runout_selected_slot: int | None = None
         self.runout_box_page: int = 0
         self.done_dismissed_key: tuple[str, int] | None = None
@@ -2050,7 +2059,11 @@ class TouchscreenApp:
             return self.subscreen
         if self.tab == "box" and self.subscreen in ("slot_edit", "box_dry"):
             return self.subscreen
-        if self.tab == "settings" and self.subscreen in ("settings_about", "settings_screen"):
+        if self.tab == "settings" and self.subscreen in (
+            "settings_about", "settings_screen", "settings_wifi",
+            "settings_valve_oil", "settings_bed_mesh", "settings_input_shaper",
+            "settings_load_cell", "settings_camera",
+        ):
             return self.subscreen
         return self.tab
 
@@ -2651,9 +2664,143 @@ class TouchscreenApp:
         if btn_id == "screen:sleep_now":
             self._enter_sleep()
             return
-        if btn_id.startswith("settings:"):
-            tile = btn_id.split(":")[1]
-            self._set_toast(f"{tile.replace('_', ' ').title()} opens in Settings next")
+        if btn_id == "settings:wifi":
+            self._refresh_wifi_info(scan=False)
+            self.subscreen = "settings_wifi"
+            return
+        if btn_id == "settings:valve_oil":
+            self.vo_settings_page = 0
+            self.subscreen = "settings_valve_oil"
+            return
+        if btn_id == "settings:bed_mesh":
+            self.bed_mesh_page = 0
+            self.subscreen = "settings_bed_mesh"
+            return
+        if btn_id == "settings:input_shaper":
+            self.subscreen = "settings_input_shaper"
+            return
+        if btn_id == "settings:load_cell":
+            self.subscreen = "settings_load_cell"
+            return
+        if btn_id == "settings:camera":
+            self._refresh_webcams_async()
+            self.subscreen = "settings_camera"
+            return
+        if btn_id == "wifi:refresh":
+            self._refresh_wifi_info(scan=True)
+            self._set_toast("Scanning Wi-Fi networks…", 2.0)
+            return
+        if btn_id.startswith("vo_set:toggle:"):
+            var = btn_id.split(":", 2)[2]
+            default = var in (
+                "vo_keep_loaded_between_prints", "vo_homing_guard",
+                "vo_step_loss_monitor", "vo_box_humidity_warning", "vo_resonance_sweep",
+            )
+            cur = self._vo_var_bool(var, default)
+            nxt = 0 if cur else 1
+            self._gcode(f"SAVE_VARIABLE VARIABLE={var} VALUE={nxt}")
+            svv = self.raw_status.setdefault("save_variables", {}).setdefault("variables", {})
+            svv[var] = nxt
+            self._set_toast(f"{var.replace('vo_', '').replace('_', ' ').title()}: {'On' if nxt else 'Off'}")
+            return
+        if btn_id.startswith("vo_set:page:"):
+            delta = int(btn_id.split(":")[2])
+            self.vo_settings_page = max(0, min(1, self.vo_settings_page + delta))
+            return
+        if btn_id.startswith("smesh:page:"):
+            delta = int(btn_id.split(":")[2])
+            max_p = max(0, (len(st.bed_meshes) - 1) // 4)
+            self.bed_mesh_page = max(0, min(max_p, self.bed_mesh_page + delta))
+            return
+        if btn_id.startswith("smesh:load:"):
+            name = btn_id.split(":", 2)[2]
+            if self._is_print_busy():
+                self._set_toast("Can't load a bed mesh while printing", 3.0)
+                return
+            self._gcode(f'BED_MESH_PROFILE LOAD="{name}"')
+            self._set_toast(f"Loading mesh {name}")
+            return
+        if btn_id.startswith("smesh:default:"):
+            name = btn_id.split(":", 2)[2]
+            if name:
+                self._gcode(f"SAVE_VARIABLE VARIABLE=vo_start_bed_mesh_profile VALUE='\"{name}\"'")
+                st.start_bed_mesh_profile = name
+                self._set_toast(f"Print-start mesh default: {name}")
+            else:
+                self._gcode("SAVE_VARIABLE VARIABLE=vo_start_bed_mesh_profile VALUE='\"\"'")
+                st.start_bed_mesh_profile = ""
+                self._set_toast("Print-start mesh default: Adaptive")
+            return
+        if btn_id == "smesh:calibrate":
+            if self._is_print_busy():
+                self._set_toast("Wait until the print finishes to calibrate bed mesh", 3.2)
+                return
+            self._gcode("G28\nBED_MESH_CALIBRATE")
+            self._set_toast("Starting full bed mesh calibration…", 3.2)
+            return
+        if btn_id == "shaper:toggle_sweep":
+            cur = self._vo_var_bool("vo_resonance_sweep", True)
+            nxt = 0 if cur else 1
+            self._gcode(f"SAVE_VARIABLE VARIABLE=vo_resonance_sweep VALUE={nxt}")
+            svv = self.raw_status.setdefault("save_variables", {}).setdefault("variables", {})
+            svv["vo_resonance_sweep"] = nxt
+            self._set_toast(f"Sweeping resonance test: {'On' if nxt else 'Off'}")
+            return
+        if btn_id.startswith("shaper:run:"):
+            axis = btn_id.split(":")[2]
+            if self._is_print_busy():
+                self._set_toast("Wait until the print finishes to run Input Shaper", 3.2)
+                return
+            if axis == "x":
+                self._gcode("G28\nSHAPER_CALIBRATE AXIS=X")
+                self._set_toast("Running X input shaper calibration…", 3.2)
+            elif axis == "y":
+                self._gcode("G28\nSHAPER_CALIBRATE AXIS=Y")
+                self._set_toast("Running Y input shaper calibration…", 3.2)
+            else:
+                self._gcode("G28\nSHAPER_CALIBRATE")
+                self._set_toast("Running X & Y input shaper calibration…", 3.2)
+            return
+        if btn_id == "lc:probe_acc":
+            if self._is_print_busy():
+                self._set_toast("Wait until the print finishes to test probe accuracy", 3.2)
+                return
+            self._gcode("VO_PROBE_ACCURACY_CENTER")
+            self._set_toast("Running center probe accuracy test…", 3.2)
+            return
+        if btn_id == "lc:screws":
+            if self._is_print_busy():
+                self._set_toast("Wait until the print finishes to check bed screws", 3.2)
+                return
+            self._gcode("G28\nSCREWS_TILT_CALCULATE")
+            self._set_toast("Running bed screws tilt calculation…", 3.2)
+            return
+        if btn_id == "lc:home":
+            if self._is_print_busy():
+                self._set_toast("Can't home while a print is active", 3.0)
+                return
+            self._gcode("G28")
+            self._set_toast("Homing all axes…")
+            return
+        if btn_id == "calib:save_config":
+            if self._is_print_busy():
+                self._set_toast("Wait until the print finishes before SAVE_CONFIG", 3.2)
+                return
+            self._gcode("SAVE_CONFIG")
+            self._set_toast("Saving config & restarting Klipper…", 3.6)
+            return
+        if btn_id == "cam:timelapse":
+            if not st.has_timelapse:
+                self._set_toast("Moonraker Timelapse component is not installed", 3.0)
+                return
+            nxt = not st.timelapse_enabled
+            st.timelapse_enabled = nxt
+            self.client.call("machine.timelapse.post_settings", {"enabled": nxt})
+            self._set_toast(f"Timelapse {'enabled' if nxt else 'disabled'}")
+            return
+        if btn_id == "cam:refresh":
+            self._refresh_webcams_async()
+            self._set_toast("Refreshing cameras…", 2.0)
             return
         if btn_id in ("home:load", "home:box"):
             self.tab = "box"
@@ -3130,6 +3277,18 @@ class TouchscreenApp:
                     self._draw_settings_about(c)
                 elif screen == "settings_screen":
                     self._draw_settings_screen(c)
+                elif screen == "settings_wifi":
+                    self._draw_settings_wifi(c)
+                elif screen == "settings_valve_oil":
+                    self._draw_settings_valve_oil(c)
+                elif screen == "settings_bed_mesh":
+                    self._draw_settings_bed_mesh(c)
+                elif screen == "settings_input_shaper":
+                    self._draw_settings_input_shaper(c)
+                elif screen == "settings_load_cell":
+                    self._draw_settings_load_cell(c)
+                elif screen == "settings_camera":
+                    self._draw_settings_camera(c)
                 if self.toast:
                     self._draw_toast(c, self.toast)
             t1 = time.perf_counter()
@@ -4997,15 +5156,28 @@ class TouchscreenApp:
     def _draw_settings(self, c: Canvas) -> None:
         self._draw_topbar(c, "Settings")
         st = self.state
+        mesh_sub = (
+            f"Default: {st.start_bed_mesh_profile}" if st.start_bed_mesh_profile
+            else f"Adaptive · {len(st.bed_meshes)} saved"
+        )
+        sweep_on = self._vo_var_bool("vo_resonance_sweep", True)
+        cam_sub = (
+            f"Timelapse {'on' if st.timelapse_enabled else 'off'} · QIDI AI off"
+            if st.has_timelapse else "QIDI AI detection off"
+        )
+        wifi_sub = (
+            f"{self.wifi_ssid} · {st.ip_address}" if (self.wifi_ssid and st.ip_address)
+            else (st.ip_address or ("Connected" if st.connected else "Disconnected"))
+        )
         tiles = (
-            ("wifi", "wifi", "Wi-Fi", st.ip_address or "Connected" if st.connected else "Disconnected"),
-            ("valve_oil", "drop", "Valve Oil", f"{len(st.filament_db)} filaments · {st.box_count} Box(es)"),
+            ("wifi", "wifi", "Wi-Fi", wifi_sub),
+            ("valve_oil", "drop", "Valve Oil", f"Guards & Box · {st.box_count} Box(es)"),
             ("screen", "sun", "Screen & Clock",
              f"Brightness {self.screen_brightness_pct}% · " + (f"sleeps after {self.sleep_timeout_min} min" if self.sleep_timeout_min else "sleep off")),
-            ("bed_mesh", "box", "Bed mesh", "Adaptive / saved meshes"),
-            ("input_shaper", "tune", "Input shaper", "Resonance calibration"),
-            ("load_cell", "move", "Nozzle load cell", "Probe accuracy & bed screws"),
-            ("camera", "light", "Camera and AI", "QIDI AI detection off"),
+            ("bed_mesh", "mesh", "Bed mesh", mesh_sub),
+            ("input_shaper", "tune", "Input shaper", f"Sweeping test {'on' if sweep_on else 'off'}"),
+            ("load_cell", "move", "Nozzle load cell", f"Z {st.z_offset:+.3f} mm · Probe & screws"),
+            ("camera", "cam", "Camera and AI", cam_sub),
             ("about", "warn", "About & stats", f"{self.last_compose_ms:.0f} ms · {_process_rss_mb():.1f} MiB RSS"),
         )
         tw = (MAIN_W - 12) / 2.0
@@ -5138,6 +5310,364 @@ class TouchscreenApp:
             c.round_rect(bx, zy, bw2, 36, 10, AMBER_TINT if on else SURFACE_2, AMBER if on else BUTTON_LINE)
             c.text(bx + 14, _baseline(zy, 36, cf), lbl, cf, AMBER if on else INK, AMBER_TINT if on else SURFACE_2)
             self._btn(f"set_tz:{tz}", bx, zy, bw2, 36)
+
+    def _is_print_busy(self) -> bool:
+        return self.state.print_state in ("printing", "paused")
+
+    def _vo_var_bool(self, name: str, default: bool = False) -> bool:
+        svv = self.raw_status.get("save_variables", {}).get("variables", {})
+        if not isinstance(svv, dict) or name not in svv:
+            return default
+        val = svv[name]
+        if isinstance(val, bool):
+            return val
+        try:
+            return int(val) != 0
+        except (TypeError, ValueError):
+            return str(val).strip().lower() in ("1", "true", "yes", "on")
+
+    def _refresh_wifi_info(self, *, scan: bool = False) -> None:
+        def _run() -> None:
+            ssid = ""
+            sig = ""
+            iface = ""
+            nets: list[tuple[str, str, bool]] = []
+            note = ""
+            try:
+                cmd = ["nmcli", "-t", "-f", "ACTIVE,SSID,SIGNAL,DEVICE", "dev", "wifi"]
+                if scan:
+                    cmd.extend(["--rescan", "yes"])
+                res = subprocess.run(cmd, capture_output=True, text=True, timeout=6, check=False)
+                if res.returncode == 0 and res.stdout.strip():
+                    seen: set[str] = set()
+                    for raw in res.stdout.splitlines():
+                        parts = raw.split(":")
+                        if len(parts) < 4:
+                            continue
+                        active = parts[0].strip().lower() == "yes"
+                        s_name = parts[1].strip() or "(Hidden network)"
+                        s_sig = parts[2].strip()
+                        s_dev = parts[3].strip()
+                        if active:
+                            ssid, sig, iface = s_name, s_sig, s_dev
+                        if s_name not in seen:
+                            seen.add(s_name)
+                            nets.append((s_name, s_sig, active))
+                    nets.sort(key=lambda r: (0 if r[2] else 1, -int(r[1] or 0) if r[1].isdigit() else 0))
+                else:
+                    note = "No active Wi-Fi adapter reported by nmcli on this host."
+            except FileNotFoundError:
+                note = "NetworkManager (nmcli) not installed on this host."
+            except Exception as exc:
+                note = f"Wi-Fi check error: {type(exc).__name__}"
+            with self.lock:
+                self.wifi_ssid = ssid
+                self.wifi_signal = sig
+                self.wifi_iface = iface
+                self.wifi_networks = nets[:8]
+                self.wifi_note = note
+                self.dirty = True
+        threading.Thread(target=_run, name="wifi-info", daemon=True).start()
+
+    def _refresh_webcams_async(self) -> None:
+        base = self.moonraker_url.rstrip("/")
+        def _run() -> None:
+            cams: list[dict] = []
+            try:
+                with urllib.request.urlopen(f"{base}/server/webcams/list", timeout=4) as resp:
+                    payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+                raw = payload.get("result", {}).get("webcams", [])
+                if isinstance(raw, list):
+                    cams = [w for w in raw if isinstance(w, dict)]
+            except Exception:
+                cams = []
+            with self.lock:
+                self.webcams = cams
+                self.webcams_loaded = True
+                self.dirty = True
+        threading.Thread(target=_run, name="webcam-info", daemon=True).start()
+
+    def _draw_toggle_pill(self, c: Canvas, x: float, y: float, w: float, h: float, on: bool) -> None:
+        bg = AMBER_TINT if on else SURFACE_2
+        bdr = AMBER if on else BUTTON_LINE
+        ix, iy, iw, ih = round(x), round(y), round(w), round(h)
+        c.round_rect(ix, iy, iw, ih, ih // 2, bg, bdr)
+        lbl = "On" if on else "Off"
+        cf = c.font("chip")
+        c.text(x + (w - cf.measure(lbl)) / 2.0, _baseline(y, h, cf), lbl, cf, AMBER if on else INK_3, bg)
+
+    def _draw_settings_wifi(self, c: Canvas) -> None:
+        st = self.state
+        self._draw_topbar(c, "Wi-Fi & Network", back=True)
+        bf = c.font("body")
+        sf = c.font("small")
+        dim_f = c.font("button_note")
+
+        c.round_rect(MAIN_X, BODY_Y, MAIN_W, 122, 14, SURFACE, LINE)
+        conn_val = (
+            f"{self.wifi_ssid} ({self.wifi_signal}%)" if self.wifi_ssid
+            else ("Host network (Ethernet / local)" if st.ip_address else "Not connected")
+        )
+        mr_val = f"{self.moonraker_url} · {'Connected' if st.connected else 'Offline'}"
+        rows = (
+            ("Network", conn_val, INK),
+            ("IP address", f"{st.ip_address or 'Unknown'}" + (f"  ({self.wifi_iface})" if self.wifi_iface else ""), INK),
+            ("Moonraker", mr_val, GREEN if st.connected else CRIMSON),
+        )
+        for idx, (k, v, col) in enumerate(rows):
+            ry = BODY_Y + 8 + idx * 36
+            if idx:
+                c.fill(MAIN_X + 16, ry - 3, MAIN_W - 32, 1, LINE)
+            c.text(MAIN_X + 16, _baseline(ry, 30, bf), k, bf, INK_2, SURFACE)
+            c.text(MAIN_X + 150, _baseline(ry, 30, bf), v, bf, col, SURFACE, clip=MAIN_R - 16)
+
+        ny = BODY_Y + 136
+        c.text(MAIN_X, _baseline(ny, 18, dim_f), "NEARBY WI-FI NETWORKS", dim_f, INK_3, BG)
+        if self.wifi_networks:
+            for i, (ssid, sig, active) in enumerate(self.wifi_networks[:4]):
+                ry = ny + 24 + i * 48
+                c.round_rect(MAIN_X, ry, MAIN_W, 42, 11, SURFACE, AMBER if active else LINE)
+                draw_icon(c, "wifi", MAIN_X + 24, ry + 21, 18, GREEN if active else INK_2)
+                c.text(MAIN_X + 46, _baseline(ry, 42, bf), ssid, bf, INK, SURFACE, clip=MAIN_R - 130)
+                badge = "Connected" if active else (f"{sig}%" if sig else "")
+                bw = sf.measure(badge)
+                c.text(MAIN_R - 16 - bw, _baseline(ry, 42, sf), badge, sf, GREEN if active else INK_2, SURFACE)
+        else:
+            c.round_rect(MAIN_X, ny + 24, MAIN_W, 74, 12, SURFACE, LINE)
+            msg = self.wifi_note or "Tap Scan networks to check nearby Wi-Fi on the printer."
+            c.text(MAIN_X + 16, _baseline(ny + 24, 74, sf), msg, sf, INK_2, SURFACE, clip=MAIN_R - 16)
+
+        self._draw_button(c, "wifi:refresh", MAIN_R - 210, BOTTOM_Y, 210, BOTTOM_H, "Scan networks", icon="refresh")
+
+    def _draw_settings_valve_oil(self, c: Canvas) -> None:
+        items = (
+            ("vo_keep_loaded_between_prints", True, "Keep filament loaded", "Leave Box filament loaded in the toolhead between prints"),
+            ("vo_staggered_start_heating", False, "Staggered start heating", "Warm the bed first before heating the nozzle"),
+            ("vo_homing_guard", True, "XY homing guard", "Protect closed-loop XY homing against frame grinding"),
+            ("vo_step_loss_monitor", True, "XY step-loss monitor", "Watch closed-loop motors for mid-print step slips"),
+            ("vo_step_loss_recovery", False, "Step-loss auto recovery", "Re-home X and Y before resuming after a detected slip"),
+            ("vo_box_spool_roll", False, "Roll spools while heating", "Slowly turn QIDI Box spools during Box heating"),
+            ("vo_box_humidity_warning", True, "Box humidity warning", "Warn when QIDI Box humidity stays above threshold"),
+            ("vo_resonance_sweep", True, "Sweeping resonance test", "Use upstream Klipper sweeping test for Input Shaper"),
+        )
+        page = max(0, min(1, self.vo_settings_page))
+        self._draw_topbar(c, "Valve Oil", back=True, right_text=f"Page {page + 1} of 2")
+        tf = c.font("body_semibold")
+        sf = c.font("small")
+
+        subset = items[page * 4:(page + 1) * 4]
+        for idx, (var, default, title, desc) in enumerate(subset):
+            ry = BODY_Y + idx * 82
+            on = self._vo_var_bool(var, default)
+            bid = f"vo_set:toggle:{var}"
+            bg = SURFACE_2 if self.pressed_button == bid else SURFACE
+            c.round_rect(MAIN_X, ry, MAIN_W, 74, 13, bg, AMBER if self.pressed_button == bid else LINE)
+            c.text(MAIN_X + 16, _baseline(ry + 10, 24, tf), title, tf, INK, bg, clip=MAIN_R - 104)
+            c.text(MAIN_X + 16, _baseline(ry + 38, 22, sf), desc, sf, INK_2, bg, clip=MAIN_R - 104)
+            self._draw_toggle_pill(c, MAIN_R - 84, ry + 19, 68, 36, on)
+            self._btn(bid, MAIN_X, ry, MAIN_W, 74)
+
+        self._draw_button(c, "vo_set:page:-1", MAIN_X, BOTTOM_Y, 150, BOTTOM_H, "Previous", icon="left",
+                          kind="default" if page > 0 else "muted")
+        self._draw_button(c, "vo_set:page:1", MAIN_X + 162, BOTTOM_Y, 150, BOTTOM_H, "Next", icon="right",
+                          kind="default" if page < 1 else "muted")
+        c.text(MAIN_R - sf.measure("Saved in Klipper variables.cfg"), _baseline(BOTTOM_Y, BOTTOM_H, sf),
+               "Saved in Klipper variables.cfg", sf, INK_3, BG)
+
+    def _draw_settings_bed_mesh(self, c: Canvas) -> None:
+        st = self.state
+        self._draw_topbar(c, "Bed mesh", back=True)
+        bf = c.font("body_semibold")
+        sf = c.font("small")
+        dim_f = c.font("button_note")
+
+        # Top summary card + Adaptive default button
+        c.round_rect(MAIN_X, BODY_Y, MAIN_W, 72, 14, SURFACE, LINE)
+        active_txt = st.active_bed_mesh or "None loaded"
+        def_txt = st.start_bed_mesh_profile or "Adaptive (probes print area)"
+        c.text(MAIN_X + 16, _baseline(BODY_Y + 8, 24, bf), f"Active: {active_txt}", bf, INK, SURFACE, clip=MAIN_R - 172)
+        c.text(MAIN_X + 16, _baseline(BODY_Y + 38, 22, sf), f"Print-start default: {def_txt}", sf, INK_2, SURFACE, clip=MAIN_R - 172)
+        adapt_on = not st.start_bed_mesh_profile
+        self._draw_button(c, "smesh:default:", MAIN_R - 154, BODY_Y + 15, 140, 42,
+                          "Adaptive ✓" if adapt_on else "Use Adaptive",
+                          kind="primary" if adapt_on else "default", font_name="chip")
+
+        ly = BODY_Y + 86
+        names = sorted(st.bed_meshes.keys())
+        max_p = max(0, (len(names) - 1) // 4)
+        self.bed_mesh_page = max(0, min(max_p, self.bed_mesh_page))
+        c.text(MAIN_X, _baseline(ly, 20, dim_f), f"SAVED MESHES ({len(names)})", dim_f, INK_3, BG)
+        if max_p > 0:
+            if self.bed_mesh_page > 0:
+                self._draw_button(c, "smesh:page:-1", MAIN_R - 140, ly - 4, 64, 26, "Prev", font_name="button_note")
+            if self.bed_mesh_page < max_p:
+                self._draw_button(c, "smesh:page:1", MAIN_R - 68, ly - 4, 68, 26, "Next", font_name="button_note")
+
+        if names:
+            subset = names[self.bed_mesh_page * 4:(self.bed_mesh_page + 1) * 4]
+            for i, mname in enumerate(subset):
+                ry = ly + 26 + i * 60
+                z_rng, cols, rows = st.bed_meshes[mname]
+                is_act = (st.active_bed_mesh == mname)
+                is_def = (st.start_bed_mesh_profile == mname)
+                c.round_rect(MAIN_X, ry, MAIN_W, 54, 12, SURFACE, AMBER if (is_act or is_def) else LINE)
+                c.text(MAIN_X + 14, _baseline(ry + 6, 22, bf), mname, bf, AMBER if is_act else INK, SURFACE, clip=MAIN_R - 220)
+                tags = []
+                if is_act:
+                    tags.append("loaded")
+                if is_def:
+                    tags.append("default")
+                meta = f"{cols}×{rows} · {z_rng:.2f} mm range" + (f" · {', '.join(tags)}" if tags else "")
+                c.text(MAIN_X + 14, _baseline(ry + 28, 18, sf), meta, sf, INK_2, SURFACE, clip=MAIN_R - 220)
+                self._draw_button(c, f"smesh:load:{mname}", MAIN_R - 204, ry + 8, 92, 38, "Load", font_name="chip")
+                self._draw_button(c, f"smesh:default:{mname}", MAIN_R - 104, ry + 8, 94, 38,
+                                  "Default" if not is_def else "Default ✓",
+                                  kind="primary" if is_def else "default", font_name="chip")
+        else:
+            c.round_rect(MAIN_X, ly + 26, MAIN_W, 84, 12, SURFACE, LINE)
+            c.text(MAIN_X + 16, _baseline(ly + 26, 84, sf), "No saved Klipper bed meshes yet. Calibrate one below.", sf, INK_2, SURFACE)
+
+        busy = self._is_print_busy()
+        self._draw_button(c, "smesh:calibrate", MAIN_X, BOTTOM_Y, 260, BOTTOM_H,
+                          "Calibrate mesh", icon="mesh", kind="muted" if busy else "primary")
+        self._draw_button(c, "calib:save_config", MAIN_R - 210, BOTTOM_Y, 210, BOTTOM_H,
+                          "Save config", icon="check", kind="muted" if busy else "default")
+
+    def _draw_settings_input_shaper(self, c: Canvas) -> None:
+        self._draw_topbar(c, "Input shaper", back=True)
+        tf = c.font("body_semibold")
+        sf = c.font("small")
+        dim_f = c.font("button_note")
+        busy = self._is_print_busy()
+
+        # Current shaper status (from vo_macro_status if subscribed)
+        ms = self.raw_status.get("vo_macro_status", {})
+        shaper = ms.get("input_shaper") if isinstance(ms, dict) else None
+        c.round_rect(MAIN_X, BODY_Y, MAIN_W, 84, 14, SURFACE, LINE)
+        if isinstance(shaper, dict) and (shaper.get("shaper_type_x") or shaper.get("shaper_type_y")):
+            sx = f"{shaper.get('shaper_type_x', '?')} @ {shaper.get('shaper_freq_x', '?')} Hz"
+            sy = f"{shaper.get('shaper_type_y', '?')} @ {shaper.get('shaper_freq_y', '?')} Hz"
+            c.text(MAIN_X + 16, _baseline(BODY_Y + 10, 26, tf), f"X shaper: {sx}", tf, INK, SURFACE)
+            c.text(MAIN_X + 16, _baseline(BODY_Y + 42, 26, tf), f"Y shaper: {sy}", tf, INK, SURFACE)
+        else:
+            c.text(MAIN_X + 16, _baseline(BODY_Y + 12, 24, tf), "Resonance compensation", tf, INK, SURFACE)
+            c.text(MAIN_X + 16, _baseline(BODY_Y + 42, 24, sf),
+                   "Measures frame vibrations on X and Y to tune input shaping and reduce ringing.", sf, INK_2, SURFACE, clip=MAIN_R - 16)
+
+        # Sweeping resonance toggle card
+        ty = BODY_Y + 98
+        sweep_on = self._vo_var_bool("vo_resonance_sweep", True)
+        bg = SURFACE_2 if self.pressed_button == "shaper:toggle_sweep" else SURFACE
+        c.round_rect(MAIN_X, ty, MAIN_W, 70, 13, bg, AMBER if self.pressed_button == "shaper:toggle_sweep" else LINE)
+        c.text(MAIN_X + 16, _baseline(ty + 10, 24, tf), "Sweeping resonance test", tf, INK, bg)
+        c.text(MAIN_X + 16, _baseline(ty + 38, 22, sf), "Use upstream Klipper sweeping test during SHAPER_CALIBRATE", sf, INK_2, bg, clip=MAIN_R - 104)
+        self._draw_toggle_pill(c, MAIN_R - 84, ty + 17, 68, 36, sweep_on)
+        self._btn("shaper:toggle_sweep", MAIN_X, ty, MAIN_W, 70)
+
+        # Calibration buttons row
+        cy = ty + 88
+        c.text(MAIN_X, _baseline(cy, 18, dim_f), "RUN CALIBRATION", dim_f, INK_3, BG)
+        bw = (MAIN_W - 24) / 3.0
+        opts = (
+            ("shaper:run:all", "X & Y (Full)", "Both axes", True),
+            ("shaper:run:x", "X axis only", "Toolhead", False),
+            ("shaper:run:y", "Y axis only", "Bed / gantry", False),
+        )
+        for i, (bid, title, sub, is_pri) in enumerate(opts):
+            bx = MAIN_X + i * (bw + 12)
+            by = cy + 26
+            p_bg = SURFACE_2 if self.pressed_button == bid else (AMBER_TINT if (is_pri and not busy) else SURFACE)
+            bdr = AMBER if (self.pressed_button == bid or (is_pri and not busy)) else LINE
+            c.round_rect(bx, by, bw, 84, 13, p_bg, bdr)
+            c.text(bx + 14, _baseline(by + 16, 26, tf), title, tf, INK_3 if busy else (AMBER if is_pri else INK), p_bg)
+            c.text(bx + 14, _baseline(by + 46, 22, sf), sub, sf, INK_3 if busy else INK_2, p_bg)
+            self._btn(bid, bx, by, bw, 84)
+
+        note = "Blocked while a print is running." if busy else "Homes first and runs SHAPER_CALIBRATE. Tap Save config after."
+        c.text(MAIN_X, _baseline(BOTTOM_Y - 34, 24, sf), note, sf, AMBER if busy else INK_2, BG)
+        self._draw_button(c, "calib:save_config", MAIN_R - 210, BOTTOM_Y, 210, BOTTOM_H,
+                          "Save config", icon="check", kind="muted" if busy else "primary")
+
+    def _draw_settings_load_cell(self, c: Canvas) -> None:
+        st = self.state
+        self._draw_topbar(c, "Nozzle load cell", back=True)
+        tf = c.font("body_semibold")
+        sf = c.font("small")
+        busy = self._is_print_busy()
+
+        c.round_rect(MAIN_X, BODY_Y, MAIN_W, 66, 14, SURFACE, LINE)
+        homed = st.homed_axes.upper() if st.homed_axes else "None"
+        c.text(MAIN_X + 16, _baseline(BODY_Y + 8, 24, tf),
+               f"Z offset: {st.z_offset:+.3f} mm   ·   Homed: {homed}", tf, INK, SURFACE)
+        c.text(MAIN_X + 16, _baseline(BODY_Y + 36, 22, sf),
+               f"Nozzle {round(st.nozzle)} °C   ·   Bed {round(st.bed)} °C", sf, INK_2, SURFACE)
+
+        actions = (
+            ("lc:probe_acc", "tune", "Probe accuracy test", "Runs VO_PROBE_ACCURACY_CENTER at bed center to measure repeatability"),
+            ("lc:screws", "mesh", "Bed screws tilt check", "Runs SCREWS_TILT_CALCULATE to measure bed-leveling screw turns"),
+            ("lc:home", "home", "Home all axes", "Runs G28 before probing or manual bed leveling"),
+        )
+        for i, (bid, icon, title, sub) in enumerate(actions):
+            ry = BODY_Y + 80 + i * 78
+            bg = SURFACE_2 if self.pressed_button == bid else SURFACE
+            c.round_rect(MAIN_X, ry, MAIN_W, 68, 13, bg, AMBER if self.pressed_button == bid else LINE)
+            c.round_rect(MAIN_X + 12, ry + 14, 40, 40, 10, SURFACE_2)
+            draw_icon(c, icon, MAIN_X + 32, ry + 34, 20, INK_3 if busy else AMBER)
+            c.text(MAIN_X + 64, _baseline(ry + 10, 24, tf), title, tf, INK_3 if busy else INK, bg)
+            c.text(MAIN_X + 64, _baseline(ry + 36, 22, sf), sub, sf, INK_3 if busy else INK_2, bg, clip=MAIN_R - 28)
+            c.text(MAIN_R - 20, _baseline(ry, 68, tf), "›", tf, INK_3, bg)
+            self._btn(bid, MAIN_X, ry, MAIN_W, 68)
+
+        note = "Unavailable while a print is active." if busy else "Detailed probe/screw results print in the Klipper console."
+        c.text(MAIN_X, _baseline(BOTTOM_Y, BOTTOM_H, sf), note, sf, AMBER if busy else INK_2, BG)
+        self._draw_button(c, "calib:save_config", MAIN_R - 210, BOTTOM_Y, 210, BOTTOM_H,
+                          "Save config", icon="check", kind="muted" if busy else "default")
+
+    def _draw_settings_camera(self, c: Canvas) -> None:
+        st = self.state
+        self._draw_topbar(c, "Camera and AI", back=True)
+        tf = c.font("body_semibold")
+        sf = c.font("small")
+
+        # Moonraker webcams card
+        c.round_rect(MAIN_X, BODY_Y, MAIN_W, 120, 14, SURFACE, LINE)
+        c.text(MAIN_X + 16, _baseline(BODY_Y + 10, 24, tf), "Moonraker cameras", tf, INK, SURFACE)
+        if not self.webcams_loaded:
+            c.text(MAIN_X + 16, _baseline(BODY_Y + 46, 24, sf), "Loading camera list…", sf, INK_2, SURFACE)
+        elif self.webcams:
+            for idx, cam in enumerate(self.webcams[:2]):
+                ry = BODY_Y + 42 + idx * 36
+                name = str(cam.get("name") or f"Camera {idx + 1}")
+                enabled = bool(cam.get("enabled", True))
+                fps = cam.get("target_fps")
+                url = str(cam.get("stream_url") or "")
+                meta = (f"{fps} fps · " if fps else "") + (url or "Configured")
+                c.text(MAIN_X + 16, _baseline(ry, 30, tf), name, tf, GREEN if enabled else INK_3, SURFACE, clip=MAIN_X + 200)
+                c.text(MAIN_X + 210, _baseline(ry, 30, sf), meta, sf, INK_2, SURFACE, clip=MAIN_R - 16)
+        else:
+            c.text(MAIN_X + 16, _baseline(BODY_Y + 46, 24, sf), "No webcams reported by Moonraker.", sf, INK_2, SURFACE)
+
+        # Timelapse toggle card
+        ty = BODY_Y + 134
+        bg = SURFACE_2 if self.pressed_button == "cam:timelapse" else SURFACE
+        c.round_rect(MAIN_X, ty, MAIN_W, 74, 13, bg, AMBER if self.pressed_button == "cam:timelapse" else LINE)
+        c.text(MAIN_X + 16, _baseline(ty + 10, 24, tf), "Moonraker Timelapse", tf, INK, bg)
+        tl_sub = "Record a timelapse video on each print" if st.has_timelapse else "Moonraker Timelapse component is not installed"
+        c.text(MAIN_X + 16, _baseline(ty + 38, 22, sf), tl_sub, sf, INK_2, bg, clip=MAIN_R - 104)
+        self._draw_toggle_pill(c, MAIN_R - 84, ty + 19, 68, 36, st.has_timelapse and st.timelapse_enabled)
+        self._btn("cam:timelapse", MAIN_X, ty, MAIN_W, 74)
+
+        # QIDI AI status card
+        ay = ty + 88
+        c.round_rect(MAIN_X, ay, MAIN_W, 102, 13, SURFACE, LINE)
+        c.text(MAIN_X + 16, _baseline(ay + 12, 24, tf), "QIDI AI detection", tf, INK, SURFACE)
+        self._draw_toggle_pill(c, MAIN_R - 84, ay + 12, 68, 32, False)
+        c.text(MAIN_X + 16, _baseline(ay + 44, 22, sf),
+               "Spaghetti and foreign-object detection live inside QIDI's stock qidi-client", sf, INK_2, SURFACE, clip=MAIN_R - 16)
+        c.text(MAIN_X + 16, _baseline(ay + 68, 22, sf),
+               "app and stay off while Valve Oil runs the touchscreen.", sf, INK_2, SURFACE, clip=MAIN_R - 16)
+
+        self._draw_button(c, "cam:refresh", MAIN_R - 210, BOTTOM_Y, 210, BOTTOM_H, "Refresh cameras", icon="refresh")
 
     def _draw_settings_about(self, c: Canvas) -> None:
         self._draw_topbar(c, "About & stats", back=True)
