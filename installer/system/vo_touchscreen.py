@@ -1219,6 +1219,7 @@ class MoonrakerClient:
         "box_extras",
         "multi_color_controller",
         "vo_bed_soak",
+        "vo_box_rfid",
     }
     PREFIX_OBJECTS = (
         "heater_generic ",
@@ -1553,6 +1554,7 @@ class TouchscreenApp:
         self.preheat_edit_mode: bool = False
         self.preset_editor_modal: dict | None = None
         self.kbd_modal: dict | None = None
+        self.rfid_write_modal: dict | None = None
         self.runout_selected_slot: int | None = None
         self.runout_box_page: int = 0
         self.done_dismissed_key: tuple[str, int] | None = None
@@ -2230,7 +2232,12 @@ class TouchscreenApp:
             return False
         if self._is_starting_print() or self._is_runout_pause():
             return False
-        if self.mesh_setup_modal is not None or self.preset_editor_modal is not None or self.kbd_modal is not None:
+        if (
+            self.mesh_setup_modal is not None
+            or self.preset_editor_modal is not None
+            or self.kbd_modal is not None
+            or self.rfid_write_modal is not None
+        ):
             return False
         if self.calib_modal and self.calib_modal.get("state") == "running":
             return False
@@ -3300,6 +3307,15 @@ class TouchscreenApp:
         if btn_id == "preset_ed:delete":
             self._delete_preset_from_editor()
             return
+        if btn_id == "edit_rfid_write":
+            self._open_rfid_write_modal()
+            return
+        if btn_id == "rfid_write:cancel":
+            self.rfid_write_modal = None
+            return
+        if btn_id == "rfid_write:confirm":
+            self._execute_rfid_write()
+            return
 
         if btn_id == "mesh_setup:close":
             self.mesh_setup_modal = None
@@ -4037,6 +4053,8 @@ class TouchscreenApp:
                     self._draw_kbd_modal(c)
                 elif self.preset_editor_modal:
                     self._draw_preset_editor_modal(c)
+                elif self.rfid_write_modal:
+                    self._draw_rfid_write_modal(c)
                 elif self.mesh_setup_modal:
                     self._draw_mesh_setup_modal(c)
                 elif self.calib_modal:
@@ -5656,11 +5674,17 @@ class TouchscreenApp:
                 draw_swatch(c, cx, cy, swatch_r, _parse_hex_color(hex_col), BG, selected=sel)
                 self._btn(f"edit_color:{hex_col}", cx - 23, cy - 22, 46, 44)
 
-        # Bottom buttons: Read the spool's tag + Save
+        # Bottom buttons: Read tag + Write tag + Save (for QIDI Box slots)
         if idx != EXTERNAL_SLOT:
-            bw = (MAIN_W - 12) / 2.0
-            self._draw_button(c, "edit_rfid", MAIN_X, BOTTOM_Y, bw, BOTTOM_H, "Read the spool's tag", icon="tag")
-            self._draw_button(c, "edit_save", MAIN_X + bw + 12, BOTTOM_Y, bw, BOTTOM_H, "Save", kind="primary")
+            gap = 10
+            save_w = 138
+            other_w = (MAIN_W - gap * 2 - save_w) / 2.0
+            self._draw_button(c, "edit_rfid", MAIN_X, BOTTOM_Y, round(other_w), BOTTOM_H,
+                              "Read tag", icon="tag", font_name="chip")
+            self._draw_button(c, "edit_rfid_write", MAIN_X + other_w + gap, BOTTOM_Y, round(other_w), BOTTOM_H,
+                              "Write tag", icon="edit", font_name="chip")
+            self._draw_button(c, "edit_save", MAIN_R - save_w, BOTTOM_Y, save_w, BOTTOM_H,
+                              "Save", icon="check", kind="primary", font_name="chip")
         else:
             self._draw_button(c, "edit_save", MAIN_X, BOTTOM_Y, MAIN_W, BOTTOM_H, "Save", kind="primary")
 
@@ -7079,6 +7103,18 @@ class TouchscreenApp:
                     m["stage"] = line
                     m["pct"] = max(m["pct"], 50)
 
+            elif kind == "rfid_write":
+                m["last_line"] = line
+                if "turn" in low or "spin" in low or "rotate" in low or "jog" in low:
+                    m["stage"] = "Turning spool to locate RFID tag…"
+                    m["pct"] = max(m["pct"], 35)
+                elif "writ" in low or "program" in low or "block" in low:
+                    m["stage"] = "Writing filament data to spool tag…"
+                    m["pct"] = max(m["pct"], 70)
+                if any(k in low for k in ("wrote", "written", "tag written", "success")):
+                    m["rfid_ok_line"] = line
+                    m["pct"] = 95
+
         self.dirty = True
 
     def _on_calib_gcode_done(self, ok: bool, info: dict) -> None:
@@ -7171,6 +7207,17 @@ class TouchscreenApp:
             homed = st.homed_axes.upper() if st.homed_axes else "XYZ"
             res.append((f"All axes homed ({homed}).", GREEN))
             res.append((f"Position: X {st.pos[0]:.1f}  Y {st.pos[1]:.1f}  Z {st.pos[2]:.2f} mm", INK_2))
+
+        elif kind == "rfid_write":
+            slot_lbl = f"Box {int(m.get('slot_idx', 0)) // 4 + 1} · Slot {int(m.get('slot_idx', 0)) % 4 + 1}"
+            fid = str(m.get("filament_id") or "")
+            fname = str(m.get("filament_name") or fid)
+            cols = str(m.get("colors_hex") or "")
+            detail = m.get("rfid_ok_line") or m.get("last_line") or f"Wrote {fname} ({fid}) to {slot_lbl}"
+            res.append((detail, GREEN))
+            if cols:
+                res.append((f"Colors written: {cols}", INK))
+            res.append(("Box will read this tag automatically when spool loads.", INK_2))
 
         m["results"] = res
         m["stage"] = "Finished"
@@ -7538,6 +7585,113 @@ class TouchscreenApp:
         self._draw_button(c, "kbd:clear", mx + 16, ky, 116, 46, "Clear", font_name="chip")
         self._draw_button(c, "kbd:space", mx + 144, ky, 356, 46, "Space", font_name="chip")
         self._draw_button(c, "kbd:done", mx + mw - 206, ky, 190, 46, "Done", icon="check", kind="primary")
+
+    def _selected_editor_filament(self) -> tuple[str, str, list[str]]:
+        profiles = self._profiles_for_selection()
+        cur_p = next((p for p in profiles if p.id == self.edit_filament_id), profiles[0] if profiles else None)
+        fid = (cur_p.id if cur_p else (self.edit_filament_id or "")).strip()
+        fname = (cur_p.name if cur_p else "").strip()
+        if not fname:
+            parts = [x for x in (self.edit_vendor, self.edit_type) if x]
+            fname = " ".join(parts) or fid or "Filament"
+        hex_clean = _normalize_hex(self.edit_color).lstrip("#").upper()
+        colors = [hex_clean] if hex_clean else []
+        return fid, fname, colors
+
+    def _open_rfid_write_modal(self) -> None:
+        idx = self.edit_slot_index
+        if idx == EXTERNAL_SLOT:
+            self._set_toast("RFID tag writing only works on QIDI Box slots", 2.8)
+            return
+        if self._is_print_busy():
+            self._set_toast("Can't write RFID tags while a print is active", 3.0)
+            return
+        if self.state.box_busy:
+            self._set_toast("Wait for the QIDI Box to finish before writing a tag", 3.0)
+            return
+        if "vo_box_rfid" not in self.raw_status:
+            self._set_toast("VO_BOX_RFID_WRITE requires Valve Oil Box firmware", 3.2)
+            return
+        fid, fname, colors = self._selected_editor_filament()
+        if not fid:
+            self._set_toast("Pick a filament profile with a Filament ID first", 3.0)
+            return
+        slot_lbl = f"Box {idx // 4 + 1} · Slot {idx % 4 + 1}"
+        self.rfid_write_modal = {
+            "slot_idx": idx,
+            "slot_lbl": slot_lbl,
+            "filament_id": fid,
+            "filament_name": fname,
+            "colors": colors,
+            "color_hex": self.edit_color,
+        }
+        self.dirty = True
+
+    def _execute_rfid_write(self) -> None:
+        rm = self.rfid_write_modal
+        self.rfid_write_modal = None
+        if not rm:
+            return
+        idx = int(rm["slot_idx"])
+        fid = str(rm["filament_id"])
+        fname = str(rm["filament_name"])
+        colors = list(rm.get("colors") or [])
+        cmd = f"VO_BOX_RFID_WRITE SLOT={idx} FILAMENT={fid}"
+        if colors:
+            cmd += f" COLORS={','.join(colors)}"
+        self._start_calib(
+            "rfid_write",
+            f"Write RFID · {rm['slot_lbl']}",
+            cmd,
+            est_sec=20.0,
+            can_save=False,
+            extra={
+                "slot_idx": idx,
+                "filament_id": fid,
+                "filament_name": fname,
+                "colors_hex": ", ".join(f"#{c}" for c in colors),
+                "stage": f"Writing {fname} ({fid}) to {rm['slot_lbl']}…",
+                "pct": 15,
+            },
+        )
+
+    def _draw_rfid_write_modal(self, c: Canvas) -> None:
+        rm = self.rfid_write_modal
+        if not rm:
+            return
+        self.buttons.clear()
+
+        mx, my, mw, mh = 104, 68, 592, 344
+        c.round_rect(mx - 4, my - 4, mw + 8, mh + 8, 18, BG, LINE)
+        c.round_rect(mx, my, mw, mh, 16, SURFACE, AMBER)
+
+        bf = c.font("body_semibold")
+        sf = c.font("body")
+        sm = c.font("small")
+        dim_f = c.font("button_note")
+
+        c.text(mx + 22, _baseline(my + 14, 28, bf), f"Write spool tag · {rm['slot_lbl']}", bf, INK, SURFACE)
+        c.fill(mx + 20, my + 50, mw - 40, 1, LINE)
+
+        c.round_rect(mx + 22, my + 66, mw - 44, 178, 12, BG, LINE)
+        c.text(mx + 36, _baseline(my + 78, 22, dim_f), "FILAMENT TO WRITE", dim_f, INK_3, BG)
+        c.text(mx + 36, _baseline(my + 100, 26, bf),
+               _truncate(bf, f"{rm['filament_name']}  [{rm['filament_id']}]", mw - 72), bf, AMBER, BG)
+
+        sw_x = mx + 36
+        sw_y = my + 148
+        draw_swatch(c, sw_x + 12, sw_y, 12, _parse_hex_color(rm.get("color_hex") or "#FFFFFF"), BG)
+        cols_txt = ", ".join(f"#{col}" for col in (rm.get("colors") or [])) or "None"
+        c.text(sw_x + 34, _baseline(sw_y - 12, 24, sf), f"Colors: {cols_txt}", sf, INK, BG, clip=mx + mw - 56)
+
+        c.text(mx + 36, _baseline(my + 188, 22, sm),
+               "Writes directly to the tag on the spool in this slot.", sm, INK_2, BG, clip=mx + mw - 72)
+        c.text(mx + 36, _baseline(my + 212, 22, sm),
+               "If needed, the Box turns the spool until the tag passes.", sm, INK_3, BG, clip=mx + mw - 72)
+
+        self._draw_button(c, "rfid_write:cancel", mx + 22, my + mh - 64, 170, 48, "Cancel")
+        self._draw_button(c, "rfid_write:confirm", mx + mw - 240, my + mh - 64, 218, 48,
+                          "Write tag", icon="tag", kind="primary")
 
     def _draw_settings_about(self, c: Canvas) -> None:
         self._draw_topbar(c, "About & stats", back=True)
