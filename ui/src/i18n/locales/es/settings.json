@@ -192,6 +192,7 @@
     "title": "Preajustes de temperatura",
     "nozzle": "Boquilla",
     "bed": "Cama",
+    "aux_fan": "Ventilador auxiliar",
     "box_heater": "Calentador de Box {{n}}",
     "add": "Añadir preajuste",
     "edit": "Editar preajuste",
@@ -208,6 +209,7 @@
     "targets": "Marca cada objetivo que fija este preajuste",
     "not_on_printer": "No está en esta impresora",
     "target_named": "Objetivo de {{name}}",
+    "speed_named": "Velocidad de {{name}}",
     "gcode": "G-code, enviado después de los objetivos (opcional)"
   },
   "timelapse": {
