@@ -72,6 +72,167 @@ from installer.runtime.touch_canvas import (  # noqa: E402
 )
 
 # Palette additions from screens.html
+@lru_cache(maxsize=256)
+def _round_rect_corner_table(
+    radius: int,
+    fill: tuple[int, int, int],
+    edge: tuple[int, int, int],
+    has_border: bool,
+) -> tuple[tuple[int, tuple[tuple[int, bytes | None, float, float, float, float], ...]], ...]:
+    """Precomputed anti-aliased corner spans & pixel blends for FastCanvas.round_rect."""
+    fr, fg, fb = fill
+    er, eg, eb = edge
+    r = float(radius)
+    rows = []
+    for dy in range(radius):
+        oy = r - (dy + 0.5)
+        solid_inset = radius
+        aa = []
+        for dx in range(radius):
+            ox = r - (dx + 0.5)
+            d = math.hypot(ox, oy)
+            outer = r + 0.5 - d
+            if outer <= 0.0:
+                continue
+            if outer > 1.0:
+                outer = 1.0
+            if has_border:
+                inner = (r - 0.5) - d
+                if inner < 0.0:
+                    inner = 0.0
+                elif inner > 1.0:
+                    inner = 1.0
+                if inner >= 1.0:
+                    solid_inset = dx
+                    break
+                ec = outer - inner
+            else:
+                if outer >= 1.0:
+                    solid_inset = dx
+                    break
+                inner = outer
+                ec = 0.0
+            sr = fr * inner + er * ec
+            sg = fg * inner + eg * ec
+            sb = fb * inner + eb * ec
+            if outer >= 0.999:
+                col3 = bytes((
+                    max(0, min(255, int(sr + 0.5))),
+                    max(0, min(255, int(sg + 0.5))),
+                    max(0, min(255, int(sb + 0.5))),
+                ))
+                aa.append((dx, col3, 0.0, 0.0, 0.0, 0.0))
+            else:
+                aa.append((dx, None, sr, sg, sb, 1.0 - outer))
+        rows.append((solid_inset, tuple(aa)))
+    return tuple(rows)
+
+
+class FastCanvas(Canvas):
+    """Canvas with cached corner geometry for responsive ARM framebuffer redraws."""
+
+    def round_rect(
+        self,
+        x: float,
+        y: float,
+        w: float,
+        h: float,
+        radius: int,
+        fill,
+        border=None,
+        gradient: tuple | None = None,
+    ) -> None:
+        if gradient is not None:
+            super().round_rect(x, y, w, h, radius, fill, border, gradient)
+            return
+        x0, y0 = round(x), round(y)
+        x1, y1 = round(x + w), round(y + h)
+        width, height = x1 - x0, y1 - y0
+        if width <= 0 or height <= 0:
+            return
+        radius = max(0, min(int(radius), width // 2, height // 2))
+        has_border = border is not None
+        edge = border if has_border else fill
+        fill_b = bytes(fill)
+        edge_b = bytes(edge)
+        fill_row = fill_b * width
+        edge_row = edge_b * width if has_border else fill_row
+        if has_border:
+            mid_row = (edge_b + fill_row[3:-3] + edge_b) if width > 2 else edge_row
+        else:
+            mid_row = fill_row
+
+        px = self.pixels
+        sw, sh = self.width, self.height
+        stride = sw * 3
+
+        if radius == 0:
+            left = max(x0, 0)
+            right = min(x1, sw)
+            if right <= left:
+                return
+            src_a = (left - x0) * 3
+            src_b = (right - x0) * 3
+            for row in range(height):
+                yy = y0 + row
+                if 0 <= yy < sh:
+                    src = edge_row if (has_border and (row == 0 or row == height - 1)) else mid_row
+                    off = yy * stride + left * 3
+                    px[off:off + (src_b - src_a)] = src[src_a:src_b]
+            return
+
+        # Middle rows (no corner clipping)
+        mid_top = max(y0 + radius, 0)
+        mid_bot = min(y1 - radius, sh)
+        if mid_bot > mid_top:
+            left = max(x0, 0)
+            right = min(x1, sw)
+            if right > left:
+                src_slice = mid_row[(left - x0) * 3:(right - x0) * 3]
+                span = len(src_slice)
+                off = mid_top * stride + left * 3
+                for _ in range(mid_bot - mid_top):
+                    px[off:off + span] = src_slice
+                    off += stride
+
+        # Top & bottom rounded corner bands
+        table = _round_rect_corner_table(radius, tuple(fill), tuple(edge), has_border)
+        for dy, (inset, aa_list) in enumerate(table):
+            row_src = edge_row if (has_border and dy == 0) else fill_row
+            sl = max(x0 + inset, 0)
+            sr = min(x1 - inset, sw)
+            has_span = sr > sl
+            span_bytes = row_src[:(sr - sl) * 3] if has_span else b""
+            span_len = len(span_bytes)
+
+            for yy in (y0 + dy, y1 - 1 - dy):
+                if not 0 <= yy < sh:
+                    continue
+                row_off = yy * stride
+                if has_span:
+                    off = row_off + sl * 3
+                    px[off:off + span_len] = span_bytes
+                for dx, col3, r_s, g_s, b_s, inv in aa_list:
+                    lx = x0 + dx
+                    rx = x1 - 1 - dx
+                    if 0 <= lx < sw:
+                        o = row_off + lx * 3
+                        if col3 is not None:
+                            px[o:o + 3] = col3
+                        else:
+                            px[o] = int(r_s + px[o] * inv + 0.5)
+                            px[o + 1] = int(g_s + px[o + 1] * inv + 0.5)
+                            px[o + 2] = int(b_s + px[o + 2] * inv + 0.5)
+                    if rx != lx and 0 <= rx < sw:
+                        o = row_off + rx * 3
+                        if col3 is not None:
+                            px[o:o + 3] = col3
+                        else:
+                            px[o] = int(r_s + px[o] * inv + 0.5)
+                            px[o + 1] = int(g_s + px[o + 1] * inv + 0.5)
+                            px[o + 2] = int(b_s + px[o + 2] * inv + 0.5)
+
+
 RAIL = (0x09, 0x0C, 0x11)
 AMBER_TINT = mix(AMBER, BG, 0.14)
 AMBER_TINT_RAIL = mix(AMBER, RAIL, 0.14)
@@ -1388,6 +1549,10 @@ class TouchscreenApp:
         self.mesh_setup_modal: dict | None = None
         self.bed_soak_runs: list[dict] = []
         self.bed_soak_runs_loaded: bool = False
+        self.preheat_page: int = 0
+        self.preheat_edit_mode: bool = False
+        self.preset_editor_modal: dict | None = None
+        self.kbd_modal: dict | None = None
         self.runout_selected_slot: int | None = None
         self.runout_box_page: int = 0
         self.done_dismissed_key: tuple[str, int] | None = None
@@ -1459,7 +1624,7 @@ class TouchscreenApp:
         self.hold_start: float | None = None
         self.hold_fired: bool = False
 
-        self.canvas: Canvas = Canvas(WIDTH, HEIGHT, BG, self.assets)
+        self.canvas: Canvas = FastCanvas(WIDTH, HEIGHT, BG, self.assets)
         self.prev_pixels: bytes | None = None
         self.frame_seq: int = 0
         self.dirty: bool = True
@@ -1527,6 +1692,7 @@ class TouchscreenApp:
                     self._on_calib_gcode_done(False, data)
             if kind == "connected":
                 st.connected = True
+                self._refresh_presets_async()
                 host = data.get("host") or ""
                 st.ip_address = _local_ip() if host in ("127.0.0.1", "localhost", "") else host
                 self.fetcher.request_filament_db()
@@ -2061,7 +2227,7 @@ class TouchscreenApp:
             return False
         if self._is_starting_print() or self._is_runout_pause():
             return False
-        if self.mesh_setup_modal is not None:
+        if self.mesh_setup_modal is not None or self.preset_editor_modal is not None or self.kbd_modal is not None:
             return False
         if self.calib_modal and self.calib_modal.get("state") == "running":
             return False
@@ -2321,21 +2487,236 @@ class TouchscreenApp:
 
     # ---- Slot Editor helpers ----
 
-    def _refresh_presets_async(self) -> None:
+    def _default_preheat_presets(self) -> list[dict]:
+        ch = self._chamber_heater_name()
+        return [
+            {
+                "id": "default-pla", "name": "PLA",
+                "values": {
+                    "extruder": {"value": 210, "type": "heater", "active": True},
+                    "heater_bed": {"value": 60, "type": "heater", "active": True},
+                },
+            },
+            {
+                "id": "default-petg", "name": "PETG",
+                "values": {
+                    "extruder": {"value": 250, "type": "heater", "active": True},
+                    "heater_bed": {"value": 80, "type": "heater", "active": True},
+                },
+            },
+            {
+                "id": "default-abs", "name": "ABS",
+                "values": {
+                    "extruder": {"value": 260, "type": "heater", "active": True},
+                    "heater_bed": {"value": 100, "type": "heater", "active": True},
+                    ch: {"value": 50, "type": "heater", "active": True},
+                },
+                "gcode": "SET_FAN_SPEED FAN=auxiliary_cooling_fan SPEED=0.75",
+            },
+            {
+                "id": "default-asa", "name": "ASA Heat Soak",
+                "values": {
+                    "heater_bed": {"value": 100, "type": "heater", "active": True},
+                    ch: {"value": 60, "type": "heater", "active": True},
+                },
+                "gcode": "SET_FAN_SPEED FAN=auxiliary_cooling_fan SPEED=0.75",
+            },
+        ]
+
+    def _effective_preheat_presets(self) -> list[dict]:
+        return self.temp_presets if self.temp_presets else self._default_preheat_presets()
+
+    @staticmethod
+    def _preset_value_lookup(values: dict, *keys: str) -> dict | None:
+        if not isinstance(values, dict):
+            return None
+        for k in keys:
+            if k in values and isinstance(values[k], dict):
+                return values[k]
+        # Fallback: match by short name (last space-separated token)
+        wanted = set(keys)
+        for k, v in values.items():
+            if isinstance(v, dict) and str(k).split()[-1] in wanted:
+                return v
+        return None
+
+    @staticmethod
+    def _preset_aux_pct(preset: dict) -> int:
+        gc = str(preset.get("gcode") or "")
+        m = re.search(r"SET_FAN_SPEED\s+FAN=auxiliary_cooling_fan\s+SPEED=([\d.]+)", gc, re.IGNORECASE)
+        if m:
+            try:
+                return max(0, min(100, round(float(m.group(1)) * 100)))
+            except ValueError:
+                pass
+        return 0
+
+    def _refresh_presets_async(self, *, notify: bool = False) -> None:
         base = self.moonraker_url.rstrip("/")
         def _run():
+            found: list[dict] | None = None
             try:
                 url = f"{base}/server/database/item?namespace=fluidd&key=uiSettings.dashboard.tempPresets"
                 with urllib.request.urlopen(url, timeout=3.0) as resp:
                     payload = json.loads(resp.read().decode("utf-8", errors="replace"))
                 val = (payload.get("result") or {}).get("value")
                 if isinstance(val, list):
-                    with self.lock:
-                        self.temp_presets = [x for x in val if isinstance(x, dict) and x.get("name")]
-                        self.dirty = True
+                    found = [x for x in val if isinstance(x, dict) and x.get("name")]
+            except urllib.error.HTTPError as exc:
+                if exc.code == 404:
+                    found = []
             except Exception:
                 pass
+            with self.lock:
+                if found is not None:
+                    self.temp_presets = found
+                    if notify:
+                        msg = f"Synced {len(found)} Valve Oil UI preset(s)" if found else "No presets saved in Valve Oil UI yet"
+                        self._set_toast(msg)
+                    self.dirty = True
+                elif notify:
+                    self._set_toast("Couldn't reach Moonraker preset database", 3.0)
         threading.Thread(target=_run, name="preset-fetch", daemon=True).start()
+
+    def _save_presets_async(self, presets: list[dict], ok_msg: str) -> None:
+        base = self.moonraker_url.rstrip("/")
+        payload = json.dumps({
+            "namespace": "fluidd",
+            "key": "uiSettings.dashboard.tempPresets",
+            "value": presets,
+        }).encode("utf-8")
+        def _run():
+            try:
+                req = urllib.request.Request(
+                    f"{base}/server/database/item",
+                    data=payload,
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=4.0) as resp:
+                    resp.read()
+                with self.lock:
+                    self._set_toast(ok_msg)
+            except Exception as exc:
+                with self.lock:
+                    self._set_toast(f"Failed to save preset: {exc}", 3.2)
+        threading.Thread(target=_run, name="preset-save", daemon=True).start()
+
+    def _open_preset_editor(self, preset: dict | None, *, edit_index: int | None = None) -> None:
+        ch_name = self._chamber_heater_name()
+        if preset is None:
+            self.preset_editor_modal = {
+                "edit_index": None,
+                "id": f"vo-{int(time.time() * 1000)}",
+                "name": f"Custom {len(self.temp_presets) + 1}",
+                "nozzle": 210, "nozzle_on": True,
+                "bed": 60, "bed_on": True,
+                "chamber": 0, "chamber_on": False,
+                "aux_fan": 0,
+                "extra_values": {},
+                "other_gcode": "",
+            }
+        else:
+            vals = preset.get("values") or {}
+            nz = self._preset_value_lookup(vals, "extruder")
+            bd = self._preset_value_lookup(vals, "heater_bed")
+            ch = self._preset_value_lookup(vals, ch_name, "chamber", f"heater_generic {ch_name}", "heater_generic chamber")
+            extra_vals = {}
+            if isinstance(vals, dict):
+                for k, v in vals.items():
+                    short = str(k).split()[-1]
+                    if short not in ("extruder", "heater_bed", ch_name, "chamber"):
+                        extra_vals[k] = v
+            raw_gc = str(preset.get("gcode") or "")
+            other_lines = [
+                ln for ln in raw_gc.splitlines()
+                if not re.match(r"^\s*SET_FAN_SPEED\s+FAN=auxiliary_cooling_fan\b", ln, re.IGNORECASE)
+            ]
+            self.preset_editor_modal = {
+                "edit_index": edit_index,
+                "id": preset.get("id") or f"vo-{int(time.time() * 1000)}",
+                "name": str(preset.get("name") or "Preset"),
+                "nozzle": round(float(nz.get("value") or 0)) if nz else 0,
+                "nozzle_on": bool(nz and nz.get("active")),
+                "bed": round(float(bd.get("value") or 0)) if bd else 0,
+                "bed_on": bool(bd and bd.get("active")),
+                "chamber": round(float(ch.get("value") or 0)) if ch else 0,
+                "chamber_on": bool(ch and ch.get("active")),
+                "aux_fan": self._preset_aux_pct(preset),
+                "extra_values": extra_vals,
+                "other_gcode": "\n".join(other_lines).strip(),
+            }
+        self.dirty = True
+
+    def _save_preset_from_editor(self) -> None:
+        ed = self.preset_editor_modal
+        if not ed:
+            return
+        name = str(ed.get("name") or "").strip() or f"Custom {len(self.temp_presets) + 1}"
+        ch_name = self._chamber_heater_name()
+        values: dict[str, dict] = {
+            "extruder": {"value": int(ed["nozzle"]), "type": "heater", "active": bool(ed["nozzle_on"])},
+            "heater_bed": {"value": int(ed["bed"]), "type": "heater", "active": bool(ed["bed_on"])},
+            ch_name: {"value": int(ed["chamber"]), "type": "heater", "active": bool(ed["chamber_on"])},
+        }
+        for k, v in (ed.get("extra_values") or {}).items():
+            values[k] = v
+        gc_lines = []
+        if ed.get("other_gcode"):
+            gc_lines.append(str(ed["other_gcode"]).strip())
+        aux_pct = int(ed.get("aux_fan") or 0)
+        if aux_pct > 0:
+            gc_lines.append(f"SET_FAN_SPEED FAN=auxiliary_cooling_fan SPEED={aux_pct / 100.0:.2f}")
+        new_preset: dict = {
+            "id": ed["id"],
+            "name": name,
+            "values": values,
+        }
+        if gc_lines:
+            new_preset["gcode"] = "\n".join(gc_lines)
+
+        updated = list(self.temp_presets)
+        eidx = ed.get("edit_index")
+        if isinstance(eidx, int) and 0 <= eidx < len(updated):
+            updated[eidx] = new_preset
+        else:
+            updated.append(new_preset)
+        self.temp_presets = updated
+        self.preset_editor_modal = None
+        self.preheat_edit_mode = False
+        self._save_presets_async(updated, f"Saved '{name}' to Valve Oil UI presets")
+
+    def _delete_preset_from_editor(self) -> None:
+        ed = self.preset_editor_modal
+        if not ed:
+            return
+        eidx = ed.get("edit_index")
+        if not isinstance(eidx, int) or not (0 <= eidx < len(self.temp_presets)):
+            self.preset_editor_modal = None
+            return
+        name = str(self.temp_presets[eidx].get("name") or "Preset")
+        updated = [x for i, x in enumerate(self.temp_presets) if i != eidx]
+        self.temp_presets = updated
+        self.preset_editor_modal = None
+        if not updated:
+            self.preheat_edit_mode = False
+        self._save_presets_async(updated, f"Deleted preset '{name}'")
+
+    def _open_keyboard(self, target: str, title: str, initial: str = "", *, max_len: int = 28) -> None:
+        self.kbd_modal = {
+            "target": target,
+            "title": title,
+            "text": initial[:max_len],
+            "shift": True,
+            "max_len": max_len,
+        }
+        self.dirty = True
+
+    def _on_kbd_done(self, target: str, value: str) -> None:
+        if target == "preset_name" and self.preset_editor_modal is not None:
+            if value:
+                self.preset_editor_modal["name"] = value
+        self.dirty = True
 
     def _apply_preheat_preset(self, preset: dict) -> None:
         cmds: list[str] = []
@@ -2348,25 +2729,25 @@ class TouchscreenApp:
                     target = int(round(float(cfg.get("value") or 0)))
                 except (TypeError, ValueError):
                     continue
-                if key == "extruder":
-                    cmds.append(f"M104 S{target}")
-                elif key == "heater_bed":
-                    cmds.append(f"M140 S{target}")
-                elif key.startswith("heater_generic "):
-                    cmds.append(f"SET_HEATER_TEMPERATURE HEATER={key.split(' ', 1)[1]} TARGET={target}")
-                elif key.startswith("temperature_fan "):
-                    cmds.append(f"SET_TEMPERATURE_FAN_TARGET TEMPERATURE_FAN={key.split(' ', 1)[1]} TARGET={target}")
+                short = str(key).split()[-1]
+                vtype = str(cfg.get("type") or "")
+                if vtype == "fan" or str(key).startswith("temperature_fan "):
+                    cmds.append(f"SET_TEMPERATURE_FAN_TARGET TEMPERATURE_FAN={short} TARGET={target}")
+                else:
+                    cmds.append(f"SET_HEATER_TEMPERATURE HEATER={short} TARGET={target}")
         extra = str(preset.get("gcode") or "").strip()
         if extra:
             cmds.append(extra)
-        if self.preheat_aux_fan > 0:
+        preset_has_aux = bool(re.search(r"SET_FAN_SPEED\s+FAN=auxiliary_cooling_fan\b", extra, re.IGNORECASE))
+        aux_pct = self._preset_aux_pct(preset) if preset_has_aux else self.preheat_aux_fan
+        if not preset_has_aux and self.preheat_aux_fan > 0:
             cmds.append(f"SET_FAN_SPEED FAN=auxiliary_cooling_fan SPEED={self.preheat_aux_fan / 100.0:.2f}")
         if self.preheat_exhaust_fan > 0:
             cmds.append(f"SET_FAN_SPEED FAN=cooling_filter_fan SPEED={self.preheat_exhaust_fan / 100.0:.2f}")
         if cmds:
             self._gcode("\n".join(cmds))
         name = str(preset.get("name") or "Preset")
-        fan_note = f" · Aux {self.preheat_aux_fan}%" if self.preheat_aux_fan > 0 else ""
+        fan_note = f" · Aux {aux_pct}%" if aux_pct > 0 else ""
         self._set_toast(f"Preheating {name}{fan_note}")
         self.subscreen = None
 
@@ -2507,7 +2888,7 @@ class TouchscreenApp:
                     self.hold_start = time.monotonic()
                 else:
                     self.hold_start = None
-                if target is not None:
+                if target in ("cancel", "file_delete"):
                     self.dirty = True
             elif action == "move":
                 if self._touch_press_pos is not None and self._in_fil_card(*self._touch_press_pos):
@@ -2639,6 +3020,7 @@ class TouchscreenApp:
                 self._gcode("TURN_OFF_HEATERS")
                 self._set_toast("Heaters turned off")
             else:
+                self.preheat_page = 0
                 self._refresh_presets_async()
                 self.subscreen = "preheat"
             return
@@ -2647,16 +3029,6 @@ class TouchscreenApp:
             return
         if btn_id.startswith("preheat_exh:"):
             self.preheat_exhaust_fan = int(btn_id.split(":")[1])
-            return
-        if btn_id.startswith("preheat_run:"):
-            idx = int(btn_id.split(":")[1])
-            presets = self.temp_presets or [
-                {"name": "PLA", "values": {"extruder": {"value": 210, "active": True}, "heater_bed": {"value": 60, "active": True}}},
-                {"name": "PETG", "values": {"extruder": {"value": 250, "active": True}, "heater_bed": {"value": 80, "active": True}}},
-                {"name": "ASA", "values": {"heater_bed": {"value": 100, "active": True}, "heater_generic chamber": {"value": 60, "active": True}}},
-            ]
-            if 0 <= idx < len(presets):
-                self._apply_preheat_preset(presets[idx])
             return
         if btn_id.startswith("box_edit_slot:"):
             idx = int(btn_id.split(":")[1])
@@ -2714,6 +3086,125 @@ class TouchscreenApp:
         if btn_id == "calib_modal:stop":
             self._abort_calib_workflow()
             return
+        # On-screen keyboard modal handlers
+        if self.kbd_modal is not None:
+            if btn_id == "kbd:cancel":
+                self.kbd_modal = None
+                return
+            if btn_id == "kbd:done":
+                km = self.kbd_modal
+                self.kbd_modal = None
+                self._on_kbd_done(km.get("target", ""), km.get("text", "").strip())
+                return
+            if btn_id == "kbd:shift":
+                self.kbd_modal["shift"] = not self.kbd_modal.get("shift", False)
+                return
+            if btn_id == "kbd:del":
+                self.kbd_modal["text"] = self.kbd_modal.get("text", "")[:-1]
+                return
+            if btn_id == "kbd:clear":
+                self.kbd_modal["text"] = ""
+                return
+            if btn_id == "kbd:space":
+                cur = self.kbd_modal.get("text", "")
+                if len(cur) < int(self.kbd_modal.get("max_len", 28)):
+                    self.kbd_modal["text"] = cur + " "
+                return
+            if btn_id.startswith("kbd:ch:"):
+                ch = btn_id[7:]
+                cur = self.kbd_modal.get("text", "")
+                if len(cur) < int(self.kbd_modal.get("max_len", 28)):
+                    if self.kbd_modal.get("shift"):
+                        ch = ch.upper()
+                    self.kbd_modal["text"] = cur + ch
+                return
+            return
+
+        # Preheat presets & Preset Editor handlers
+        if btn_id == "preheat:sync":
+            self._refresh_presets_async(notify=True)
+            return
+        if btn_id == "preheat:new":
+            self._open_preset_editor(None)
+            return
+        if btn_id.startswith("preheat:page:"):
+            self.preheat_page = max(0, self.preheat_page + int(btn_id.split(":")[2]))
+            return
+        if btn_id.startswith("preheat_edit:"):
+            idx = int(btn_id.split(":")[1])
+            presets = self._effective_preheat_presets()
+            if 0 <= idx < len(presets):
+                is_saved = bool(self.temp_presets)
+                self._open_preset_editor(presets[idx], edit_index=idx if is_saved else None)
+            return
+        if btn_id.startswith("preheat_run:"):
+            idx = int(btn_id.split(":")[1])
+            presets = self._effective_preheat_presets()
+            if 0 <= idx < len(presets):
+                self._apply_preheat_preset(presets[idx])
+            return
+        if btn_id == "preset_ed:close":
+            self.preset_editor_modal = None
+            return
+        if btn_id == "preset_ed:type_name":
+            if self.preset_editor_modal is not None:
+                self._open_keyboard("preset_name", "Preset name", str(self.preset_editor_modal.get("name") or ""), max_len=24)
+            return
+        if btn_id.startswith("preset_ed:qname:"):
+            if self.preset_editor_modal is not None:
+                qname = btn_id.split(":", 2)[2]
+                self.preset_editor_modal["name"] = qname
+                defaults = {
+                    "PLA": (210, True, 60, True, 0, False, 0),
+                    "PETG": (250, True, 80, True, 0, False, 0),
+                    "ABS": (260, True, 100, True, 50, True, 75),
+                    "ASA": (260, True, 100, True, 60, True, 75),
+                    "PA-CF": (290, True, 100, True, 55, True, 75),
+                    "Heat Soak": (0, False, 100, True, 60, True, 75),
+                }
+                if self.preset_editor_modal.get("edit_index") is None and qname in defaults:
+                    nz, nza, bd, bda, ch, cha, aux = defaults[qname]
+                    self.preset_editor_modal.update({
+                        "nozzle": nz, "nozzle_on": nza,
+                        "bed": bd, "bed_on": bda,
+                        "chamber": ch, "chamber_on": cha,
+                        "aux_fan": aux,
+                    })
+            return
+        if btn_id.startswith("preset_ed:toggle:"):
+            if self.preset_editor_modal is not None:
+                h = btn_id.split(":")[2]
+                key_on = f"{h}_on"
+                now_on = not bool(self.preset_editor_modal.get(key_on))
+                self.preset_editor_modal[key_on] = now_on
+                if now_on and int(self.preset_editor_modal.get(h, 0)) <= 0:
+                    self.preset_editor_modal[h] = {"nozzle": 210, "bed": 60, "chamber": 50}.get(h, 60)
+            return
+        if btn_id.startswith("preset_ed:step:"):
+            if self.preset_editor_modal is not None:
+                _, _, h, delta_s = btn_id.split(":")
+                delta = int(delta_s)
+                limits = {"nozzle": (0, 350, 200), "bed": (0, 120, 60), "chamber": (0, 65, 45)}
+                lo, hi, start_v = limits[h]
+                cur = int(self.preset_editor_modal.get(h, 0))
+                if not self.preset_editor_modal.get(f"{h}_on"):
+                    self.preset_editor_modal[f"{h}_on"] = True
+                    cur = start_v if cur <= 0 else cur
+                else:
+                    cur = max(lo, min(hi, cur + delta))
+                self.preset_editor_modal[h] = cur
+            return
+        if btn_id.startswith("preset_ed:aux:"):
+            if self.preset_editor_modal is not None:
+                self.preset_editor_modal["aux_fan"] = int(btn_id.split(":")[2])
+            return
+        if btn_id == "preset_ed:save":
+            self._save_preset_from_editor()
+            return
+        if btn_id == "preset_ed:delete":
+            self._delete_preset_from_editor()
+            return
+
         if btn_id == "mesh_setup:close":
             self.mesh_setup_modal = None
             return
@@ -3367,7 +3858,7 @@ class TouchscreenApp:
         with self.lock:
             t0 = time.perf_counter()
             self.buttons = {}
-            c = Canvas(WIDTH, HEIGHT, BG, self.assets)
+            c = FastCanvas(WIDTH, HEIGHT, BG, self.assets)
             screen = self._active_screen()
             if screen == "klipper_error":
                 self._draw_klipper_error(c)
@@ -3423,7 +3914,11 @@ class TouchscreenApp:
                     self._draw_settings_load_cell(c)
                 elif screen == "settings_camera":
                     self._draw_settings_camera(c)
-                if self.mesh_setup_modal:
+                if self.kbd_modal:
+                    self._draw_kbd_modal(c)
+                elif self.preset_editor_modal:
+                    self._draw_preset_editor_modal(c)
+                elif self.mesh_setup_modal:
                     self._draw_mesh_setup_modal(c)
                 elif self.calib_modal:
                     self._draw_calib_modal(c)
@@ -4192,16 +4687,16 @@ class TouchscreenApp:
 
         pct = max(0, min(100, round(st.progress * 100)))
         ring_size = 208
-        ring_x, ring_y = MAIN_X + 6, BODY_Y + 40
+        ring_x, ring_y = MAIN_X + 6, BODY_Y + 24
         c.blit(ring_x, ring_y, ring_size, ring_size, _progress_ring_rgb(ring_size, pct, BG))
         inner_size = 144
         self._draw_thumb(c, ring_x + (ring_size - inner_size) // 2, ring_y + (ring_size - inner_size) // 2,
                          inner_size, st.filename, "#2F7FD8", THUMB_BG, circular=True)
 
         rx = MAIN_X + 238
-        pw, _ = draw_scaled_text(c, rx, BODY_Y + 52, str(pct), "title", 64.0, INK, BG)
+        pw, _ = draw_scaled_text(c, rx, BODY_Y + 34, str(pct), "title", 64.0, INK, BG)
         pct_f = c.font("title")
-        c.text(rx + pw + 4, _baseline(BODY_Y + 78, 36, pct_f), "%", pct_f, INK_3, BG)
+        c.text(rx + pw + 4, _baseline(BODY_Y + 60, 36, pct_f), "%", pct_f, INK_3, BG)
 
         if st.estimated_time > st.print_duration:
             rem = st.estimated_time - st.print_duration
@@ -4212,13 +4707,13 @@ class TouchscreenApp:
         body_f = c.font("body_semibold")
         body_r = c.font("body")
         time_left = f"{_fmt_duration(rem)} left" if rem > 0 else f"Elapsed {_fmt_duration(st.print_duration)}"
-        w_left = c.text(rx, _baseline(BODY_Y + 132, 26, body_f), time_left, body_f, INK, BG)
+        w_left = c.text(rx, _baseline(BODY_Y + 114, 26, body_f), time_left, body_f, INK, BG)
         if rem > 0:
-            c.text(rx + w_left, _baseline(BODY_Y + 132, 26, body_r), f" · done at {_fmt_eta(rem)}", body_r, INK_2, BG)
+            c.text(rx + w_left, _baseline(BODY_Y + 114, 26, body_r), f" · done at {_fmt_eta(rem)}", body_r, INK_2, BG)
 
         layer_text = (f"Layer {st.current_layer} of {st.total_layers} · {st.speed_pct}% speed"
                       if st.total_layers else f"{st.speed_pct}% speed · {st.flow_pct}% flow")
-        c.text(rx, _baseline(BODY_Y + 164, 24, c.font("note")), layer_text, c.font("note"), INK_2, BG)
+        c.text(rx, _baseline(BODY_Y + 146, 24, c.font("note")), layer_text, c.font("note"), INK_2, BG)
 
         active = next((s for s in st.slots if s.index == st.loaded_slot), None)
         if active is not None:
@@ -4230,10 +4725,31 @@ class TouchscreenApp:
             swatch_col = INK_3
         chip_f = c.font("chip")
         chip_w = min(MAIN_R - rx, 48 + chip_f.measure(chip_text))
-        chip_y = BODY_Y + 202
+        chip_y = BODY_Y + 184
         c.round_rect(rx, chip_y, chip_w, 42, 21, SURFACE_2, BUTTON_LINE)
         draw_swatch(c, rx + 21, chip_y + 21, 9, swatch_col, SURFACE_2)
         c.text(rx + 38, _baseline(chip_y, 42, chip_f), chip_text, chip_f, INK, SURFACE_2, clip=rx + chip_w - 12)
+
+        # Live fan speeds strip (tapping opens Tune)
+        fan_y = 326
+        fan_h = 60
+        fw = (MAIN_W - 24) / 3.0
+        dim_f = c.font("button_note")
+        fans = (
+            ("Part fan", st.part_fan),
+            ("Aux fan", st.aux_fan),
+            ("Exhaust", st.exhaust_fan),
+        )
+        for i, (flbl, fpct) in enumerate(fans):
+            fx = round(MAIN_X + i * (fw + 12))
+            active_f = fpct > 0
+            fbg = SURFACE_2 if self.pressed_button == "print:tune" else SURFACE
+            c.round_rect(fx, fan_y, round(fw), fan_h, 13, fbg, AMBER_BORDER if active_f else LINE)
+            draw_icon(c, "fan", fx + 24, fan_y + fan_h / 2.0, 20, AMBER if active_f else INK_3)
+            c.text(fx + 44, _baseline(fan_y + 8, 20, dim_f), flbl.upper(), dim_f, INK_3, fbg)
+            val_s = f"{fpct}%" if active_f else "Off"
+            c.text(fx + 44, _baseline(fan_y + 28, 26, body_f), val_s, body_f, AMBER if active_f else INK_2, fbg)
+            self._btn("print:tune", fx, fan_y, round(fw), fan_h)
 
         bw = (MAIN_W - 24) / 3.0
         is_paused = st.print_state == "paused"
@@ -5229,43 +5745,81 @@ class TouchscreenApp:
                           icon="light", kind="active" if st.light_on else "default")
 
     def _draw_preheat(self, c: Canvas) -> None:
-        self._draw_topbar(c, "Preheat presets", back=True)
+        self._draw_topbar(c, "Preheat presets", back=True, show_temps=True)
         dim_f = c.font("button_note")
         nf = c.font("body_semibold")
         sf = c.font("small")
-        presets = self.temp_presets or [
-            {"name": "PLA", "values": {"extruder": {"value": 210, "active": True}, "heater_bed": {"value": 60, "active": True}}},
-            {"name": "PETG", "values": {"extruder": {"value": 250, "active": True}, "heater_bed": {"value": 80, "active": True}}},
-            {"name": "ASA", "values": {"heater_bed": {"value": 100, "active": True}, "heater_generic chamber": {"value": 60, "active": True}}},
-        ]
-        lbl = "VALVE OIL UI PRESETS" if self.temp_presets else "DEFAULT PRESETS (NONE SAVED IN UI YET)"
-        c.text(MAIN_X, _baseline(BODY_Y, 18, dim_f), lbl, dim_f, INK_3, BG)
+        ch_name = self._chamber_heater_name()
+        presets = self._effective_preheat_presets()
+        per_page = 6
+        max_p = max(0, (len(presets) - 1) // per_page)
+        self.preheat_page = max(0, min(max_p, self.preheat_page))
+
+        if self.temp_presets:
+            lbl = f"VALVE OIL UI PRESETS ({len(self.temp_presets)}) · TAP TO PREHEAT"
+        else:
+            lbl = "STARTER PRESETS · TAP TO PREHEAT OR EDIT TO SAVE"
+        c.text(MAIN_X, _baseline(BODY_Y, 22, dim_f), lbl, dim_f, INK_3, BG, clip=MAIN_R - 210)
+
+        rx = MAIN_R
+        self._draw_button(c, "preheat:sync", rx - 76, BODY_Y - 2, 76, 26, "Sync", font_name="button_note")
+        rx -= 84
+        if max_p > 0:
+            if self.preheat_page < max_p:
+                self._draw_button(c, "preheat:page:1", rx - 62, BODY_Y - 2, 62, 26, "Next", font_name="button_note")
+            rx -= 68
+            if self.preheat_page > 0:
+                self._draw_button(c, "preheat:page:-1", rx - 62, BODY_Y - 2, 62, 26, "Prev", font_name="button_note")
 
         cols = 2
         card_w = (MAIN_W - 12) / 2.0
-        card_h = 66
-        for idx, preset in enumerate(presets[:6]):
-            row, col = divmod(idx, cols)
-            px = MAIN_X + col * (card_w + 12)
-            py = BODY_Y + 24 + row * (card_h + 10)
-            bid = f"preheat_run:{idx}"
-            c.round_rect(px, py, card_w, card_h, 13, SURFACE, AMBER if self.pressed_button == bid else LINE)
-            c.text(px + 14, _baseline(py + 8, 24, nf), str(preset.get("name") or "Preset"), nf, INK, SURFACE, clip=px + card_w - 14)
-            parts = []
-            vals = preset.get("values") or {}
-            if isinstance(vals, dict):
-                if (vals.get("extruder") or {}).get("active"):
-                    parts.append(f"Nozzle {round(float(vals['extruder'].get('value') or 0))}°")
-                if (vals.get("heater_bed") or {}).get("active"):
-                    parts.append(f"Bed {round(float(vals['heater_bed'].get('value') or 0))}°")
-                if (vals.get("heater_generic chamber") or {}).get("active"):
-                    parts.append(f"Chamber {round(float(vals['heater_generic chamber'].get('value') or 0))}°")
-            c.text(px + 14, _baseline(py + 36, 22, sf), " · ".join(parts) or "Custom G-code", sf, AMBER, SURFACE, clip=px + card_w - 14)
-            self._btn(bid, px, py, card_w, card_h)
+        card_h = 70
+        start_idx = self.preheat_page * per_page
+        for slot_i, preset in enumerate(presets[start_idx:start_idx + per_page]):
+            idx = start_idx + slot_i
+            row, col = divmod(slot_i, cols)
+            cw = round(card_w)
+            px = round(MAIN_X + col * (card_w + 12))
+            py = BODY_Y + 26 + row * (card_h + 8)
+            edit_w = 54
+            c.round_rect(px, py, cw, card_h, 13, SURFACE, LINE)
+            c.text(px + 14, _baseline(py + 6, 28, nf), str(preset.get("name") or "Preset"), nf, INK, SURFACE, clip=px + cw - edit_w - 18)
 
-        # Heat-soak fan options (Aux recirculation + Exhaust)
-        fy = 344
-        c.text(MAIN_X, _baseline(fy, 18, dim_f), "HEAT-SOAK FANS (APPLIED WITH PRESET)", dim_f, INK_3, BG)
+            temp_parts = []
+            vals = preset.get("values") or {}
+            nz = self._preset_value_lookup(vals, "extruder")
+            bd = self._preset_value_lookup(vals, "heater_bed")
+            ch = self._preset_value_lookup(vals, ch_name, "chamber", f"heater_generic {ch_name}", "heater_generic chamber")
+            if nz and nz.get("active"):
+                temp_parts.append(f"Noz {round(float(nz.get('value') or 0))}°")
+            if bd and bd.get("active"):
+                temp_parts.append(f"Bed {round(float(bd.get('value') or 0))}°")
+            if ch and ch.get("active"):
+                temp_parts.append(f"Ch {round(float(ch.get('value') or 0))}°")
+            aux_p = self._preset_aux_pct(preset)
+            temp_str = " · ".join(temp_parts)
+            aux_str = f"Aux {aux_p}%" if aux_p > 0 else ""
+            full_str = (f"{temp_str} · {aux_str}" if (temp_str and aux_str) else (temp_str or aux_str or "Custom G-code"))
+            mf = sf if sf.measure(full_str) <= (cw - 26) else dim_f
+            my = _baseline(py + 39, 24, mf)
+            mx = float(px + 14)
+            if temp_str:
+                mx += c.text(mx, my, temp_str, mf, AMBER, SURFACE, clip=px + cw - 12)
+                if aux_str:
+                    mx += c.text(mx, my, " · ", mf, INK_3, SURFACE, clip=px + cw - 12)
+            if aux_str:
+                c.text(mx, my, aux_str, mf, BLUE, SURFACE, clip=px + cw - 12)
+            elif not temp_str:
+                c.text(mx, my, "Custom G-code", mf, AMBER, SURFACE, clip=px + cw - 12)
+
+            # Top-right is Edit; remaining card area runs the preset
+            self._btn(f"preheat_run:{idx}", px, py, cw - edit_w - 14, 38)
+            self._btn(f"preheat_run:{idx}", px, py + 38, cw, card_h - 38)
+            self._draw_button(c, f"preheat_edit:{idx}", px + cw - edit_w - 8, py + 6, edit_w, 28, "Edit", font_name="button_note")
+
+        # Heat-soak fan override strip
+        fy = 326
+        c.text(MAIN_X, _baseline(fy, 18, dim_f), "HEAT-SOAK FANS (WHEN PRESET DOESN'T SET AUX)", dim_f, INK_3, BG)
         cf = c.font("chip")
         ax = float(MAIN_X)
         ax += c.text(ax, _baseline(fy + 24, 38, sf), "Aux", sf, INK_2, BG) + 8
@@ -5273,7 +5827,7 @@ class TouchscreenApp:
             on = self.preheat_aux_fan == pct
             t = "Off" if pct == 0 else f"{pct}%"
             w = 56
-            c.round_rect(ax, fy + 24, w, 38, 19, AMBER_TINT if on else SURFACE_2, AMBER if on else BUTTON_LINE)
+            c.round_rect(round(ax), fy + 24, w, 38, 19, AMBER_TINT if on else SURFACE_2, AMBER if on else BUTTON_LINE)
             c.text(ax + w / 2 - cf.measure(t) / 2, _baseline(fy + 24, 38, cf), t, cf,
                    AMBER if on else INK, AMBER_TINT if on else SURFACE_2)
             self._btn(f"preheat_aux:{pct}", ax, fy + 24, w, 38)
@@ -5285,13 +5839,15 @@ class TouchscreenApp:
             on = self.preheat_exhaust_fan == pct
             t = "Off" if pct == 0 else f"{pct}%"
             w = 54
-            c.round_rect(ex, fy + 24, w, 38, 19, AMBER_TINT if on else SURFACE_2, AMBER if on else BUTTON_LINE)
+            c.round_rect(round(ex), fy + 24, w, 38, 19, AMBER_TINT if on else SURFACE_2, AMBER if on else BUTTON_LINE)
             c.text(ex + w / 2 - cf.measure(t) / 2, _baseline(fy + 24, 38, cf), t, cf,
                    AMBER if on else INK, AMBER_TINT if on else SURFACE_2)
             self._btn(f"preheat_exh:{pct}", ex, fy + 24, w, 38)
             ex += w + 6
 
-        self._draw_button(c, "back", MAIN_X, BOTTOM_Y, 160, BOTTOM_H, "Cancel")
+        self._draw_button(c, "back", MAIN_X, BOTTOM_Y, 170, BOTTOM_H, "Back")
+        self._draw_button(c, "preheat:new", MAIN_R - 230, BOTTOM_Y, 230, BOTTOM_H,
+                          "+ New preset", kind="primary")
 
     def _draw_settings(self, c: Canvas) -> None:
         self._draw_topbar(c, "Settings")
@@ -6655,6 +7211,155 @@ class TouchscreenApp:
         )
         self._draw_button(c, "mesh_setup:start", mx + mw - 270, my + mh - 62, 250, 46,
                           start_lbl, icon="play", kind="primary")
+
+    def _draw_preset_editor_modal(self, c: Canvas) -> None:
+        ed = self.preset_editor_modal
+        if not ed:
+            return
+        self.buttons.clear()
+
+        mx, my, mw, mh = 96, 34, 608, 412
+        c.round_rect(mx - 4, my - 4, mw + 8, mh + 8, 18, BG, LINE)
+        c.round_rect(mx, my, mw, mh, 16, SURFACE, AMBER)
+
+        bf = c.font("body_semibold")
+        sm = c.font("small")
+        dim_f = c.font("button_note")
+        cf = c.font("chip")
+
+        is_edit = isinstance(ed.get("edit_index"), int)
+        c.text(mx + 20, _baseline(my + 10, 28, bf), "Edit preset" if is_edit else "New preheat preset", bf, INK, SURFACE)
+        c.text(mx + mw - 20 - sm.measure("Shared with Valve Oil UI"),
+               _baseline(my + 10, 28, sm), "Shared with Valve Oil UI", sm, INK_2, SURFACE)
+        c.fill(mx + 18, my + 44, mw - 36, 1, LINE)
+
+        # Row 1: Preset name display + Type name button
+        ny = my + 54
+        c.round_rect(mx + 20, ny, 434, 42, 11, BG, LINE)
+        pname = str(ed.get("name") or "")
+        c.text(mx + 34, _baseline(ny, 42, bf), pname or "Unnamed preset", bf, INK if pname else INK_3, BG, clip=mx + 444)
+        self._btn("preset_ed:type_name", mx + 20, ny, 434, 42)
+        self._draw_button(c, "preset_ed:type_name", mx + 464, ny, 124, 42, "Type name", font_name="chip")
+
+        # Row 2: Quick material name chips
+        qy = my + 104
+        qnames = ("PLA", "PETG", "ABS", "ASA", "PA-CF", "Heat Soak")
+        qw = (mw - 40 - 40) / 6.0
+        for i, qn in enumerate(qnames):
+            qx = round(mx + 20 + i * (qw + 8))
+            sel = (pname.lower() == qn.lower())
+            self._draw_button(c, f"preset_ed:qname:{qn}", qx, qy, round(qw), 32, qn,
+                              kind="primary" if sel else "default", font_name="button_note")
+
+        # Row 3: 3-column Nozzle / Bed / Chamber targets with On/Off + steppers
+        hy = my + 148
+        col_w = 182
+        col_gap = 11
+        heaters = (
+            ("nozzle", "NOZZLE", int(ed["nozzle"]), bool(ed["nozzle_on"]), 10),
+            ("bed", "BED", int(ed["bed"]), bool(ed["bed_on"]), 5),
+            ("chamber", "CHAMBER", int(ed["chamber"]), bool(ed["chamber_on"]), 5),
+        )
+        for i, (hkey, hlbl, hval, hon, step) in enumerate(heaters):
+            bx = mx + 20 + i * (col_w + col_gap)
+            c.round_rect(bx, hy, col_w, 86, 12, BG, AMBER_BORDER if hon else LINE)
+            c.text(bx + 10, _baseline(hy + 6, 22, dim_f), hlbl, dim_f, INK_3, BG)
+            self._draw_button(
+                c, f"preset_ed:toggle:{hkey}", bx + col_w - 60, hy + 6, 52, 24,
+                "On" if hon else "Skip", kind="primary" if hon else "default", font_name="button_note",
+            )
+            val_s = f"{hval} °C" if hon else "Skip"
+            c.text(bx + 10, _baseline(hy + 44, 34, bf), val_s, bf, AMBER if hon else INK_3, BG, clip=bx + 90)
+            self._draw_button(c, f"preset_ed:step:{hkey}:{-step}", bx + col_w - 84, hy + 42, 36, 36, "-", font_name="body_semibold")
+            self._draw_button(c, f"preset_ed:step:{hkey}:{step}", bx + col_w - 44, hy + 42, 36, 36, "+", font_name="body_semibold")
+
+        # Row 4: Saved Aux Fan speed (stored in preset gcode)
+        ay = my + 248
+        c.round_rect(mx + 20, ay, mw - 40, 62, 12, BG, LINE)
+        c.text(mx + 32, _baseline(ay + 8, 22, dim_f), "CHAMBER AUX FAN", dim_f, INK_3, BG)
+        c.text(mx + 32, _baseline(ay + 30, 22, sm), "Saved into preset G-code for UI & screen", sm, INK_2, BG, clip=mx + 332)
+        aux_cur = int(ed.get("aux_fan") or 0)
+        ax = mx + mw - 270
+        for pct in (0, 50, 75, 100):
+            on = (aux_cur == pct)
+            lbl = "Off" if pct == 0 else f"{pct}%"
+            c.round_rect(ax, ay + 12, 56, 38, 19, AMBER_TINT if on else SURFACE_2, AMBER if on else BUTTON_LINE)
+            c.text(ax + 28 - cf.measure(lbl) / 2, _baseline(ay + 12, 38, cf), lbl, cf,
+                   AMBER if on else INK, AMBER_TINT if on else SURFACE_2)
+            self._btn(f"preset_ed:aux:{pct}", ax, ay + 12, 56, 38)
+            ax += 62
+
+        c.text(mx + 20, _baseline(my + 320, 22, dim_f),
+               "Syncs directly to Moonraker (fluidd / uiSettings.dashboard.tempPresets).", dim_f, INK_3, SURFACE)
+
+        # Bottom action buttons
+        by = my + mh - 58
+        self._draw_button(c, "preset_ed:close", mx + 20, by, 134, 46, "Cancel")
+        if is_edit:
+            self._draw_button(c, "preset_ed:delete", mx + 166, by, 138, 46, "Delete", icon="stop", kind="danger")
+        self._draw_button(c, "preset_ed:save", mx + mw - 210, by, 190, 46, "Save preset", icon="check", kind="primary")
+
+    def _draw_kbd_modal(self, c: Canvas) -> None:
+        km = self.kbd_modal
+        if not km:
+            return
+        self.buttons.clear()
+
+        mx, my, mw, mh = 40, 44, 720, 396
+        c.round_rect(mx - 4, my - 4, mw + 8, mh + 8, 18, BG, LINE)
+        c.round_rect(mx, my, mw, mh, 16, SURFACE, AMBER)
+
+        bf = c.font("body_semibold")
+        sm = c.font("small")
+        shift = bool(km.get("shift"))
+        val = str(km.get("text") or "")
+
+        c.text(mx + 20, _baseline(my + 10, 30, bf), str(km.get("title") or "Enter text"), bf, INK, SURFACE)
+        self._draw_button(c, "kbd:cancel", mx + mw - 112, my + 8, 96, 34, "Cancel", font_name="chip")
+
+        # Input preview field
+        iy = my + 48
+        c.round_rect(mx + 16, iy, mw - 32, 44, 10, BG, AMBER_BORDER)
+        c.text(mx + 30, _baseline(iy, 44, bf), f"{val}_", bf, INK, BG, clip=mx + mw - 30)
+
+        rows = (
+            list("1234567890-"),
+            list("qwertyuiop"),
+            list("asdfghjkl"),
+        )
+        ky = my + 104
+        kh = 50
+        kgap = 6
+
+        for r_idx, keys in enumerate(rows):
+            kw = 57 if r_idx == 0 else (63 if r_idx == 1 else 65)
+            row_w = len(keys) * kw + (len(keys) - 1) * kgap
+            rx = mx + (mw - row_w) // 2
+            for k in keys:
+                disp = k.upper() if shift else k
+                self._draw_button(c, f"kbd:ch:{k}", rx, ky, kw, kh, disp, font_name="body_semibold")
+                rx += kw + kgap
+            ky += kh + kgap
+
+        # Row 4: Shift + ZXCVBNM + Del
+        zkeys = list("zxcvbnm")
+        sw_w, kw, del_w = 86, 63, 86
+        row_w = sw_w + kgap + len(zkeys) * kw + (len(zkeys) - 1) * kgap + kgap + del_w
+        rx = mx + (mw - row_w) // 2
+        self._draw_button(c, "kbd:shift", rx, ky, sw_w, kh, "ABC" if shift else "abc",
+                          kind="primary" if shift else "default", font_name="chip")
+        rx += sw_w + kgap
+        for k in zkeys:
+            disp = k.upper() if shift else k
+            self._draw_button(c, f"kbd:ch:{k}", rx, ky, kw, kh, disp, font_name="body_semibold")
+            rx += kw + kgap
+        self._draw_button(c, "kbd:del", rx, ky, del_w, kh, "Del", kind="danger", font_name="chip")
+        ky += kh + 10
+
+        # Row 5: Clear, Space, Done
+        self._draw_button(c, "kbd:clear", mx + 16, ky, 116, 46, "Clear", font_name="chip")
+        self._draw_button(c, "kbd:space", mx + 144, ky, 356, 46, "Space", font_name="chip")
+        self._draw_button(c, "kbd:done", mx + mw - 206, ky, 190, 46, "Done", icon="check", kind="primary")
 
     def _draw_settings_about(self, c: Canvas) -> None:
         self._draw_topbar(c, "About & stats", back=True)
