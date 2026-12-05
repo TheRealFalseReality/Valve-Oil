@@ -1057,6 +1057,7 @@ class MoonrakerClient:
         "save_variables",
         "box_extras",
         "multi_color_controller",
+        "vo_bed_soak",
     }
     PREFIX_OBJECTS = (
         "heater_generic ",
@@ -1220,6 +1221,8 @@ class MoonrakerClient:
             params = msg.get("params") or []
             if method == "notify_status_update" and params:
                 self.on_update("status", params[0])
+            elif method == "notify_gcode_response" and params:
+                self.on_update("gcode_response", str(params[0]))
             elif method in ("notify_klippy_ready", "notify_klippy_shutdown", "notify_klippy_disconnected"):
                 self.call("printer.info")
                 if method == "notify_klippy_ready":
@@ -1254,14 +1257,14 @@ class MoonrakerClient:
                 self.call("printer.objects.subscribe", {"objects": sub})
         elif method == "printer.objects.subscribe":
             self.on_update("status", result.get("status") or {})
+        elif method == "printer.gcode.script":
+            self.on_update("gcode_done", {"req_id": req_id, "ok": True})
         elif method == "server.files.list":
             self.on_update("files", result)
         elif method == "server.history.list":
             self.on_update("history", result)
         elif method in ("machine.timelapse.get_settings", "machine.timelapse.post_settings"):
             self.on_update("timelapse", result)
-        elif method == "printer.gcode.script":
-            self.on_update("gcode_done", req_id)
         elif method == "printer.print.start":
             self.on_update("print_started", req_id)
 
@@ -1378,6 +1381,13 @@ class TouchscreenApp:
         self.bed_mesh_page: int = 0
         self.webcams: list[dict] = []
         self.webcams_loaded: bool = False
+        self.sleep_light_off: bool = True
+        self.shaper_axis: str = "all"
+        self.calib_modal: dict | None = None
+        self._calib_last_tick: float = 0.0
+        self.mesh_setup_modal: dict | None = None
+        self.bed_soak_runs: list[dict] = []
+        self.bed_soak_runs_loaded: bool = False
         self.runout_selected_slot: int | None = None
         self.runout_box_page: int = 0
         self.done_dismissed_key: tuple[str, int] | None = None
@@ -1506,6 +1516,15 @@ class TouchscreenApp:
         with self.lock:
             st = self.state
             before = self._visible_snapshot() if kind == "status" else None
+            if kind == "gcode_response":
+                self._on_calib_gcode_line(str(data or ""))
+                return
+            if kind == "gcode_done":
+                self._on_calib_gcode_done(True, data if isinstance(data, dict) else {})
+                return
+            if kind == "rpc_error" and isinstance(data, dict) and data.get("method") == "printer.gcode.script":
+                if self.calib_modal and self.calib_modal.get("state") == "running":
+                    self._on_calib_gcode_done(False, data)
             if kind == "connected":
                 st.connected = True
                 host = data.get("host") or ""
@@ -1995,6 +2014,9 @@ class TouchscreenApp:
             s = data.get("sleep_timeout_min")
             if isinstance(s, int) and s in (0, 2, 5, 10, 30):
                 self.sleep_timeout_min = s
+            sl = data.get("sleep_light_off")
+            if isinstance(sl, bool):
+                self.sleep_light_off = sl
 
     def _save_display_prefs(self) -> None:
         try:
@@ -2002,6 +2024,7 @@ class TouchscreenApp:
                 json.dumps({
                     "brightness_pct": self.screen_brightness_pct,
                     "sleep_timeout_min": self.sleep_timeout_min,
+                    "sleep_light_off": self.sleep_light_off,
                 }) + "\n",
                 encoding="utf-8",
             )
@@ -2017,6 +2040,8 @@ class TouchscreenApp:
         self.hold_fired = False
         self._sleep_last_step = time.monotonic()
         self.backlight.set_percent(min(SLEEP_DIM_PCT, self.screen_brightness_pct))
+        if self.sleep_light_off and self.state.print_state not in ("printing", "paused") and self.state.light_on:
+            self._gcode("SET_PIN PIN=caselight VALUE=0")
         self.dirty = True
 
     def _wake(self) -> None:
@@ -2035,6 +2060,10 @@ class TouchscreenApp:
         if self.state.klippy_state in ("shutdown", "error"):
             return False
         if self._is_starting_print() or self._is_runout_pause():
+            return False
+        if self.mesh_setup_modal is not None:
+            return False
+        if self.calib_modal and self.calib_modal.get("state") == "running":
             return False
         return True
 
@@ -2576,6 +2605,11 @@ class TouchscreenApp:
                     self.dirty = True
             elif self._can_auto_sleep() and (now - self._last_activity) >= (self.sleep_timeout_min * 60.0):
                 self._enter_sleep()
+            if self.calib_modal and self.calib_modal.get("state") == "running":
+                self._tick_calib_workflow(now)
+                if (now - self._calib_last_tick) >= 1.0:
+                    self._calib_last_tick = now
+                    self.dirty = True
 
     def _filtered_files(self) -> list[FileEntry]:
         if self.files_source == "usb":
@@ -2664,6 +2698,80 @@ class TouchscreenApp:
         if btn_id == "screen:sleep_now":
             self._enter_sleep()
             return
+        if btn_id == "screen:toggle_sleep_light":
+            self.sleep_light_off = not self.sleep_light_off
+            self._save_display_prefs()
+            self._set_toast("Chamber light will turn off on idle sleep" if self.sleep_light_off else "Chamber light stays on during sleep")
+            return
+        if btn_id == "calib_modal:ok":
+            self.calib_modal = None
+            return
+        if btn_id == "calib_modal:skip_soak":
+            m = self.calib_modal
+            if m and m.get("state") == "running" and m.get("phase") == "soaking":
+                self._launch_bed_mesh_probe_phase(m, note="Skipped remaining soak timer.")
+            return
+        if btn_id == "calib_modal:stop":
+            self._abort_calib_workflow()
+            return
+        if btn_id == "mesh_setup:close":
+            self.mesh_setup_modal = None
+            return
+        if btn_id.startswith("mesh_setup:preset:"):
+            parts = btn_id.split(":")
+            if self.mesh_setup_modal and len(parts) == 4:
+                self._set_mesh_setup_temps(int(parts[2]), int(parts[3]))
+            return
+        if btn_id.startswith("mesh_setup:bed:"):
+            if self.mesh_setup_modal:
+                delta = int(btn_id.split(":")[2])
+                nb = max(0, min(120, int(self.mesh_setup_modal["bed"]) + delta))
+                self._set_mesh_setup_temps(nb, int(self.mesh_setup_modal["chamber"]))
+            return
+        if btn_id.startswith("mesh_setup:chamber:"):
+            if self.mesh_setup_modal:
+                delta = int(btn_id.split(":")[2])
+                nc = max(0, min(65, int(self.mesh_setup_modal["chamber"]) + delta))
+                self._set_mesh_setup_temps(int(self.mesh_setup_modal["bed"]), nc)
+            return
+        if btn_id.startswith("mesh_setup:aux:"):
+            if self.mesh_setup_modal:
+                delta = int(btn_id.split(":")[2])
+                na = max(0, min(100, int(self.mesh_setup_modal.get("aux_fan", 0)) + delta))
+                self.mesh_setup_modal["aux_fan"] = na
+                self.mesh_setup_modal["aux_manual"] = True
+            return
+        if btn_id.startswith("mesh_setup:mode:"):
+            if self.mesh_setup_modal:
+                mode = btn_id.split(":")[2]
+                if self.mesh_setup_modal["bed"] <= 0 and mode != "none":
+                    self._set_toast("Set a bed temperature above 0 °C to use heat soak", 2.5)
+                elif mode == "movement" and "vo_bed_soak" not in self.raw_status:
+                    self._set_toast("vo_bed_soak is not loaded on this printer", 2.8)
+                else:
+                    self.mesh_setup_modal["mode"] = mode
+            return
+        if btn_id.startswith("mesh_setup:soak_min:"):
+            if self.mesh_setup_modal:
+                delta = int(btn_id.split(":")[2])
+                cur_m = int(self.mesh_setup_modal["soak_min"])
+                self.mesh_setup_modal["soak_min"] = max(2, min(90, cur_m + delta))
+                self.mesh_setup_modal["mode"] = "timed"
+            return
+        if btn_id == "mesh_setup:start":
+            if self.mesh_setup_modal:
+                cfg = dict(self.mesh_setup_modal)
+                self.mesh_setup_modal = None
+                self._start_bed_mesh_workflow(cfg)
+            return
+        if btn_id == "calib_modal:save":
+            self.calib_modal = None
+            if self._is_print_busy():
+                self._set_toast("Wait until the print finishes before SAVE_CONFIG", 3.2)
+                return
+            self._gcode("SAVE_CONFIG")
+            self._set_toast("Saving config & restarting Klipper…", 3.6)
+            return
         if btn_id == "settings:wifi":
             self._refresh_wifi_info(scan=False)
             self.subscreen = "settings_wifi"
@@ -2674,6 +2782,7 @@ class TouchscreenApp:
             return
         if btn_id == "settings:bed_mesh":
             self.bed_mesh_page = 0
+            self._refresh_bed_soak_runs_async()
             self.subscreen = "settings_bed_mesh"
             return
         if btn_id == "settings:input_shaper":
@@ -2715,28 +2824,41 @@ class TouchscreenApp:
         if btn_id.startswith("smesh:load:"):
             name = btn_id.split(":", 2)[2]
             if self._is_print_busy():
-                self._set_toast("Can't load a bed mesh while printing", 3.0)
+                self._set_toast("Can't change bed mesh while printing", 3.0)
                 return
-            self._gcode(f'BED_MESH_PROFILE LOAD="{name}"')
-            self._set_toast(f"Loading mesh {name}")
+            if st.active_bed_mesh == name:
+                self._gcode("BED_MESH_CLEAR")
+                st.active_bed_mesh = ""
+                self._set_toast(f"Cleared active mesh ({name})")
+            else:
+                self._gcode(f"BED_MESH_PROFILE LOAD={name}")
+                self._set_toast(f"Loading mesh {name}")
             return
         if btn_id.startswith("smesh:default:"):
             name = btn_id.split(":", 2)[2]
+            svv = self.raw_status.setdefault("save_variables", {}).setdefault("variables", {})
             if name:
+                if st.start_bed_mesh_profile == name:
+                    self._set_toast(f"'{name}' is already the print-start default")
+                    return
                 self._gcode(f"SAVE_VARIABLE VARIABLE=vo_start_bed_mesh_profile VALUE='\"{name}\"'")
+                svv["vo_start_bed_mesh_profile"] = name
                 st.start_bed_mesh_profile = name
-                self._set_toast(f"Print-start mesh default: {name}")
+                self._set_toast(f"Print-start default set to saved mesh: {name}")
             else:
+                if not st.start_bed_mesh_profile:
+                    self._set_toast("Adaptive (KAMP) is already the print-start default")
+                    return
                 self._gcode("SAVE_VARIABLE VARIABLE=vo_start_bed_mesh_profile VALUE='\"\"'")
+                svv["vo_start_bed_mesh_profile"] = ""
                 st.start_bed_mesh_profile = ""
-                self._set_toast("Print-start mesh default: Adaptive")
+                self._set_toast("Print-start default set to Adaptive (KAMP)")
             return
         if btn_id == "smesh:calibrate":
             if self._is_print_busy():
                 self._set_toast("Wait until the print finishes to calibrate bed mesh", 3.2)
                 return
-            self._gcode("G28\nBED_MESH_CALIBRATE")
-            self._set_toast("Starting full bed mesh calibration…", 3.2)
+            self._open_mesh_setup_modal()
             return
         if btn_id == "shaper:toggle_sweep":
             cur = self._vo_var_bool("vo_resonance_sweep", True)
@@ -2746,41 +2868,53 @@ class TouchscreenApp:
             svv["vo_resonance_sweep"] = nxt
             self._set_toast(f"Sweeping resonance test: {'On' if nxt else 'Off'}")
             return
-        if btn_id.startswith("shaper:run:"):
-            axis = btn_id.split(":")[2]
+        if btn_id.startswith("shaper:pick:"):
+            self.shaper_axis = btn_id.split(":")[2]
+            return
+        if btn_id == "shaper:calibrate":
             if self._is_print_busy():
                 self._set_toast("Wait until the print finishes to run Input Shaper", 3.2)
                 return
+            axis = self.shaper_axis
             if axis == "x":
-                self._gcode("G28\nSHAPER_CALIBRATE AXIS=X")
-                self._set_toast("Running X input shaper calibration…", 3.2)
+                self._start_calib(
+                    "shaper", "Input shaper (X axis)", "G28\nSHAPER_CALIBRATE AXIS=X",
+                    est_sec=60.0, can_save=True, extra={"axis": "x"},
+                )
             elif axis == "y":
-                self._gcode("G28\nSHAPER_CALIBRATE AXIS=Y")
-                self._set_toast("Running Y input shaper calibration…", 3.2)
+                self._start_calib(
+                    "shaper", "Input shaper (Y axis)", "G28\nSHAPER_CALIBRATE AXIS=Y",
+                    est_sec=60.0, can_save=True, extra={"axis": "y"},
+                )
             else:
-                self._gcode("G28\nSHAPER_CALIBRATE")
-                self._set_toast("Running X & Y input shaper calibration…", 3.2)
+                self._start_calib(
+                    "shaper", "Input shaper (X & Y)", "G28\nSHAPER_CALIBRATE",
+                    est_sec=120.0, can_save=True, extra={"axis": "all"},
+                )
             return
         if btn_id == "lc:probe_acc":
             if self._is_print_busy():
                 self._set_toast("Wait until the print finishes to test probe accuracy", 3.2)
                 return
-            self._gcode("VO_PROBE_ACCURACY_CENTER")
-            self._set_toast("Running center probe accuracy test…", 3.2)
+            self._start_calib(
+                "probe_acc", "Probe accuracy test", "VO_PROBE_ACCURACY_CENTER",
+                est_sec=45.0, can_save=False, extra={"total_samples": 10},
+            )
             return
         if btn_id == "lc:screws":
             if self._is_print_busy():
                 self._set_toast("Wait until the print finishes to check bed screws", 3.2)
                 return
-            self._gcode("G28\nSCREWS_TILT_CALCULATE")
-            self._set_toast("Running bed screws tilt calculation…", 3.2)
+            self._start_calib(
+                "screws", "Bed screws tilt check", "G28\nSCREWS_TILT_CALCULATE",
+                est_sec=65.0, can_save=False, extra={"expected_pts": 4},
+            )
             return
         if btn_id == "lc:home":
             if self._is_print_busy():
                 self._set_toast("Can't home while a print is active", 3.0)
                 return
-            self._gcode("G28")
-            self._set_toast("Homing all axes…")
+            self._start_calib("home", "Homing all axes", "G28", est_sec=25.0, can_save=False)
             return
         if btn_id == "calib:save_config":
             if self._is_print_busy():
@@ -3289,6 +3423,10 @@ class TouchscreenApp:
                     self._draw_settings_load_cell(c)
                 elif screen == "settings_camera":
                     self._draw_settings_camera(c)
+                if self.mesh_setup_modal:
+                    self._draw_mesh_setup_modal(c)
+                elif self.calib_modal:
+                    self._draw_calib_modal(c)
                 if self.toast:
                     self._draw_toast(c, self.toast)
             t1 = time.perf_counter()
@@ -3669,12 +3807,14 @@ class TouchscreenApp:
             gx = MAIN_X + col * col_w
             gy = grid_y + row * row_h
             if i < now_idx:
-                glyph, gcol, tcol = "✓", GREEN, INK_2
+                draw_icon(c, "check", gx + 9, gy + row_h / 2.0, 15, GREEN)
+                tcol = INK_2
             elif i == now_idx:
-                glyph, gcol, tcol = "›", AMBER, INK
+                c.text(gx + 2, _baseline(gy, row_h, sf), "›", sf, AMBER, BG)
+                tcol = INK
             else:
-                glyph, gcol, tcol = "•", INK_3, INK_3
-            c.text(gx + 2, _baseline(gy, row_h, sf), glyph, sf, gcol, BG)
+                draw_circle(c, gx + 9, gy + row_h / 2.0, 3.0, INK_3)
+                tcol = INK_3
             c.text(gx + 24, _baseline(gy, row_h, sf), _truncate(sf, label, col_w - 34), sf, tcol, BG)
 
         # Bottom right: Cancel button (uses hold-to-cancel)
@@ -5260,9 +5400,15 @@ class TouchscreenApp:
         c.round_rect(MAIN_X, BODY_Y, MAIN_W, 56, 14, SURFACE, LINE)
         ntp_txt = self.sys_ntp_server or ("NTP synced" if self.sys_ntp_synced else "NTP not synced")
         c.text(MAIN_X + 16, _baseline(BODY_Y + 6, 22, bf),
-               f"{time.strftime('%Y-%m-%d  %H:%M')}  ·  {self.sys_timezone}", bf, INK, SURFACE, clip=MAIN_R - 156)
-        c.text(MAIN_X + 16, _baseline(BODY_Y + 30, 20, sf), ntp_txt, sf, INK_2, SURFACE, clip=MAIN_R - 156)
-        self._draw_button(c, "screen:sleep_now", MAIN_R - 140, BODY_Y + 9, 128, 38, "Sleep now", font_name="chip")
+               f"{time.strftime('%Y-%m-%d  %H:%M')}  ·  {self.sys_timezone}", bf, INK, SURFACE, clip=MAIN_R - 294)
+        c.text(MAIN_X + 16, _baseline(BODY_Y + 30, 20, sf), ntp_txt, sf, INK_2, SURFACE, clip=MAIN_R - 294)
+        self._draw_button(
+            c, "screen:toggle_sleep_light", MAIN_R - 284, BODY_Y + 9, 146, 38,
+            "Light off" if self.sleep_light_off else "Keep light",
+            icon="check" if self.sleep_light_off else None,
+            kind="primary" if self.sleep_light_off else "default", font_name="chip",
+        )
+        self._draw_button(c, "screen:sleep_now", MAIN_R - 130, BODY_Y + 9, 118, 38, "Sleep now", font_name="chip")
 
         by = BODY_Y + 68
         c.text(MAIN_X, _baseline(by, 18, dim_f), "BRIGHTNESS", dim_f, INK_3, BG)
@@ -5481,20 +5627,23 @@ class TouchscreenApp:
         sf = c.font("small")
         dim_f = c.font("button_note")
 
-        # Top summary card + Adaptive default button
+        # Top summary card + Adaptive (KAMP) default button
         c.round_rect(MAIN_X, BODY_Y, MAIN_W, 72, 14, SURFACE, LINE)
         active_txt = st.active_bed_mesh or "None loaded"
-        def_txt = st.start_bed_mesh_profile or "Adaptive (probes print area)"
-        c.text(MAIN_X + 16, _baseline(BODY_Y + 8, 24, bf), f"Active: {active_txt}", bf, INK, SURFACE, clip=MAIN_R - 172)
-        c.text(MAIN_X + 16, _baseline(BODY_Y + 38, 22, sf), f"Print-start default: {def_txt}", sf, INK_2, SURFACE, clip=MAIN_R - 172)
+        def_txt = st.start_bed_mesh_profile or "Adaptive / KAMP (probes print area)"
+        c.text(MAIN_X + 16, _baseline(BODY_Y + 8, 24, bf), f"Active mesh: {active_txt}", bf,
+               GREEN if st.active_bed_mesh else INK, SURFACE, clip=MAIN_R - 178)
+        c.text(MAIN_X + 16, _baseline(BODY_Y + 38, 22, sf), f"Print-start default: {def_txt}", sf, INK_2, SURFACE, clip=MAIN_R - 178)
         adapt_on = not st.start_bed_mesh_profile
-        self._draw_button(c, "smesh:default:", MAIN_R - 154, BODY_Y + 15, 140, 42,
-                          "Adaptive ✓" if adapt_on else "Use Adaptive",
+        self._draw_button(c, "smesh:default:", MAIN_R - 162, BODY_Y + 15, 148, 42,
+                          "Adaptive" if adapt_on else "Use Adaptive",
+                          icon="check" if adapt_on else None,
                           kind="primary" if adapt_on else "default", font_name="chip")
 
-        ly = BODY_Y + 86
+        ly = BODY_Y + 84
         names = sorted(st.bed_meshes.keys())
-        max_p = max(0, (len(names) - 1) // 4)
+        per_page = 3
+        max_p = max(0, (len(names) - 1) // per_page)
         self.bed_mesh_page = max(0, min(max_p, self.bed_mesh_page))
         c.text(MAIN_X, _baseline(ly, 20, dim_f), f"SAVED MESHES ({len(names)})", dim_f, INK_3, BG)
         if max_p > 0:
@@ -5504,28 +5653,42 @@ class TouchscreenApp:
                 self._draw_button(c, "smesh:page:1", MAIN_R - 68, ly - 4, 68, 26, "Next", font_name="button_note")
 
         if names:
-            subset = names[self.bed_mesh_page * 4:(self.bed_mesh_page + 1) * 4]
+            subset = names[self.bed_mesh_page * per_page:(self.bed_mesh_page + 1) * per_page]
             for i, mname in enumerate(subset):
-                ry = ly + 26 + i * 60
+                ry = ly + 24 + i * 58
                 z_rng, cols, rows = st.bed_meshes[mname]
                 is_act = (st.active_bed_mesh == mname)
                 is_def = (st.start_bed_mesh_profile == mname)
-                c.round_rect(MAIN_X, ry, MAIN_W, 54, 12, SURFACE, AMBER if (is_act or is_def) else LINE)
-                c.text(MAIN_X + 14, _baseline(ry + 6, 22, bf), mname, bf, AMBER if is_act else INK, SURFACE, clip=MAIN_R - 220)
+                c.round_rect(MAIN_X, ry, MAIN_W, 52, 12, SURFACE, AMBER if (is_act or is_def) else LINE)
+                c.text(MAIN_X + 14, _baseline(ry + 5, 22, bf), mname, bf, AMBER if is_act else INK, SURFACE, clip=MAIN_R - 238)
                 tags = []
                 if is_act:
-                    tags.append("loaded")
+                    tags.append("loaded now")
                 if is_def:
-                    tags.append("default")
+                    tags.append("print-start default")
                 meta = f"{cols}×{rows} · {z_rng:.2f} mm range" + (f" · {', '.join(tags)}" if tags else "")
-                c.text(MAIN_X + 14, _baseline(ry + 28, 18, sf), meta, sf, INK_2, SURFACE, clip=MAIN_R - 220)
-                self._draw_button(c, f"smesh:load:{mname}", MAIN_R - 204, ry + 8, 92, 38, "Load", font_name="chip")
-                self._draw_button(c, f"smesh:default:{mname}", MAIN_R - 104, ry + 8, 94, 38,
-                                  "Default" if not is_def else "Default ✓",
+                c.text(MAIN_X + 14, _baseline(ry + 27, 18, sf), meta, sf, INK_2, SURFACE, clip=MAIN_R - 238)
+                self._draw_button(c, f"smesh:load:{mname}", MAIN_R - 228, ry + 7, 108, 38,
+                                  "Loaded" if is_act else "Load",
+                                  icon="check" if is_act else None,
+                                  kind="primary" if is_act else "default", font_name="chip")
+                self._draw_button(c, f"smesh:default:{mname}", MAIN_R - 112, ry + 7, 102, 38,
+                                  "Default",
+                                  icon="check" if is_def else None,
                                   kind="primary" if is_def else "default", font_name="chip")
         else:
-            c.round_rect(MAIN_X, ly + 26, MAIN_W, 84, 12, SURFACE, LINE)
-            c.text(MAIN_X + 16, _baseline(ly + 26, 84, sf), "No saved Klipper bed meshes yet. Calibrate one below.", sf, INK_2, SURFACE)
+            c.round_rect(MAIN_X, ly + 24, MAIN_W, 64, 12, SURFACE, LINE)
+            c.text(MAIN_X + 16, _baseline(ly + 24, 64, sf), "No saved Klipper bed meshes yet. Calibrate one below.", sf, INK_2, SURFACE)
+
+        # Compact legend above Calibrate mesh
+        info_y = BOTTOM_Y - 58
+        c.round_rect(MAIN_X, info_y, MAIN_W, 48, 10, SURFACE, LINE)
+        c.text(MAIN_X + 12, _baseline(info_y + 4, 20, dim_f),
+               "Load: activates mesh in Klipper now (tap Loaded to clear)  ·  Default: reuses mesh at print start",
+               dim_f, INK_2, SURFACE, clip=MAIN_R - 12)
+        c.text(MAIN_X + 12, _baseline(info_y + 24, 20, dim_f),
+               "Adaptive: probes a fresh KAMP mesh over each print's footprint  ·  Calibrate: heat-soak or cold full mesh",
+               dim_f, INK_3, SURFACE, clip=MAIN_R - 12)
 
         busy = self._is_print_busy()
         self._draw_button(c, "smesh:calibrate", MAIN_X, BOTTOM_Y, 260, BOTTOM_H,
@@ -5564,29 +5727,40 @@ class TouchscreenApp:
         self._draw_toggle_pill(c, MAIN_R - 84, ty + 17, 68, 36, sweep_on)
         self._btn("shaper:toggle_sweep", MAIN_X, ty, MAIN_W, 70)
 
-        # Calibration buttons row
-        cy = ty + 88
-        c.text(MAIN_X, _baseline(cy, 18, dim_f), "RUN CALIBRATION", dim_f, INK_3, BG)
+        # Axis choice cards (select first, then tap Calibrate below)
+        cy = ty + 86
+        c.text(MAIN_X, _baseline(cy, 18, dim_f), "SELECT AXIS TO CALIBRATE", dim_f, INK_3, BG)
         bw = (MAIN_W - 24) / 3.0
         opts = (
-            ("shaper:run:all", "X & Y (Full)", "Both axes", True),
-            ("shaper:run:x", "X axis only", "Toolhead", False),
-            ("shaper:run:y", "Y axis only", "Bed / gantry", False),
+            ("all", "X & Y (Full)", "Both axes (~2 min)"),
+            ("x", "X axis only", "Toolhead (~1 min)"),
+            ("y", "Y axis only", "Bed / gantry (~1 min)"),
         )
-        for i, (bid, title, sub, is_pri) in enumerate(opts):
+        for i, (axis_key, title, sub) in enumerate(opts):
+            bid = f"shaper:pick:{axis_key}"
+            sel = (self.shaper_axis == axis_key)
             bx = MAIN_X + i * (bw + 12)
-            by = cy + 26
-            p_bg = SURFACE_2 if self.pressed_button == bid else (AMBER_TINT if (is_pri and not busy) else SURFACE)
-            bdr = AMBER if (self.pressed_button == bid or (is_pri and not busy)) else LINE
-            c.round_rect(bx, by, bw, 84, 13, p_bg, bdr)
-            c.text(bx + 14, _baseline(by + 16, 26, tf), title, tf, INK_3 if busy else (AMBER if is_pri else INK), p_bg)
-            c.text(bx + 14, _baseline(by + 46, 22, sf), sub, sf, INK_3 if busy else INK_2, p_bg)
-            self._btn(bid, bx, by, bw, 84)
+            by = cy + 24
+            p_bg = SURFACE_2 if self.pressed_button == bid else (AMBER_TINT if sel else SURFACE)
+            bdr = AMBER if (sel or self.pressed_button == bid) else LINE
+            c.round_rect(round(bx), round(by), round(bw), 78, 13, p_bg, bdr)
+            c.text(bx + 14, _baseline(by + 13, 24, tf), title, tf, AMBER if sel else INK, p_bg)
+            c.text(bx + 14, _baseline(by + 42, 20, sf), sub, sf, INK_2, p_bg)
+            self._btn(bid, bx, by, bw, 78)
 
-        note = "Blocked while a print is running." if busy else "Homes first and runs SHAPER_CALIBRATE. Tap Save config after."
-        c.text(MAIN_X, _baseline(BOTTOM_Y - 34, 24, sf), note, sf, AMBER if busy else INK_2, BG)
+        desc_map = {
+            "all": "Homes first, then runs SHAPER_CALIBRATE on X and Y.",
+            "x": "Homes first, then runs SHAPER_CALIBRATE AXIS=X (toolhead only).",
+            "y": "Homes first, then runs SHAPER_CALIBRATE AXIS=Y (bed / gantry only).",
+        }
+        note = "Blocked while a print is running." if busy else desc_map.get(self.shaper_axis, desc_map["all"])
+        c.text(MAIN_X, _baseline(BOTTOM_Y - 30, 22, sf), note, sf, AMBER if busy else INK_2, BG, clip=MAIN_R)
+
+        cal_lbl = {"all": "Calibrate X & Y", "x": "Calibrate X", "y": "Calibrate Y"}.get(self.shaper_axis, "Calibrate")
+        self._draw_button(c, "shaper:calibrate", MAIN_X, BOTTOM_Y, 260, BOTTOM_H,
+                          cal_lbl, icon="tune", kind="muted" if busy else "primary")
         self._draw_button(c, "calib:save_config", MAIN_R - 210, BOTTOM_Y, 210, BOTTOM_H,
-                          "Save config", icon="check", kind="muted" if busy else "primary")
+                          "Save config", icon="check", kind="muted" if busy else "default")
 
     def _draw_settings_load_cell(self, c: Canvas) -> None:
         st = self.state
@@ -5668,6 +5842,819 @@ class TouchscreenApp:
                "app and stay off while Valve Oil runs the touchscreen.", sf, INK_2, SURFACE, clip=MAIN_R - 16)
 
         self._draw_button(c, "cam:refresh", MAIN_R - 210, BOTTOM_Y, 210, BOTTOM_H, "Refresh cameras", icon="refresh")
+
+    # ---- Calibration progress & results modal ----
+
+    def _chamber_heater_name(self) -> str:
+        for obj in self.raw_status:
+            if obj.startswith("heater_generic ") and "chamber" in obj.lower():
+                return obj.split(" ", 1)[1]
+        return "chamber"
+
+    def _refresh_bed_soak_runs_async(self) -> None:
+        base = self.moonraker_url.rstrip("/")
+        def _run() -> None:
+            parsed: list[dict] = []
+            try:
+                with urllib.request.urlopen(f"{base}/server/files/list?root=config", timeout=5) as resp:
+                    flist = json.loads(resp.read().decode("utf-8", errors="replace")).get("result", [])
+                soak_paths = sorted(
+                    [f["path"] for f in flist if isinstance(f, dict) and str(f.get("path", "")).startswith("vo_bed_soak/") and str(f.get("path", "")).endswith(".jsonl")],
+                    reverse=True,
+                )
+                for spath in soak_paths[:15]:
+                    try:
+                        qpath = urllib.parse.quote(spath, safe="/")
+                        with urllib.request.urlopen(f"{base}/server/files/config/{qpath}", timeout=5) as rf:
+                            raw = rf.read().decode("utf-8", errors="replace")
+                        bed_t = None
+                        ch_t = 0.0
+                        res_obj = None
+                        for raw_l in raw.splitlines():
+                            raw_l = raw_l.strip()
+                            if not raw_l:
+                                continue
+                            obj = json.loads(raw_l)
+                            if not isinstance(obj, dict):
+                                continue
+                            otype = obj.get("type")
+                            if otype == "settings" or ("bed" in obj and bed_t is None and otype != "result"):
+                                if obj.get("bed") is not None:
+                                    bed_t = float(obj["bed"])
+                                if obj.get("chamber") is not None:
+                                    ch_t = float(obj["chamber"])
+                            elif otype == "result":
+                                res_obj = obj
+                        if bed_t is not None and isinstance(res_obj, dict) and res_obj.get("state") == "finished":
+                            ms = res_obj.get("milestones") or {}
+                            settled_s = ms.get("settled")
+                            ready_s = ms.get("ready")
+                            best_s = ready_s if isinstance(ready_s, (int, float)) else settled_s
+                            if isinstance(best_s, (int, float)) and best_s > 0:
+                                parsed.append({
+                                    "path": spath,
+                                    "bed": round(bed_t),
+                                    "chamber": round(ch_t),
+                                    "settled_min": round(float(settled_s) / 60.0, 1) if isinstance(settled_s, (int, float)) else None,
+                                    "ready_min": round(float(best_s) / 60.0, 1),
+                                })
+                    except Exception:
+                        continue
+            except Exception:
+                pass
+            with self.lock:
+                self.bed_soak_runs = parsed
+                self.bed_soak_runs_loaded = True
+                if self.mesh_setup_modal is not None:
+                    self._apply_soak_suggestion(self.mesh_setup_modal)
+                self.dirty = True
+        threading.Thread(target=_run, name="bed-soak-runs", daemon=True).start()
+
+    def _find_matching_soak_run(self, bed: int, chamber: int) -> dict | None:
+        if bed <= 0:
+            return None
+        for r in self.bed_soak_runs:
+            if abs(int(r["bed"]) - bed) <= 5 and abs(int(r["chamber"]) - chamber) <= 5:
+                return r
+        return None
+
+    def _apply_soak_suggestion(self, cfg: dict) -> None:
+        bed = int(cfg["bed"])
+        chamber = int(cfg["chamber"])
+        if bed <= 0:
+            cfg["match"] = None
+            cfg["mode"] = "none"
+            return
+        match = self._find_matching_soak_run(bed, chamber)
+        cfg["match"] = match
+        if match is not None:
+            ref_m = float(match["settled_min"] or match["ready_min"])
+            cfg["soak_min"] = max(2, min(90, int(math.ceil(ref_m)) + 2))
+
+    def _open_mesh_setup_modal(self) -> None:
+        st = self.state
+        if not self.bed_soak_runs_loaded:
+            self._refresh_bed_soak_runs_async()
+        # Default to current heated targets if warm, otherwise Cold (0/0)
+        init_bed = round(st.bed_target / 5.0) * 5 if st.bed_target >= 30 else 0
+        init_ch = round(st.chamber_target / 5.0) * 5 if st.chamber_target >= 25 else 0
+        cfg = {
+            "bed": int(init_bed),
+            "chamber": int(init_ch),
+            "aux_fan": int(self.preheat_aux_fan) if init_ch > 0 else 0,
+            "aux_manual": False,
+            "mode": "timed" if init_bed > 0 else "none",  # none | timed | movement
+            "soak_min": 15,
+            "match": None,
+        }
+        self._apply_soak_suggestion(cfg)
+        self.mesh_setup_modal = cfg
+        self.dirty = True
+
+    def _set_mesh_setup_temps(self, bed: int, chamber: int) -> None:
+        cfg = self.mesh_setup_modal
+        if not cfg:
+            return
+        prev_bed = int(cfg["bed"])
+        prev_ch = int(cfg["chamber"])
+        cfg["bed"] = bed
+        cfg["chamber"] = chamber
+        if bed <= 0:
+            cfg["chamber"] = 0
+            cfg["aux_fan"] = 0
+            cfg["aux_manual"] = False
+            cfg["mode"] = "none"
+            cfg["match"] = None
+        else:
+            if prev_bed <= 0 and cfg["mode"] == "none":
+                cfg["mode"] = "timed"
+            if not cfg.get("aux_manual"):
+                cfg["aux_fan"] = int(self.preheat_aux_fan) if chamber > 0 else 0
+            elif prev_ch <= 0 and chamber > 0 and int(cfg.get("aux_fan", 0)) == 0:
+                cfg["aux_fan"] = int(self.preheat_aux_fan)
+            self._apply_soak_suggestion(cfg)
+
+    def _start_bed_mesh_workflow(self, cfg: dict) -> None:
+        st = self.state
+        bed = int(cfg["bed"])
+        chamber = int(cfg["chamber"]) if bed > 0 else 0
+        aux_fan = max(0, min(100, int(cfg.get("aux_fan") or 0))) if bed > 0 else 0
+        mode = str(cfg["mode"]) if bed > 0 else "none"
+        soak_min = int(cfg.get("soak_min") or 15)
+        exp_pts = 49
+        if "default" in st.bed_meshes:
+            _, mc, mr = st.bed_meshes["default"]
+            if mc > 0 and mr > 0:
+                exp_pts = mc * mr
+
+        if bed <= 0:
+            self._start_calib(
+                "bed_mesh", "Bed mesh calibration (Cold)", "G28\nBED_MESH_CALIBRATE",
+                est_sec=180.0, can_save=True,
+                extra={"expected_pts": exp_pts, "phase": "meshing", "heated": False},
+            )
+            return
+
+        now = time.monotonic()
+        if mode == "movement":
+            title = f"Bed soak + Mesh ({bed}°/{chamber}°C)" if chamber > 0 else f"Bed soak + Mesh ({bed}°C)"
+            cmd = f"VO_BED_SOAK BED={bed}" + (f" CHAMBER={chamber}" if chamber > 0 else "") + " STOP_WHEN_SETTLED=1 KEEP_HEATING=1"
+            modal = self._make_calib_modal(
+                "bed_mesh", title, est_sec=1200.0, can_save=True,
+                extra={
+                    "expected_pts": exp_pts,
+                    "phase": "soak_test",
+                    "phase_started_at": now,
+                    "target_bed": bed,
+                    "target_chamber": chamber,
+                    "aux_fan": aux_fan,
+                    "heated": True,
+                    "soak_seen_running": False,
+                    "soak_settled_min": None,
+                    "stage": "Starting VO_BED_SOAK movement test…",
+                    "pct": 5,
+                },
+            )
+            self.calib_modal = modal
+            self._calib_last_tick = now
+            self.dirty = True
+            if aux_fan > 0:
+                cmd = f"SET_FAN_SPEED FAN=auxiliary_cooling_fan SPEED={aux_fan / 100.0:.2f}\n" + cmd
+            self._gcode(cmd)
+            return
+
+        # Heated (no soak or timed soak) -> monitor temps, optional soak countdown, then G28 + BED_MESH_CALIBRATE
+        title = (
+            f"Heat soak ({soak_min}m) + Mesh ({bed}°/{chamber}°C)"
+            if (mode == "timed" and chamber > 0)
+            else (f"Heat soak ({soak_min}m) + Mesh ({bed}°C)" if mode == "timed"
+                  else (f"Heated bed mesh ({bed}°/{chamber}°C)" if chamber > 0 else f"Heated bed mesh ({bed}°C)"))
+        )
+        soak_sec = float(soak_min * 60) if mode == "timed" else 0.0
+        modal = self._make_calib_modal(
+            "bed_mesh", title, est_sec=240.0 + soak_sec + 180.0, can_save=True,
+            extra={
+                "expected_pts": exp_pts,
+                "phase": "heating",
+                "phase_started_at": now,
+                "target_bed": bed,
+                "target_chamber": chamber,
+                "aux_fan": aux_fan,
+                "soak_sec": soak_sec,
+                "soak_start_at": 0.0,
+                "heated": True,
+                "stage": f"Heating bed to {bed} °C" + (f" & chamber to {chamber} °C…" if chamber > 0 else "…"),
+                "pct": 4,
+            },
+        )
+        self.calib_modal = modal
+        self._calib_last_tick = now
+        self.dirty = True
+        lines = [f"SET_HEATER_TEMPERATURE HEATER=heater_bed TARGET={bed}"]
+        if chamber > 0:
+            lines.append(f"SET_HEATER_TEMPERATURE HEATER={self._chamber_heater_name()} TARGET={chamber}")
+        if aux_fan > 0:
+            lines.append(f"SET_FAN_SPEED FAN=auxiliary_cooling_fan SPEED={aux_fan / 100.0:.2f}")
+        self._gcode("\n".join(lines))
+
+    def _launch_bed_mesh_probe_phase(self, m: dict, *, note: str = "") -> None:
+        now = time.monotonic()
+        m["phase"] = "meshing"
+        m["phase_started_at"] = now
+        m["probed"] = 0
+        m["probe_z"] = []
+        m["pct"] = max(int(m.get("pct") or 0), 65)
+        m["stage"] = "Homing & probing bed mesh…"
+        if note:
+            m["last_line"] = note
+        script = "G28\nBED_MESH_CALIBRATE"
+        if int(m.get("aux_fan") or 0) > 0:
+            script = "SET_FAN_SPEED FAN=auxiliary_cooling_fan SPEED=0\n" + script
+        req_id = self.client.call("printer.gcode.script", {"script": script})
+        m["active_req_id"] = req_id if isinstance(req_id, int) else None
+        self.dirty = True
+
+    def _tick_calib_workflow(self, now: float) -> None:
+        m = self.calib_modal
+        if not m or m.get("state") != "running" or m.get("kind") != "bed_mesh":
+            return
+        st = self.state
+        phase = m.get("phase")
+
+        if phase == "heating":
+            t_bed = float(m.get("target_bed") or 0)
+            t_ch = float(m.get("target_chamber") or 0)
+            bed_ok = st.bed >= (t_bed - 1.5) if t_bed > 0 else True
+            ch_ok = st.chamber >= (t_ch - 2.0) if t_ch > 0 else True
+            frac_b = min(1.0, max(0.0, (st.bed - 20.0) / max(10.0, t_bed - 20.0))) if t_bed > 0 else 1.0
+            frac_c = min(1.0, max(0.0, (st.chamber - 20.0) / max(10.0, t_ch - 20.0))) if t_ch > 0 else 1.0
+            m["pct"] = max(4, min(28, round(4 + min(frac_b, frac_c) * 24)))
+            aux_p = int(m.get("aux_fan") or 0)
+            m["stage"] = (
+                f"Heating: Bed {round(st.bed)}/{round(t_bed)} °C"
+                + (f" · Ch {round(st.chamber)}/{round(t_ch)} °C" if t_ch > 0 else "")
+                + (f" · Aux {aux_p}%" if aux_p > 0 else "")
+            )
+            if bed_ok and ch_ok:
+                if float(m.get("soak_sec") or 0.0) > 0:
+                    m["phase"] = "soaking"
+                    m["soak_start_at"] = now
+                    m["phase_started_at"] = now
+                    m["pct"] = 30
+                    m["stage"] = "At temperature — soaking bed…"
+                    self.dirty = True
+                else:
+                    self._launch_bed_mesh_probe_phase(m, note="Targets reached. Starting bed mesh…")
+
+        elif phase == "soaking":
+            soak_sec = max(1.0, float(m.get("soak_sec") or 60.0))
+            done_s = max(0.0, now - float(m.get("soak_start_at") or now))
+            rem_s = max(0.0, soak_sec - done_s)
+            m["pct"] = min(64, round(30 + (done_s / soak_sec) * 34))
+            aux_p = int(m.get("aux_fan") or 0)
+            aux_txt = f" · Aux {aux_p}%" if aux_p > 0 else ""
+            m["stage"] = f"Soaking bed ({int(rem_s // 60)}:{int(rem_s % 60):02d} left){aux_txt}"
+            if rem_s <= 0.0:
+                self._launch_bed_mesh_probe_phase(m, note="Heat soak complete. Starting bed mesh…")
+
+        elif phase == "soak_test":
+            bs = self.raw_status.get("vo_bed_soak")
+            if isinstance(bs, dict):
+                bstate = str(bs.get("state") or "")
+                bstep = str(bs.get("step") or "")
+                bmeshes = bs.get("meshes")
+                mcnt = len(bmeshes) if isinstance(bmeshes, list) else (int(bmeshes) if isinstance(bmeshes, int) else 0)
+                if bstate == "running":
+                    m["soak_seen_running"] = True
+                    m["pct"] = min(62, max(8, 8 + mcnt * 7))
+                    step_txt = bstep.replace("_", " ").capitalize() if bstep else "Monitoring bed drift"
+                    m["stage"] = f"Movement test: {step_txt}" + (f" (mesh {mcnt})" if mcnt > 0 else "")
+                elif m.get("soak_seen_running") and bstate == "finished":
+                    ms = bs.get("milestones") or {}
+                    set_s = ms.get("settled") if isinstance(ms, dict) else None
+                    if isinstance(set_s, (int, float)):
+                        m["soak_settled_min"] = round(float(set_s) / 60.0, 1)
+                    sm = m.get("soak_settled_min")
+                    suffix = f" after {sm} min" if sm else ""
+                    self._launch_bed_mesh_probe_phase(
+                        m, note=f"Bed stopped moving{suffix}. Starting full mesh…",
+                    )
+                elif m.get("soak_seen_running") and bstate in ("stopped", "failed"):
+                    m["state"] = "error"
+                    m["finished_at"] = now
+                    m["error"] = str(bs.get("reason") or f"Bed soak test {bstate}.")
+                    self.dirty = True
+
+    def _abort_calib_workflow(self) -> None:
+        m = self.calib_modal
+        if not m:
+            return
+        if m.get("kind") == "bed_mesh" and m.get("state") == "running":
+            phase = m.get("phase")
+            if phase == "soak_test":
+                self._gcode("VO_BED_SOAK_STOP")
+            if m.get("heated"):
+                lines = ["SET_HEATER_TEMPERATURE HEATER=heater_bed TARGET=0"]
+                if int(m.get("target_chamber") or 0) > 0:
+                    lines.append(f"SET_HEATER_TEMPERATURE HEATER={self._chamber_heater_name()} TARGET=0")
+                if int(m.get("aux_fan") or 0) > 0:
+                    lines.append("SET_FAN_SPEED FAN=auxiliary_cooling_fan SPEED=0")
+                self._gcode("\n".join(lines))
+            self._set_toast("Bed mesh heat soak cancelled")
+        self.calib_modal = None
+
+    def _make_calib_modal(
+        self,
+        kind: str,
+        title: str,
+        *,
+        est_sec: float = 60.0,
+        can_save: bool = False,
+        extra: dict | None = None,
+    ) -> dict:
+        now = time.monotonic()
+        modal = {
+            "kind": kind,
+            "title": title,
+            "state": "running",  # running | done | error
+            "phase": "running",
+            "phase_started_at": now,
+            "active_req_id": None,
+            "started_at": now,
+            "finished_at": 0.0,
+            "est_sec": est_sec,
+            "can_save": can_save,
+            "pct": 4,
+            "stage": "Homing & preparing…",
+            "last_line": "",
+            "results": [],
+            "error": "",
+            "probed": 0,
+            "probe_z": [],
+            "sweep_idx": 0,
+            "max_freq": 0.0,
+            "shaper_x": "",
+            "shaper_y": "",
+            "max_accel": "",
+            "screws": [],
+            "probe_summary": None,
+            "save_prompt": False,
+        }
+        if extra:
+            modal.update(extra)
+        return modal
+
+    def _start_calib(
+        self,
+        kind: str,
+        title: str,
+        script: str,
+        *,
+        est_sec: float = 60.0,
+        can_save: bool = False,
+        extra: dict | None = None,
+    ) -> None:
+        now = time.monotonic()
+        modal = self._make_calib_modal(kind, title, est_sec=est_sec, can_save=can_save, extra=extra)
+        self.calib_modal = modal
+        self._calib_last_tick = now
+        self.dirty = True
+        req_id = self.client.call("printer.gcode.script", {"script": script})
+        modal["active_req_id"] = req_id if isinstance(req_id, int) else None
+
+    def _on_calib_gcode_line(self, raw: str) -> None:
+        m = self.calib_modal
+        if not m or m.get("state") != "running":
+            return
+        for raw_line in raw.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            if line.startswith("//"):
+                line = line[2:].strip()
+            if line.startswith("!!"):
+                m["error"] = line[2:].strip()
+                m["state"] = "error"
+                m["finished_at"] = time.monotonic()
+                self.dirty = True
+                return
+            m["last_line"] = line
+            kind = m["kind"]
+            low = line.lower()
+
+            if "save_config" in low:
+                m["save_prompt"] = True
+
+            if kind == "shaper":
+                fm = re.search(r"testing frequency\s+(\d+(?:\.\d+)?)\s*hz", low)
+                if fm:
+                    freq = float(fm.group(1))
+                    if m.get("axis") == "all" and m["sweep_idx"] == 0 and m["max_freq"] > 60.0 and freq < 25.0:
+                        m["sweep_idx"] = 1
+                    m["max_freq"] = max(m["max_freq"], freq)
+                    frac = max(0.0, min(1.0, (freq - 5.0) / 128.0))
+                    if m.get("axis") == "all":
+                        m["pct"] = min(96, round(6 + (m["sweep_idx"] * 0.5 + frac * 0.45) * 90))
+                        ax_lbl = "X" if m["sweep_idx"] == 0 else "Y"
+                        m["stage"] = f"Sweeping {ax_lbl} axis: {freq:.0f} Hz"
+                    else:
+                        m["pct"] = min(96, round(8 + frac * 86))
+                        m["stage"] = f"Sweeping {str(m.get('axis', '')).upper()} axis: {freq:.0f} Hz"
+                elif "calculating the best input shaper" in low or "wait for calculations" in low:
+                    m["stage"] = "Calculating optimal shaper parameters…"
+                    m["pct"] = max(m["pct"], 48 if (m.get("axis") == "all" and m["sweep_idx"] == 0) else 94)
+
+                rx = re.search(r"recommended\s+shaper_type_x\s*=\s*(\w+),\s*shaper_freq_x\s*=\s*([\d.]+)\s*hz", low)
+                if rx:
+                    m["shaper_x"] = f"{rx.group(1).upper()} @ {rx.group(2)} Hz"
+                ry = re.search(r"recommended\s+shaper_type_y\s*=\s*(\w+),\s*shaper_freq_y\s*=\s*([\d.]+)\s*hz", low)
+                if ry:
+                    m["shaper_y"] = f"{ry.group(1).upper()} @ {ry.group(2)} Hz"
+                rs = re.search(r"recommended shaper is\s+(\w+)\s*@\s*([\d.]+)\s*hz", low)
+                if rs:
+                    val = f"{rs.group(1).upper()} @ {rs.group(2)} Hz"
+                    if m.get("axis") == "y" or (m["shaper_x"] and not m["shaper_y"]):
+                        m["shaper_y"] = val
+                    elif not m["shaper_x"]:
+                        m["shaper_x"] = val
+                ma = re.search(r"max_accel\s*<=\s*(\d+)", low)
+                if ma:
+                    m["max_accel"] = f"{ma.group(1)} mm/s²"
+
+            elif kind == "bed_mesh":
+                if m.get("phase") == "soak_test":
+                    if "bed soak test finished" in low:
+                        self._launch_bed_mesh_probe_phase(m, note="Bed settled — starting full bed mesh…")
+                elif m.get("phase", "meshing") in ("running", "meshing"):
+                    pm = re.search(r"probe at\s+([\d.-]+),([\d.-]+)\s+is\s+z=([\d.-]+)", low)
+                    if pm:
+                        m["probed"] += 1
+                        m["probe_z"].append(float(pm.group(3)))
+                        exp = max(1, int(m.get("expected_pts") or 49))
+                        base_pct = 65 if m.get("heated") else 8
+                        span = 97 - base_pct
+                        m["pct"] = min(97, round(base_pct + min(1.0, m["probed"] / exp) * span))
+                        m["stage"] = f"Probing point {m['probed']} of ~{exp} (z={float(pm.group(3)):+.3f} mm)"
+                    elif "mesh bed leveling complete" in low:
+                        m["pct"] = 98
+                        m["stage"] = "Finalizing bed mesh…"
+
+            elif kind == "probe_acc":
+                sm = re.search(r"samples=(\d+)", low)
+                if sm:
+                    m["total_samples"] = max(1, int(sm.group(1)))
+                pm = re.search(r"probe at\s+[\d.-]+,[\d.-]+\s+is\s+z=([\d.-]+)", low)
+                if pm:
+                    m["probed"] += 1
+                    m["probe_z"].append(float(pm.group(1)))
+                    tot = max(1, int(m.get("total_samples") or 10))
+                    m["pct"] = min(96, round(10 + min(1.0, m["probed"] / tot) * 86))
+                    m["stage"] = f"Sample {m['probed']} of {tot}: z={float(pm.group(1)):+.4f} mm"
+                am = re.search(
+                    r"maximum\s+([\d.-]+),\s*minimum\s+([\d.-]+),\s*range\s+([\d.-]+),\s*average\s+([\d.-]+),.*standard deviation\s+([\d.-]+)",
+                    low,
+                )
+                if am:
+                    m["probe_summary"] = {
+                        "max": float(am.group(1)),
+                        "min": float(am.group(2)),
+                        "range": float(am.group(3)),
+                        "avg": float(am.group(4)),
+                        "std": float(am.group(5)),
+                    }
+                    m["pct"] = 98
+                    m["stage"] = "Probe accuracy complete"
+
+            elif kind == "screws":
+                pm = re.search(r"probe at\s+([\d.-]+),([\d.-]+)\s+is\s+z=([\d.-]+)", low)
+                if pm:
+                    m["probed"] += 1
+                    m["pct"] = min(95, round(12 + min(1.0, m["probed"] / 4.0) * 80))
+                    m["stage"] = f"Probing bed corner {min(4, m['probed'])} of 4…"
+                if "screw" in low and ("(base)" in low or "adjust" in low):
+                    parts = [pt.strip() for pt in line.split(":")]
+                    sname = parts[0].replace("screw", "").strip().title()
+                    if "(base)" in low:
+                        m["screws"].append(f"{sname}: reference (base)")
+                    else:
+                        adj = next((pt for pt in parts[1:] if "adjust" in pt.lower() or "cw" in pt.lower()), parts[-1])
+                        m["screws"].append(f"{sname}: {adj.replace('adjust', '').strip()}")
+
+            elif kind == "home":
+                if "homing" in low:
+                    m["stage"] = line
+                    m["pct"] = max(m["pct"], 50)
+
+        self.dirty = True
+
+    def _on_calib_gcode_done(self, ok: bool, info: dict) -> None:
+        m = self.calib_modal
+        if not m or m.get("state") != "running":
+            return
+        if m.get("kind") == "bed_mesh" and m.get("phase") in ("heating", "soaking", "soak_test"):
+            if ok:
+                return
+        want_id = m.get("active_req_id")
+        got_id = info.get("req_id") if isinstance(info, dict) else None
+        if want_id is not None and got_id is not None and got_id != want_id:
+            return
+        m["finished_at"] = time.monotonic()
+        if not ok:
+            m["state"] = "error"
+            m["error"] = str(info.get("message") or "Calibration command failed.")
+            self.dirty = True
+            return
+
+        m["state"] = "done"
+        m["pct"] = 100
+        kind = m["kind"]
+        st = self.state
+        res: list[tuple[str, tuple[int, int, int]]] = []
+
+        if kind == "shaper":
+            ms = self.raw_status.get("vo_macro_status", {})
+            sh = ms.get("input_shaper") if isinstance(ms, dict) else None
+            sx = m["shaper_x"] or (
+                f"{str(sh.get('shaper_type_x')).upper()} @ {sh.get('shaper_freq_x')} Hz"
+                if isinstance(sh, dict) and sh.get("shaper_type_x") else ""
+            )
+            sy = m["shaper_y"] or (
+                f"{str(sh.get('shaper_type_y')).upper()} @ {sh.get('shaper_freq_y')} Hz"
+                if isinstance(sh, dict) and sh.get("shaper_type_y") else ""
+            )
+            if sx:
+                res.append((f"X shaper: {sx}", GREEN))
+            if sy:
+                res.append((f"Y shaper: {sy}", GREEN))
+            if m["max_accel"]:
+                res.append((f"Suggested max accel: <= {m['max_accel']}", INK))
+            if not res:
+                res.append(("Resonance calibration finished cleanly.", GREEN))
+            res.append(("Tap Save config to write the new shaper to printer.cfg.", AMBER))
+
+        elif kind == "bed_mesh":
+            if m.get("soak_settled_min") is not None:
+                res.append((f"Bed stopped moving after {m['soak_settled_min']} min soak", GREEN))
+            elif m.get("heated"):
+                tb = int(m.get("target_bed") or 0)
+                tc = int(m.get("target_chamber") or 0)
+                res.append((f"Calibrated hot: Bed {tb} °C" + (f" · Chamber {tc} °C" if tc > 0 else ""), INK))
+            zs = m["probe_z"]
+            if zs:
+                rng = max(zs) - min(zs)
+                res.append((f"Probed {len(zs)} points · Z range: {rng:.3f} mm", GREEN if rng <= 0.25 else AMBER))
+                res.append((f"Min Z: {min(zs):+.3f} mm  ·  Max Z: {max(zs):+.3f} mm", INK))
+            elif st.active_bed_mesh and st.active_bed_mesh in st.bed_meshes:
+                rng, cols, rows = st.bed_meshes[st.active_bed_mesh]
+                res.append((f"Mesh '{st.active_bed_mesh}' ({cols}×{rows}) · {rng:.3f} mm range", GREEN))
+            else:
+                res.append(("Bed mesh calibration completed.", GREEN))
+            res.append(("Tap Save config to store this mesh across reboots.", AMBER))
+
+        elif kind == "probe_acc":
+            ps = m.get("probe_summary")
+            if ps:
+                healthy = ps["range"] <= 0.025
+                res.append((f"Range: {ps['range']:.4f} mm  ·  Std dev: {ps['std']:.4f} mm", GREEN if healthy else AMBER))
+                res.append((f"Avg: {ps['avg']:+.4f} mm  (Min {ps['min']:+.4f} .. Max {ps['max']:+.4f})", INK))
+                res.append(("Load cell repeatability looks healthy." if healthy else "Range is high — clean nozzle and check mount.", GREEN if healthy else AMBER))
+            elif m["probe_z"]:
+                zs = m["probe_z"]
+                rng = max(zs) - min(zs)
+                res.append((f"Samples: {len(zs)}  ·  Range: {rng:.4f} mm", GREEN if rng <= 0.025 else AMBER))
+            else:
+                res.append(("Probe accuracy test completed.", GREEN))
+
+        elif kind == "screws":
+            if m["screws"]:
+                for sline in m["screws"][:4]:
+                    res.append((sline, INK))
+            else:
+                res.append(("Bed screws tilt calculation completed.", GREEN))
+                res.append(("Check Klipper console for turn details.", INK_2))
+
+        elif kind == "home":
+            homed = st.homed_axes.upper() if st.homed_axes else "XYZ"
+            res.append((f"All axes homed ({homed}).", GREEN))
+            res.append((f"Position: X {st.pos[0]:.1f}  Y {st.pos[1]:.1f}  Z {st.pos[2]:.2f} mm", INK_2))
+
+        m["results"] = res
+        m["stage"] = "Finished"
+        self.dirty = True
+
+    def _draw_calib_modal(self, c: Canvas) -> None:
+        m = self.calib_modal
+        if not m:
+            return
+        # Block clicks on underlying screen while popup is open
+        self.buttons.clear()
+
+        mx, my, mw, mh = 110, 62, 580, 356
+        state = m["state"]
+        bdr = AMBER if state == "running" else (GREEN if state == "done" else CRIMSON)
+        # Subtle shadow border + modal card
+        c.round_rect(mx - 4, my - 4, mw + 8, mh + 8, 18, BG, LINE)
+        c.round_rect(mx, my, mw, mh, 16, SURFACE, bdr)
+
+        tf = c.font("title")
+        bf = c.font("body_semibold")
+        sf = c.font("body")
+        sm = c.font("small")
+
+        # Title + status badge
+        c.text(mx + 22, _baseline(my + 16, 30, bf), m["title"], bf, INK, SURFACE, clip=mx + mw - 125)
+        badge_txt = "Running" if state == "running" else ("Done" if state == "done" else "Error")
+        badge_bg = AMBER_TINT if state == "running" else (mix(GREEN, SURFACE, 0.20) if state == "done" else CRIMSON_TINT)
+        badge_fg = AMBER if state == "running" else (GREEN if state == "done" else CRIMSON)
+        bw = max(78, sm.measure(badge_txt) + 26)
+        c.round_rect(mx + mw - 20 - bw, my + 16, bw, 30, 15, badge_bg, badge_fg)
+        c.text(mx + mw - 20 - bw + (bw - sm.measure(badge_txt)) / 2.0, _baseline(my + 16, 30, sm),
+               badge_txt, sm, badge_fg, badge_bg)
+        c.fill(mx + 20, my + 58, mw - 40, 1, LINE)
+
+        elapsed = max(0.0, (m["finished_at"] or time.monotonic()) - m["started_at"])
+        el_str = f"{int(elapsed // 60)}:{int(elapsed % 60):02d}"
+
+        if state == "running":
+            pct = max(2, min(99, int(m["pct"])))
+            est = float(m.get("est_sec") or 60.0)
+            if pct >= 15 and elapsed >= 8.0:
+                rem = max(1.0, elapsed * (100.0 - pct) / float(pct))
+            else:
+                rem = max(0.0, est - elapsed)
+            rem_str = f"~{int(rem // 60)}:{int(rem % 60):02d} left" if rem >= 1.0 else "Finishing…"
+
+            c.text(mx + 22, _baseline(my + 74, 26, bf), m["stage"], bf, INK, SURFACE, clip=mx + mw - 22)
+
+            # Progress bar
+            bx, by, bar_w, bar_h = mx + 22, my + 114, mw - 44, 18
+            c.round_rect(bx, by, bar_w, bar_h, 9, SURFACE_2, LINE)
+            fill_w = max(18, round(bar_w * pct / 100.0))
+            c.round_rect(bx, by, fill_w, bar_h, 9, AMBER)
+
+            c.text(mx + 22, _baseline(my + 142, 24, bf), f"{pct}%", bf, AMBER, SURFACE)
+            time_txt = f"Elapsed {el_str}  ·  {rem_str}"
+            c.text(mx + mw - 22 - sm.measure(time_txt), _baseline(my + 142, 24, sm), time_txt, sm, INK_2, SURFACE)
+
+            # Latest Klipper console line
+            c.round_rect(mx + 22, my + 182, mw - 44, 72, 12, BG, LINE)
+            c.text(mx + 34, _baseline(my + 190, 20, sm), "KLIPPER STATUS", sm, INK_3, BG)
+            last_l = m.get("last_line") or "Waiting for Klipper response…"
+            c.text(mx + 34, _baseline(my + 216, 24, sm), _truncate(sm, last_l, mw - 68), sm, INK_2, BG)
+
+            phase = m.get("phase")
+            if m.get("kind") == "bed_mesh" and phase in ("heating", "soaking", "soak_test"):
+                self._draw_button(c, "calib_modal:stop", mx + 22, my + mh - 58, 130, 42,
+                                  "Stop", icon="stop", kind="danger", font_name="chip")
+                if phase == "soaking":
+                    self._draw_button(c, "calib_modal:skip_soak", mx + 164, my + mh - 58, 176, 42,
+                                      "Skip soak & mesh", kind="primary", font_name="chip")
+                self._draw_button(c, "calib_modal:ok", mx + mw - 126, my + mh - 58, 104, 42, "Hide", font_name="chip")
+            else:
+                c.text(mx + 22, _baseline(my + mh - 56, 40, sm),
+                       "Stay clear of moving axes until finished.", sm, INK_3, SURFACE)
+                self._draw_button(c, "calib_modal:ok", mx + mw - 136, my + mh - 58, 114, 42, "Hide", font_name="chip")
+
+        elif state == "done":
+            c.text(mx + 22, _baseline(my + 70, 26, bf), f"Job finished in {el_str}", bf, GREEN, SURFACE)
+            # Findings card
+            c.round_rect(mx + 22, my + 106, mw - 44, 168, 12, BG, LINE)
+            results = m.get("results") or [("Completed.", GREEN)]
+            for idx, (rtext, rcol) in enumerate(results[:5]):
+                ry = my + 116 + idx * 30
+                c.text(mx + 36, _baseline(ry, 26, sm), _truncate(sm, rtext, mw - 72), sm, rcol, BG)
+
+            if m.get("can_save"):
+                self._draw_button(c, "calib_modal:save", mx + 22, my + mh - 64, 210, 48,
+                                  "Save config", icon="check", kind="primary")
+                self._draw_button(c, "calib_modal:ok", mx + mw - 180, my + mh - 64, 158, 48, "Okay")
+            else:
+                self._draw_button(c, "calib_modal:ok", mx + mw - 190, my + mh - 64, 168, 48, "Okay", kind="primary")
+
+        else:
+            c.text(mx + 22, _baseline(my + 70, 26, bf), "Calibration stopped with an error", bf, CRIMSON, SURFACE)
+            c.round_rect(mx + 22, my + 108, mw - 44, 160, 12, BG, CRIMSON)
+            err = m.get("error") or "Unknown Klipper error."
+            c.text(mx + 36, _baseline(my + 124, 26, sf), _truncate(sf, err, mw - 72), sf, INK, BG)
+            self._draw_button(c, "calib_modal:ok", mx + mw - 190, my + mh - 64, 168, 48, "Okay", kind="primary")
+
+    def _draw_mesh_setup_modal(self, c: Canvas) -> None:
+        cfg = self.mesh_setup_modal
+        if not cfg:
+            return
+        self.buttons.clear()
+
+        mx, my, mw, mh = 96, 36, 608, 408
+        c.round_rect(mx - 4, my - 4, mw + 8, mh + 8, 18, BG, LINE)
+        c.round_rect(mx, my, mw, mh, 16, SURFACE, AMBER)
+
+        bf = c.font("body_semibold")
+        sm = c.font("small")
+        dim_f = c.font("button_note")
+
+        bed = int(cfg["bed"])
+        chamber = int(cfg["chamber"])
+        aux_fan = int(cfg.get("aux_fan") or 0)
+        mode = str(cfg["mode"])
+        soak_min = int(cfg["soak_min"])
+        match = cfg.get("match")
+
+        c.text(mx + 20, _baseline(my + 12, 28, bf), "Calibrate bed mesh", bf, INK, SURFACE)
+        c.text(mx + mw - 20 - sm.measure("Choose temperature & heat soak"),
+               _baseline(my + 12, 28, sm), "Choose temperature & heat soak", sm, INK_2, SURFACE)
+        c.fill(mx + 18, my + 48, mw - 36, 1, LINE)
+
+        # Row 1: Presets
+        py = my + 58
+        presets = (
+            ("Cold", 0, 0),
+            ("PLA 60/0", 60, 0),
+            ("PETG 80/0", 80, 0),
+            ("ABS 100/50", 100, 50),
+            ("ASA 100/60", 100, 60),
+        )
+        pw = (mw - 40 - 32) / 5.0
+        for i, (lbl, pb, pc) in enumerate(presets):
+            px = round(mx + 20 + i * (pw + 8))
+            sel = (bed == pb and chamber == pc)
+            self._draw_button(c, f"mesh_setup:preset:{pb}:{pc}", px, py, round(pw), 36,
+                              lbl, kind="primary" if sel else "default", font_name="button_note")
+
+        # Row 2: Bed, Chamber & Aux Fan steppers (3 columns)
+        ty = my + 106
+        col_w = 182
+        col_gap = 11
+        controls = (
+            ("BED", f"{bed} °C" if bed > 0 else "Cold", bed > 0, "mesh_setup:bed:-5", "mesh_setup:bed:5"),
+            ("CHAMBER", f"{chamber} °C" if chamber > 0 else "Off", chamber > 0, "mesh_setup:chamber:-5", "mesh_setup:chamber:5"),
+            ("AUX FAN", f"{aux_fan}%" if aux_fan > 0 else "Off", aux_fan > 0, "mesh_setup:aux:-25", "mesh_setup:aux:25"),
+        )
+        for i, (lbl, val_s, active, dec_id, inc_id) in enumerate(controls):
+            bx = mx + 20 + i * (col_w + col_gap)
+            c.round_rect(bx, ty, col_w, 54, 12, BG, LINE)
+            c.text(bx + 10, _baseline(ty + 5, 18, dim_f), lbl, dim_f, INK_3, BG)
+            c.text(bx + 10, _baseline(ty + 25, 24, bf), val_s, bf, AMBER if active else INK, BG, clip=bx + col_w - 84)
+            self._draw_button(c, dec_id, bx + col_w - 82, ty + 9, 36, 36, "-", font_name="body_semibold")
+            self._draw_button(c, inc_id, bx + col_w - 42, ty + 9, 36, 36, "+", font_name="body_semibold")
+
+        # Row 3: Soak mode selector
+        sy = my + 174
+        c.text(mx + 20, _baseline(sy, 18, dim_f), "HEAT SOAK BEFORE PROBING", dim_f, INK_3, SURFACE)
+        modes = (
+            ("none", "No soak", "Mesh right away"),
+            ("timed", f"Timed ({soak_min} min)", "Wait then mesh"),
+            ("movement", "Movement test", "VO_BED_SOAK first"),
+        )
+        mbw = (mw - 40 - 16) / 3.0
+        for i, (mkey, mtitle, msub) in enumerate(modes):
+            bx = round(mx + 20 + i * (mbw + 8))
+            by = sy + 22
+            disabled = (bed <= 0 and mkey != "none")
+            sel = (mode == mkey)
+            bg = AMBER_TINT if sel else BG
+            bdr = AMBER if sel else LINE
+            c.round_rect(bx, by, round(mbw), 62, 12, bg, bdr)
+            c.text(bx + 12, _baseline(by + 10, 22, bf), mtitle, bf, INK_3 if disabled else (AMBER if sel else INK), bg)
+            c.text(bx + 12, _baseline(by + 34, 20, dim_f), msub, dim_f, INK_3 if disabled else INK_2, bg)
+            self._btn(f"mesh_setup:mode:{mkey}", bx, by, round(mbw), 62)
+
+        # Row 4: Saved soak hint + Timed minutes adjuster
+        hy = my + 270
+        c.round_rect(mx + 20, hy, mw - 40, 58, 12, BG, LINE)
+        if bed <= 0:
+            c.text(mx + 32, _baseline(hy, 58, sm),
+                   "Cold mesh: homes and probes immediately without heating.", sm, INK_2, BG)
+        elif mode == "timed":
+            if match is not None:
+                sm_val = match.get("settled_min") or match.get("ready_min")
+                hint = f"Past {match['bed']}/{match['chamber']}°C soak settled in {sm_val} min (suggested {int(math.ceil(float(sm_val))) + 2} min)"
+                c.text(mx + 32, _baseline(hy + 6, 22, sm), _truncate(sm, hint, mw - 180), sm, GREEN, BG)
+            else:
+                c.text(mx + 32, _baseline(hy + 6, 22, sm),
+                       "No saved soak run for these temps (adjust timer or use Movement test)", sm, INK_2, BG, clip=mx + mw - 148)
+            aux_note = f" · Aux {aux_fan}% (off for probe)" if aux_fan > 0 else ""
+            c.text(mx + 32, _baseline(hy + 30, 22, dim_f),
+                   f"Soak {soak_min} min at {bed}°/{chamber}°C{aux_note}", dim_f, INK_3, BG, clip=mx + mw - 142)
+            self._draw_button(c, "mesh_setup:soak_min:-2", mx + mw - 134, hy + 11, 48, 36, "-2m", font_name="button_note")
+            self._draw_button(c, "mesh_setup:soak_min:2", mx + mw - 80, hy + 11, 48, 36, "+2m", font_name="button_note")
+        elif mode == "movement":
+            c.text(mx + 32, _baseline(hy + 8, 22, sm),
+                   "Runs Valve Oil VO_BED_SOAK until the bed stops moving (KEEP_HEATING=1),", sm, INK, BG)
+            c.text(mx + 32, _baseline(hy + 30, 22, sm),
+                   "then automatically runs a full BED_MESH_CALIBRATE while still hot.", sm, INK_2, BG)
+        else:
+            c.text(mx + 32, _baseline(hy, 58, sm),
+                   f"Heats to {bed}°/{chamber}°C and starts probing as soon as targets are reached.", sm, INK_2, BG)
+
+        # Bottom action buttons
+        self._draw_button(c, "mesh_setup:close", mx + 20, my + mh - 62, 148, 46, "Cancel")
+        start_lbl = (
+            "Start cold mesh" if bed <= 0
+            else ("Start soak test + mesh" if mode == "movement"
+                  else (f"Soak {soak_min}m + mesh" if mode == "timed" else "Heat + calibrate mesh"))
+        )
+        self._draw_button(c, "mesh_setup:start", mx + mw - 270, my + mh - 62, 250, 46,
+                          start_lbl, icon="play", kind="primary")
 
     def _draw_settings_about(self, c: Canvas) -> None:
         self._draw_topbar(c, "About & stats", back=True)
