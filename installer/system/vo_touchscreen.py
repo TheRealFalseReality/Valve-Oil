@@ -761,7 +761,7 @@ SLEEP_LOGO_COLORS = (
     (0xF0, 0x8A, 0x97),  # rose
 )
 SLEEP_DIM_PCT = 12
-SLEEP_FRAME_SECONDS = 0.08
+SLEEP_FRAME_SECONDS = 0.25
 PREFS_PATH = Path.home() / ".vo_touchscreen_prefs.json"
 
 
@@ -1395,8 +1395,8 @@ class TouchscreenApp:
         self._sleep_last_step: float = 0.0
         self.sleep_x: float = 150.0
         self.sleep_y: float = 70.0
-        self.sleep_dx: float = 3.0
-        self.sleep_dy: float = 2.3
+        self.sleep_dx: float = 6.0
+        self.sleep_dy: float = 4.6
         self.sleep_color_idx: int = 0
         self.control_tab = "move"          # move, heat, fans
         self.files_source = "printer"      # printer, usb
@@ -5885,7 +5885,7 @@ def run_framebuffer(app: TouchscreenApp, device: str) -> None:
         app.render_now(panel)
         last_min = time.strftime("%H:%M")
         while running:
-            timeout = 0.05 if app.pressed_button in ("cancel", "file_delete") else (0.075 if app.asleep else 0.20)
+            timeout = 0.05 if app.pressed_button in ("cancel", "file_delete") else (0.25 if app.asleep else 0.20)
             if touch is not None:
                 ready, _, _ = select.select([touch.fd], [], [], timeout)
                 if ready:

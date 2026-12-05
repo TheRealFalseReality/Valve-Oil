@@ -18,7 +18,7 @@ RestartSec=3
 # Off Klipper's CPUs (1 2) and behind print-critical services.
 Nice=10
 CPUAffinity=0 3
-CPUQuota=50%
+CPUQuota=90%
 MemoryMax=128M
 
 [Install]
