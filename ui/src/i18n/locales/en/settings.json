@@ -192,6 +192,7 @@
     "title": "Temperature presets",
     "nozzle": "Nozzle",
     "bed": "Bed",
+    "aux_fan": "Auxiliary fan",
     "box_heater": "Box {{n}} heater",
     "add": "Add preset",
     "edit": "Edit preset",
@@ -208,6 +209,7 @@
     "targets": "Tick each target this preset sets",
     "not_on_printer": "Not on this printer",
     "target_named": "{{name}} target",
+    "speed_named": "{{name}} speed",
     "gcode": "G-code, sent after the targets (optional)"
   },
   "timelapse": {

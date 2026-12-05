@@ -18,7 +18,7 @@ The screens are along the left, or along the bottom on a phone with the rest und
 - **Tune** shows and calibrates the bed mesh, runs the [bed soak test](tools.md#bed-soak-test), and has the printer's calibrations. The mesh's corners are named as you face the printer, and X0 Y0 is the front left on every supported printer.
 - **History**, **Queue**, and **Timelapse** are past prints, Moonraker's job queue, and timelapse videos.
 - **System** shows the printer's load, each board's firmware, services (including `qidi-client`, QIDI's touchscreen app), logs, the [Printer screen](fluidd.md#printer-screen), and [Diagnostics](#diagnostics).
-- **Settings** has the language, theme, [Printer settings](#printer-settings), cameras, presets, [Add-ons](addons.md), and **Klipper**, which chooses [QIDI's Klipper or Valve Oil's](klipper.md).
+- **Settings** has the language, theme, [Printer settings](#printer-settings), cameras, temperature presets, which can also set the auxiliary fan's speed, [Add-ons](addons.md), and **Klipper**, which chooses [QIDI's Klipper or Valve Oil's](klipper.md).
 - **Updates** is covered [below](#updates).
 
 When Klipper stops, every screen stays as it was, and a strip across the top gives Klipper's error with **Firmware restart** and **Restart Klipper**.
