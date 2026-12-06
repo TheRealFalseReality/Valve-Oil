@@ -283,6 +283,30 @@ class StatusServiceTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, net, True)
         return net
 
+    def test_a_link_with_only_a_self_assigned_address_is_not_connected(self) -> None:
+        # The Smart 5's Ethernet reports a link with only 169.254.x.x, the address it gives itself when no network
+        # answers; it isn't on a network.
+        net = self._wifi_root()
+        (net / "eth0" / "operstate").write_text("up\n")
+        addresses = {"wlan0": "192.168.1.146", "eth0": "169.254.242.144"}
+        with mock.patch.object(self.server, "interface_address", side_effect=addresses.get):
+            body = self.request("/api/wifi", method="GET")[1]
+        self.assertEqual(body["wifi"], {"present": True, "up": True, "address": "192.168.1.146"})
+        self.assertEqual(body["ethernet"], {"present": True, "up": False, "address": None})
+
+    def test_a_printer_without_a_reachable_ethernet_port_reports_none(self) -> None:
+        # The Smart 5's board has an Ethernet port inside the case; the last check recorded package.yaml's
+        # ethernet_port, so Ethernet isn't reported even with the interface up.
+        net = self._wifi_root()
+        (net / "eth0" / "operstate").write_text("up\n")
+        status_file.record_check(self.paths, enrolled=False, installed_release=None, pending=(),
+                                 printer=status_file.PrinterInfo(id="smart5", ethernet_port=False))
+        self.addCleanup(self.server.STATUS_FILE.unlink, True)
+        with mock.patch.object(self.server, "interface_address", return_value="192.168.1.20"):
+            body = self.request("/api/wifi", method="GET")[1]
+        self.assertEqual(body["ethernet"], {"present": False, "up": False, "address": None})
+        self.assertEqual(body["wifi"]["address"], "192.168.1.20")
+
     def test_wifi_networks_are_listed_as_root_without_a_password_in_any_answer(self) -> None:
         # Listing runs the bundle's scan as root, through sudo with the printer's default password on its input; the
         # password never reaches an answer, and what the scan prints is checked before it's passed on.

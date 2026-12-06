@@ -151,6 +151,8 @@ printers:
   # keys carry the printer id. The firmware manifest's SOC file name tells the two apart.
   - id: smart5
     display_name: QIDI Smart 5
+    # Its board's Ethernet port is inside the case, with no socket on the outside.
+    ethernet_port: false
     soc_file_prefix: S5_SOC_
     firmware_key_prefix: "smart5-"
     stock_snapshots: stock/qidi-smart5-defaults/firmwares

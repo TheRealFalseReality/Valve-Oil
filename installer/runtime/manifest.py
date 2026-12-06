@@ -356,6 +356,7 @@ def _parse_printers(raw: dict[str, Any]) -> tuple[PrinterSpec, ...]:
             restore_sets=_parse_restore_sets(item, printer_id, soc_file_prefix, firmware, key_prefix,
                                              target_firmware),
             support=support,
+            ethernet_port=_require_bool(item, "ethernet_port") if "ethernet_port" in item else True,
         )
         ids.add(printer.id)
         prefixes.add(printer.soc_file_prefix)

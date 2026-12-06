@@ -41,7 +41,7 @@ With several printers open in one browser, **Settings → General** sets each on
 
 ## Network
 
-**Settings → Network** shows whether the printer is on Wi-Fi or Ethernet, with its address on each, and lists the Wi-Fi networks it can reach, strongest first, with the one it's on marked **Connected**. It looks again each time the section opens, and **Scan** looks again. The list comes from the printer's own Wi-Fi, as the touchscreen's Wi-Fi page does.
+**Settings → Network** shows whether the printer is on Wi-Fi or Ethernet, with its address on each, and lists the Wi-Fi networks it can reach, strongest first, with the one it's on marked **Connected**. It looks again each time the section opens, and **Scan** looks again. The list comes from the printer's own Wi-Fi, as the touchscreen's Wi-Fi page does. The Smart 5 shows no Ethernet, since its board's Ethernet port is inside the case.
 
 - It doesn't scan while a print is running or paused.
 - Scanning needs the printer's `sudo` password to be QIDI's own, `qiditech`, as [updates](install.md#automatic-updates) do. When it isn't, the scan says so.

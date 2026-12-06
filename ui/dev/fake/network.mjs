@@ -5,12 +5,13 @@
 //   wifi           on Wi-Fi, Ethernet unplugged; a scan finds a few networks, one named with a colon (the default)
 //   ethernet       on Ethernet with a Wi-Fi adapter not connected to any network
 //   no-adapter     on Ethernet, without a Wi-Fi adapter
+//   no-ethernet    on Wi-Fi, on a printer with no Ethernet port an operator can reach, like the Smart 5
 //   sudo-refused   on Wi-Fi; a scan fails because sudo doesn't take the printer's default password
 //   absent         an older Valve Oil without it (404)
 //
 // A scan runs for about 3 seconds, and is refused while the printer prints, as the service refuses it.
 
-const SCENARIOS = ['wifi', 'ethernet', 'no-adapter', 'sudo-refused', 'absent']
+const SCENARIOS = ['wifi', 'ethernet', 'no-adapter', 'no-ethernet', 'sudo-refused', 'absent']
 const SCAN_MS = 3000
 const NETWORKS = [
   { ssid: 'Workshop:2G', frequency: 2437, signal: -47, security: 'wpa' },
@@ -49,7 +50,7 @@ export function install(fake) {
     return {
       adapter: adapter(),
       wifi: adapter() ? { present: true, up: onWifi(), address: onWifi() ? '192.168.1.166' : null } : { present: false, up: false, address: null },
-      ethernet: { present: true, up: !onWifi(), address: onWifi() ? null : '192.168.1.167' },
+      ethernet: scenario === 'no-ethernet' ? { present: false, up: false, address: null } : { present: true, up: !onWifi(), address: onWifi() ? null : '192.168.1.167' },
       scan,
       scan_allowed: codes.length === 0,
       blocked_by: codes.map((code) => ({ code, message: BLOCKERS[code] })),
