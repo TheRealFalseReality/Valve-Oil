@@ -34,14 +34,16 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
 try:
-    from PIL import Image, ImageDraw
+    from PIL import Image, ImageChops, ImageDraw
 except ImportError:
     Image = None
+    ImageChops = None
     ImageDraw = None
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -234,9 +236,653 @@ class FastCanvas(Canvas):
 
 
 RAIL = (0x09, 0x0C, 0x11)
+ACCENT_FILL = AMBER
 AMBER_TINT = mix(AMBER, BG, 0.14)
 AMBER_TINT_RAIL = mix(AMBER, RAIL, 0.14)
 AMBER_BORDER = mix(AMBER, SURFACE, 0.55)
+
+_DEFAULT_AMBER = AMBER
+_DEFAULT_ACCENT_FILL = ACCENT_FILL
+_DEFAULT_AMBER_TINT = AMBER_TINT
+_DEFAULT_AMBER_TINT_RAIL = AMBER_TINT_RAIL
+_DEFAULT_AMBER_BORDER = AMBER_BORDER
+_DEFAULT_PRIMARY_INK = PRIMARY_INK
+
+_IDENTITY_DARK_BGS = (
+    (0x0B, 0x0F, 0x15),
+    (0x0D, 0x11, 0x17),
+    (0x16, 0x1C, 0x25),
+    (0x1D, 0x25, 0x30),
+    (0x25, 0x30, 0x40),
+)
+_IDENTITY_DARK_INK = (0x14, 0x10, 0x0A)
+_IDENTITY_WHITE = (0xFF, 0xFF, 0xFF)
+_IDENTITY_BLACK = (0x00, 0x00, 0x00)
+_IDENTITY_ICON_MAX_BYTES = 64 * 1024
+
+
+def _identity_norm_hex(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    v = value.strip().lower()
+    if re.fullmatch(r"#[0-9a-f]{6}", v):
+        return v
+    if re.fullmatch(r"#[0-9a-f]{3}", v):
+        return f"#{v[1]*2}{v[2]*2}{v[3]*2}"
+    return None
+
+
+def _rgb_to_hsl(rgb: tuple[float, float, float]) -> tuple[float, float, float]:
+    r, g, b = rgb[0] / 255.0, rgb[1] / 255.0, rgb[2] / 255.0
+    mx, mn = max(r, g, b), min(r, g, b)
+    l = (mx + mn) / 2.0
+    d = mx - mn
+    if d == 0.0:
+        return (0.0, 0.0, l)
+    s = d / (1.0 - abs(2.0 * l - 1.0))
+    if mx == r:
+        h = ((g - b) / d + 6.0) % 6.0
+    elif mx == g:
+        h = (b - r) / d + 2.0
+    else:
+        h = (r - g) / d + 4.0
+    return (h * 60.0, s, l)
+
+
+def _hsl_to_rgb(hsl: tuple[float, float, float]) -> tuple[int, int, int]:
+    h, s, l = hsl
+    c = (1.0 - abs(2.0 * l - 1.0)) * s
+    x = c * (1.0 - abs(((h / 60.0) % 2.0) - 1.0))
+    m = l - c / 2.0
+    if h < 60.0:
+        r, g, b = c, x, 0.0
+    elif h < 120.0:
+        r, g, b = x, c, 0.0
+    elif h < 180.0:
+        r, g, b = 0.0, c, x
+    elif h < 240.0:
+        r, g, b = 0.0, x, c
+    elif h < 300.0:
+        r, g, b = x, 0.0, c
+    else:
+        r, g, b = c, 0.0, x
+    return (
+        max(0, min(255, round((r + m) * 255.0))),
+        max(0, min(255, round((g + m) * 255.0))),
+        max(0, min(255, round((b + m) * 255.0))),
+    )
+
+
+def _rel_luminance(rgb: tuple[int, int, int]) -> float:
+    vals = []
+    for v in rgb:
+        s = v / 255.0
+        vals.append(s / 12.92 if s <= 0.04045 else ((s + 0.055) / 1.055) ** 2.4)
+    return 0.2126 * vals[0] + 0.7152 * vals[1] + 0.0722 * vals[2]
+
+
+def _wcag_contrast(a: tuple[int, int, int], b: tuple[int, int, int]) -> float:
+    la, lb = _rel_luminance(a), _rel_luminance(b)
+    hi, lo = (la, lb) if la >= lb else (lb, la)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def _identity_dark_palette(color_hex: str | None) -> tuple[tuple[int, int, int], tuple[int, int, int], tuple[int, int, int], tuple[int, int, int], tuple[int, int, int], tuple[int, int, int]]:
+    """Port of Valve Oil UI identity.ts accentVars(color, 'dark').
+    Returns (accent_fill, accent_ink, accent_tint, accent_tint_rail, accent_border, on_accent)."""
+    norm = _identity_norm_hex(color_hex)
+    if not norm:
+        return (
+            _DEFAULT_ACCENT_FILL,
+            _DEFAULT_AMBER,
+            _DEFAULT_AMBER_TINT,
+            _DEFAULT_AMBER_TINT_RAIL,
+            _DEFAULT_AMBER_BORDER,
+            _DEFAULT_PRIMARY_INK,
+        )
+    c = (int(norm[1:3], 16), int(norm[3:5], 16), int(norm[5:7], 16))
+    h, s, l = _rgb_to_hsl(c)
+    behind = list(_IDENTITY_DARK_BGS) + [mix(c, bg, 0.14) for bg in _IDENTITY_DARK_BGS]
+
+    def reads(t: float) -> bool:
+        cand = _hsl_to_rgb((h, s, l + (1.0 - l) * t))
+        return all(_wcag_contrast(cand, bg) >= 4.5 for bg in behind)
+
+    if reads(0.0):
+        hi = 0.0
+    else:
+        lo, hi = 0.0, 1.0
+        for _ in range(24):
+            mid = (lo + hi) * 0.5
+            if reads(mid):
+                hi = mid
+            else:
+                lo = mid
+    accent_ink = _hsl_to_rgb((h, s, l + (1.0 - l) * hi))
+    best_on = _IDENTITY_DARK_INK if _wcag_contrast(c, _IDENTITY_DARK_INK) >= _wcag_contrast(c, _IDENTITY_WHITE) else _IDENTITY_WHITE
+    on_accent = best_on if _wcag_contrast(c, best_on) >= 4.5 else _IDENTITY_BLACK
+    return (
+        c,
+        accent_ink,
+        mix(c, BG, 0.14),
+        mix(c, RAIL, 0.14),
+        mix(c, SURFACE, 0.55),
+        on_accent,
+    )
+
+
+def _apply_identity_palette(color_hex: str | None) -> None:
+    global AMBER, ACCENT_FILL, AMBER_TINT, AMBER_TINT_RAIL, AMBER_BORDER, PRIMARY_INK
+    ACCENT_FILL, AMBER, AMBER_TINT, AMBER_TINT_RAIL, AMBER_BORDER, PRIMARY_INK = _identity_dark_palette(color_hex)
+    for fn_name in ("_round_rect_corner_table", "_progress_ring_rgb", "_rail_mark_rgb"):
+        fn = globals().get(fn_name)
+        if fn is not None and hasattr(fn, "cache_clear"):
+            fn.cache_clear()
+
+
+def _read_local_package_version() -> str:
+    for candidate in (
+        REPO_ROOT / "installer" / "package.yaml",
+        Path("/home/qidi/valve-oil/installer/package.yaml"),
+    ):
+        try:
+            raw = candidate.read_text(encoding="utf-8")
+            m = re.search(r'^\s*version:\s*["\']?([^"\'\s#]+)', raw, flags=re.MULTILINE)
+            if m:
+                return m.group(1).strip()
+        except OSError:
+            pass
+    return ""
+
+
+def _short_version(ver: str) -> str:
+    v = (ver or "").strip()
+    if "+sideload." in v:
+        return v.split("+sideload.", 1)[0] + "+dev"
+    return v
+
+
+def _is_valid_svg_icon(svg: object) -> bool:
+    if not isinstance(svg, str):
+        return False
+    if len(svg.encode("utf-8")) > _IDENTITY_ICON_MAX_BYTES:
+        return False
+    if "<!ENTITY" in svg.upper():
+        return False
+    body = svg.lstrip("\ufeff")
+    body = re.sub(r"^\s*<\?xml[^>]*\?>", "", body)
+    body = re.sub(r"^(\s*<!--[\s\S]*?-->)+", "", body)
+    body = re.sub(r"^\s*<!DOCTYPE\s+svg[^>\[]*>", "", body, flags=re.IGNORECASE)
+    body = re.sub(r"^(\s*<!--[\s\S]*?-->)+", "", body)
+    body = body.strip()
+    return bool(re.match(r"^<svg[\s>/]", body) and re.search(r"(?:</svg\s*>|/>)\s*$", body))
+
+
+_SVG_NAMED_COLORS = {
+    "black": (0, 0, 0), "white": (255, 255, 255), "red": (255, 0, 0),
+    "green": (0, 128, 0), "blue": (0, 0, 255), "yellow": (255, 255, 0),
+    "orange": (255, 165, 0), "purple": (128, 0, 128), "pink": (255, 192, 203),
+    "cyan": (0, 255, 255), "magenta": (255, 0, 255), "teal": (0, 128, 128),
+    "gray": (128, 128, 128), "grey": (128, 128, 128), "silver": (192, 192, 192),
+    "gold": (255, 215, 0), "amber": (242, 176, 90), "lime": (0, 255, 0),
+    "navy": (0, 0, 128), "maroon": (128, 0, 0), "olive": (128, 128, 0),
+    "coral": (255, 127, 80), "crimson": (220, 20, 60), "indigo": (75, 0, 130),
+    "violet": (238, 130, 238), "brown": (165, 42, 42), "slategray": (112, 128, 144),
+    "darkgray": (169, 169, 169), "lightgray": (211, 211, 211),
+}
+
+
+def _svg_parse_color(raw: str | None, current: tuple[int, int, int]) -> tuple[int, int, int, int] | None:
+    if not raw:
+        return None
+    s = raw.strip().lower()
+    if not s or s in ("none", "transparent") or s.startswith("url("):
+        return None
+    if s == "currentcolor":
+        return (*current, 255)
+    if s in _SVG_NAMED_COLORS:
+        return (*_SVG_NAMED_COLORS[s], 255)
+    if s.startswith("#"):
+        hx = s[1:]
+        if len(hx) == 3 and all(ch in "0123456789abcdef" for ch in hx):
+            return (int(hx[0]*2, 16), int(hx[1]*2, 16), int(hx[2]*2, 16), 255)
+        if len(hx) == 6 and all(ch in "0123456789abcdef" for ch in hx):
+            return (int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16), 255)
+        if len(hx) == 8 and all(ch in "0123456789abcdef" for ch in hx):
+            return (int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16), int(hx[6:8], 16))
+    m = re.match(r"rgba?\(\s*([\d.]+%?)\s*[,\s]\s*([\d.]+%?)\s*[,\s]\s*([\d.]+%?)(?:\s*[,/]\s*([\d.]+%?))?\s*\)", s)
+    if m:
+        def _ch(v: str) -> int:
+            return max(0, min(255, round(float(v[:-1]) * 2.55))) if v.endswith("%") else max(0, min(255, round(float(v))))
+        a = 255
+        if m.group(4):
+            av = m.group(4)
+            a = max(0, min(255, round(float(av[:-1]) * 2.55))) if av.endswith("%") else max(0, min(255, round(float(av) * 255.0)))
+        return (_ch(m.group(1)), _ch(m.group(2)), _ch(m.group(3)), a)
+    return None
+
+
+def _svg_num(val: str | None, default: float = 0.0) -> float:
+    if not val:
+        return default
+    m = re.match(r"\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)", str(val))
+    return float(m.group(1)) if m else default
+
+
+def _svg_mat_mul(m1: tuple[float, ...], m2: tuple[float, ...]) -> tuple[float, ...]:
+    a1, b1, c1, d1, e1, f1 = m1
+    a2, b2, c2, d2, e2, f2 = m2
+    return (
+        a1 * a2 + c1 * b2,
+        b1 * a2 + d1 * b2,
+        a1 * c2 + c1 * d2,
+        b1 * c2 + d1 * d2,
+        a1 * e2 + c1 * f2 + e1,
+        b1 * e2 + d1 * f2 + f1,
+    )
+
+
+def _svg_parse_transform(tstr: str | None) -> tuple[float, ...]:
+    mat = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    if not tstr:
+        return mat
+    for name, args_s in re.findall(r"([a-zA-Z]+)\s*\(([^)]*)\)", tstr):
+        nums = [float(x) for x in re.findall(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", args_s)]
+        op = None
+        if name == "translate" and nums:
+            op = (1.0, 0.0, 0.0, 1.0, nums[0], nums[1] if len(nums) > 1 else 0.0)
+        elif name == "scale" and nums:
+            sx = nums[0]
+            sy = nums[1] if len(nums) > 1 else sx
+            op = (sx, 0.0, 0.0, sy, 0.0, 0.0)
+        elif name == "rotate" and nums:
+            ang = math.radians(nums[0])
+            ca, sa = math.cos(ang), math.sin(ang)
+            rot = (ca, sa, -sa, ca, 0.0, 0.0)
+            if len(nums) >= 3:
+                cx, cy = nums[1], nums[2]
+                op = _svg_mat_mul(_svg_mat_mul((1.0, 0.0, 0.0, 1.0, cx, cy), rot), (1.0, 0.0, 0.0, 1.0, -cx, -cy))
+            else:
+                op = rot
+        elif name == "matrix" and len(nums) >= 6:
+            op = tuple(nums[:6])
+        if op is not None:
+            mat = _svg_mat_mul(mat, op)
+    return mat
+
+
+def _svg_arc_points(x1: float, y1: float, rx: float, ry: float, phi_deg: float,
+                    large_arc: int, sweep: int, x2: float, y2: float) -> list[tuple[float, float]]:
+    if rx == 0 or ry == 0 or (abs(x1 - x2) < 1e-9 and abs(y1 - y2) < 1e-9):
+        return [(x2, y2)]
+    rx, ry = abs(rx), abs(ry)
+    phi = math.radians(phi_deg % 360.0)
+    cp, sp = math.cos(phi), math.sin(phi)
+    dx2, dy2 = (x1 - x2) * 0.5, (y1 - y2) * 0.5
+    x1p = cp * dx2 + sp * dy2
+    y1p = -sp * dx2 + cp * dy2
+    lam = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry)
+    if lam > 1.0:
+        s = math.sqrt(lam)
+        rx *= s
+        ry *= s
+    num = max(0.0, rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p)
+    den = rx * rx * y1p * y1p + ry * ry * x1p * x1p
+    coef = math.sqrt(num / den) if den > 1e-12 else 0.0
+    if large_arc == sweep:
+        coef = -coef
+    cxp = coef * (rx * y1p / ry)
+    cyp = coef * (-ry * x1p / rx)
+    cx = cp * cxp - sp * cyp + (x1 + x2) * 0.5
+    cy = sp * cxp + cp * cyp + (y1 + y2) * 0.5
+
+    def _ang(ux: float, uy: float, vx: float, vy: float) -> float:
+        dot = ux * vx + uy * vy
+        mag = math.hypot(ux, uy) * math.hypot(vx, vy)
+        val = max(-1.0, min(1.0, dot / mag)) if mag > 1e-12 else 1.0
+        a = math.acos(val)
+        return -a if (ux * vy - uy * vx) < 0 else a
+
+    vx1, vy1 = (x1p - cxp) / rx, (y1p - cyp) / ry
+    vx2, vy2 = (-x1p - cxp) / rx, (-y1p - cyp) / ry
+    theta1 = _ang(1.0, 0.0, vx1, vy1)
+    dtheta = _ang(vx1, vy1, vx2, vy2)
+    if not sweep and dtheta > 0:
+        dtheta -= 2.0 * math.pi
+    elif sweep and dtheta < 0:
+        dtheta += 2.0 * math.pi
+    steps = max(4, min(32, int(abs(dtheta) / (math.pi / 12.0)) + 2))
+    pts = []
+    for i in range(1, steps + 1):
+        t = theta1 + dtheta * (i / steps)
+        ct, st = math.cos(t), math.sin(t)
+        pts.append((cp * rx * ct - sp * ry * st + cx, sp * rx * ct + cp * ry * st + cy))
+    return pts
+
+
+def _svg_parse_path(d: str) -> list[tuple[list[tuple[float, float]], bool]]:
+    tokens = re.findall(r"[MmZzLlHhVvCcSsQqTtAa]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", d)
+    subpaths: list[tuple[list[tuple[float, float]], bool]] = []
+    cur: list[tuple[float, float]] = []
+    cx = cy = sx = sy = 0.0
+    last_ctrl = None
+    last_cmd = ""
+    i = 0
+    cmd = ""
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok.isalpha():
+            cmd = tok
+            i += 1
+            if cmd in ("Z", "z"):
+                if cur:
+                    subpaths.append((cur, True))
+                    cur = []
+                cx, cy = sx, sy
+                last_ctrl = None
+                last_cmd = cmd
+                continue
+        if not cmd:
+            break
+        rel = cmd.islower()
+        up = cmd.upper()
+
+        def _f() -> float:
+            nonlocal i
+            v = float(tokens[i])
+            i += 1
+            return v
+
+        try:
+            if up == "M":
+                x, y = _f(), _f()
+                if rel:
+                    x, y = cx + x, cy + y
+                if cur:
+                    subpaths.append((cur, False))
+                cur = [(x, y)]
+                cx = sx = x
+                cy = sy = y
+                last_ctrl = None
+                cmd = "l" if rel else "L"
+            elif up == "L":
+                x, y = _f(), _f()
+                if rel:
+                    x, y = cx + x, cy + y
+                cur.append((x, y))
+                cx, cy = x, y
+                last_ctrl = None
+            elif up == "H":
+                x = _f()
+                if rel:
+                    x += cx
+                cur.append((x, cy))
+                cx = x
+                last_ctrl = None
+            elif up == "V":
+                y = _f()
+                if rel:
+                    y += cy
+                cur.append((cx, y))
+                cy = y
+                last_ctrl = None
+            elif up == "C":
+                x1, y1, x2, y2, x, y = _f(), _f(), _f(), _f(), _f(), _f()
+                if rel:
+                    x1, y1, x2, y2, x, y = cx + x1, cy + y1, cx + x2, cy + y2, cx + x, cy + y
+                for k in range(1, 13):
+                    t = k / 12.0
+                    mt = 1.0 - t
+                    cur.append((
+                        mt**3 * cx + 3 * mt**2 * t * x1 + 3 * mt * t**2 * x2 + t**3 * x,
+                        mt**3 * cy + 3 * mt**2 * t * y1 + 3 * mt * t**2 * y2 + t**3 * y,
+                    ))
+                last_ctrl = (x2, y2)
+                cx, cy = x, y
+            elif up == "S":
+                x2, y2, x, y = _f(), _f(), _f(), _f()
+                if rel:
+                    x2, y2, x, y = cx + x2, cy + y2, cx + x, cy + y
+                if last_cmd in ("C", "c", "S", "s") and last_ctrl is not None:
+                    x1, y1 = 2 * cx - last_ctrl[0], 2 * cy - last_ctrl[1]
+                else:
+                    x1, y1 = cx, cy
+                for k in range(1, 13):
+                    t = k / 12.0
+                    mt = 1.0 - t
+                    cur.append((
+                        mt**3 * cx + 3 * mt**2 * t * x1 + 3 * mt * t**2 * x2 + t**3 * x,
+                        mt**3 * cy + 3 * mt**2 * t * y1 + 3 * mt * t**2 * y2 + t**3 * y,
+                    ))
+                last_ctrl = (x2, y2)
+                cx, cy = x, y
+            elif up == "Q":
+                x1, y1, x, y = _f(), _f(), _f(), _f()
+                if rel:
+                    x1, y1, x, y = cx + x1, cy + y1, cx + x, cy + y
+                for k in range(1, 11):
+                    t = k / 10.0
+                    mt = 1.0 - t
+                    cur.append((
+                        mt * mt * cx + 2 * mt * t * x1 + t * t * x,
+                        mt * mt * cy + 2 * mt * t * y1 + t * t * y,
+                    ))
+                last_ctrl = (x1, y1)
+                cx, cy = x, y
+            elif up == "T":
+                x, y = _f(), _f()
+                if rel:
+                    x, y = cx + x, cy + y
+                if last_cmd in ("Q", "q", "T", "t") and last_ctrl is not None:
+                    x1, y1 = 2 * cx - last_ctrl[0], 2 * cy - last_ctrl[1]
+                else:
+                    x1, y1 = cx, cy
+                for k in range(1, 11):
+                    t = k / 10.0
+                    mt = 1.0 - t
+                    cur.append((
+                        mt * mt * cx + 2 * mt * t * x1 + t * t * x,
+                        mt * mt * cy + 2 * mt * t * y1 + t * t * y,
+                    ))
+                last_ctrl = (x1, y1)
+                cx, cy = x, y
+            elif up == "A":
+                rx, ry, rot, la, sw, x, y = _f(), _f(), _f(), int(_f()), int(_f()), _f(), _f()
+                if rel:
+                    x, y = cx + x, cy + y
+                cur.extend(_svg_arc_points(cx, cy, rx, ry, rot, la, sw, x, y))
+                cx, cy = x, y
+                last_ctrl = None
+            else:
+                break
+        except (IndexError, ValueError):
+            break
+        last_cmd = cmd
+    if cur:
+        subpaths.append((cur, False))
+    return subpaths
+
+
+@lru_cache(maxsize=12)
+def _render_svg_icon_rgb(svg_text: str, max_w: int, max_h: int, bg: tuple[int, int, int]) -> tuple[int, int, bytes] | None:
+    if Image is None or ImageDraw is None or not _is_valid_svg_icon(svg_text):
+        return None
+    try:
+        root = ET.fromstring(svg_text.lstrip("\ufeff"))
+    except Exception:
+        return None
+    if root.tag.split("}")[-1].lower() != "svg":
+        return None
+
+    vb = root.attrib.get("viewBox") or root.attrib.get("viewbox")
+    if vb:
+        nums = [float(x) for x in re.findall(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", vb)]
+        vx, vy, vw, vh = nums[:4] if len(nums) >= 4 else (0.0, 0.0, 24.0, 24.0)
+    else:
+        vx, vy = 0.0, 0.0
+        vw = _svg_num(root.attrib.get("width"), 24.0)
+        vh = _svg_num(root.attrib.get("height"), 24.0)
+    if vw <= 0.0 or vh <= 0.0:
+        return None
+
+    # Parse simple CSS <style> rules (e.g. .cls-1 { fill: #fff; })
+    css_rules: dict[str, dict[str, str]] = {}
+    for el in root.iter():
+        if el.tag.split("}")[-1].lower() == "style" and el.text:
+            for sel_grp, body in re.findall(r"([^{]+)\{([^}]*)\}", el.text):
+                props = {}
+                for decl in body.split(";"):
+                    if ":" in decl:
+                        k, v = decl.split(":", 1)
+                        props[k.strip().lower()] = v.strip()
+                for sel in sel_grp.split(","):
+                    sel = sel.strip()
+                    if sel:
+                        css_rules.setdefault(sel, {}).update(props)
+
+    ss = 4
+    fit = min(max_w / vw, max_h / vh)
+    out_w = max(8, min(max_w, round(vw * fit)))
+    out_h = max(8, min(max_h, round(vh * fit)))
+    hi_w, hi_h = out_w * ss, out_h * ss
+    scale = min(hi_w / vw, hi_h / vh)
+    ox = (hi_w - vw * scale) * 0.5 - vx * scale
+    oy = (hi_h - vh * scale) * 0.5 - vy * scale
+    base_mat = (scale, 0.0, 0.0, scale, ox, oy)
+
+    img = Image.new("RGBA", (hi_w, hi_h), (*bg, 255))
+    drew_any = False
+
+    def _collect_style(el, inherited: dict[str, str]) -> dict[str, str]:
+        st = dict(inherited)
+        tag = el.tag.split("}")[-1].lower()
+        if tag in css_rules:
+            st.update(css_rules[tag])
+        for cls in (el.attrib.get("class") or "").split():
+            if f".{cls}" in css_rules:
+                st.update(css_rules[f".{cls}"])
+        eid = el.attrib.get("id")
+        if eid and f"#{eid}" in css_rules:
+            st.update(css_rules[f"#{eid}"])
+        for k in ("fill", "stroke", "stroke-width", "opacity", "fill-opacity", "stroke-opacity", "color", "display"):
+            if k in el.attrib:
+                st[k] = el.attrib[k]
+        inline = el.attrib.get("style") or ""
+        for decl in inline.split(";"):
+            if ":" in decl:
+                k, v = decl.split(":", 1)
+                st[k.strip().lower()] = v.strip()
+        return st
+
+    def _xform(pt: tuple[float, float], mat: tuple[float, ...]) -> tuple[float, float]:
+        return (mat[0] * pt[0] + mat[2] * pt[1] + mat[4], mat[1] * pt[0] + mat[3] * pt[1] + mat[5])
+
+    def _draw_shapes(subpaths: list[tuple[list[tuple[float, float]], bool]], mat: tuple[float, ...], st: dict[str, str]) -> None:
+        nonlocal img, drew_any
+        if not subpaths:
+            return
+        cur_col_raw = _svg_parse_color(st.get("color"), ACCENT_FILL)
+        cur_rgb = cur_col_raw[:3] if cur_col_raw else ACCENT_FILL
+        op = max(0.0, min(1.0, _svg_num(st.get("opacity"), 1.0)))
+        fill_col = _svg_parse_color(st.get("fill", "#000000"), cur_rgb)
+        stroke_col = _svg_parse_color(st.get("stroke", "none"), cur_rgb)
+        f_op = max(0.0, min(1.0, _svg_num(st.get("fill-opacity"), 1.0))) * op
+        s_op = max(0.0, min(1.0, _svg_num(st.get("stroke-opacity"), 1.0))) * op
+        sw_scale = math.sqrt(abs(mat[0] * mat[3] - mat[1] * mat[2]))
+        sw = max(1, round(_svg_num(st.get("stroke-width"), 1.0) * sw_scale))
+
+        mapped = [([_xform(pt, mat) for pt in pts], closed) for pts, closed in subpaths if len(pts) >= 2]
+        if not mapped:
+            return
+
+        if fill_col is not None and f_op > 0.01:
+            fa = max(1, min(255, round(fill_col[3] * f_op)))
+            polys = [pts for pts, _ in mapped if len(pts) >= 3]
+            if polys:
+                drew_any = True
+                if len(polys) == 1 or ImageChops is None:
+                    layer = Image.new("RGBA", (hi_w, hi_h), (0, 0, 0, 0))
+                    ld = ImageDraw.Draw(layer)
+                    for pts in polys:
+                        ld.polygon(pts, fill=(fill_col[0], fill_col[1], fill_col[2], fa))
+                    img = Image.alpha_composite(img, layer)
+                else:
+                    mask = Image.new("L", (hi_w, hi_h), 0)
+                    for pts in polys:
+                        sub_m = Image.new("L", (hi_w, hi_h), 0)
+                        ImageDraw.Draw(sub_m).polygon(pts, fill=255)
+                        mask = ImageChops.difference(mask, sub_m)
+                    if fa < 255:
+                        mask = mask.point(lambda v: (v * fa) // 255)
+                    solid = Image.new("RGBA", (hi_w, hi_h), (fill_col[0], fill_col[1], fill_col[2], 255))
+                    solid.putalpha(mask)
+                    img = Image.alpha_composite(img, solid)
+
+        if stroke_col is not None and s_op > 0.01:
+            sa = max(1, min(255, round(stroke_col[3] * s_op)))
+            layer = Image.new("RGBA", (hi_w, hi_h), (0, 0, 0, 0))
+            ld = ImageDraw.Draw(layer)
+            drew_any = True
+            for pts, closed in mapped:
+                seq = pts + [pts[0]] if closed else pts
+                ld.line(seq, fill=(stroke_col[0], stroke_col[1], stroke_col[2], sa), width=sw, joint="curve")
+            img = Image.alpha_composite(img, layer)
+
+    def _walk(el, mat: tuple[float, ...], inherited: dict[str, str]) -> None:
+        tag = el.tag.split("}")[-1].lower()
+        if tag in ("defs", "style", "script", "title", "desc", "metadata", "clippath", "mask"):
+            return
+        st = _collect_style(el, inherited)
+        if st.get("display", "").strip().lower() == "none":
+            return
+        cur_mat = _svg_mat_mul(mat, _svg_parse_transform(el.attrib.get("transform")))
+
+        if tag in ("svg", "g", "a"):
+            for child in el:
+                _walk(child, cur_mat, st)
+            return
+
+        subpaths: list[tuple[list[tuple[float, float]], bool]] = []
+        if tag == "path":
+            subpaths = _svg_parse_path(el.attrib.get("d") or "")
+        elif tag == "rect":
+            x, y = _svg_num(el.attrib.get("x")), _svg_num(el.attrib.get("y"))
+            w, h = _svg_num(el.attrib.get("width")), _svg_num(el.attrib.get("height"))
+            rx = min(w * 0.5, _svg_num(el.attrib.get("rx"), _svg_num(el.attrib.get("ry"))))
+            ry = min(h * 0.5, _svg_num(el.attrib.get("ry"), rx))
+            if w > 0 and h > 0:
+                if rx > 0 and ry > 0:
+                    d_str = (
+                        f"M {x+rx} {y} H {x+w-rx} A {rx} {ry} 0 0 1 {x+w} {y+ry} "
+                        f"V {y+h-ry} A {rx} {ry} 0 0 1 {x+w-rx} {y+h} "
+                        f"H {x+rx} A {rx} {ry} 0 0 1 {x} {y+h-ry} "
+                        f"V {y+ry} A {rx} {ry} 0 0 1 {x+rx} {y} Z"
+                    )
+                    subpaths = _svg_parse_path(d_str)
+                else:
+                    subpaths = [([(x, y), (x + w, y), (x + w, y + h), (x, y + h)], True)]
+        elif tag in ("circle", "ellipse"):
+            cx, cy = _svg_num(el.attrib.get("cx")), _svg_num(el.attrib.get("cy"))
+            rx = _svg_num(el.attrib.get("r")) if tag == "circle" else _svg_num(el.attrib.get("rx"))
+            ry = rx if tag == "circle" else _svg_num(el.attrib.get("ry"))
+            if rx > 0 and ry > 0:
+                pts = [(cx + rx * math.cos(2 * math.pi * k / 36), cy + ry * math.sin(2 * math.pi * k / 36)) for k in range(36)]
+                subpaths = [(pts, True)]
+        elif tag in ("polygon", "polyline"):
+            nums = [float(v) for v in re.findall(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", el.attrib.get("points") or "")]
+            pts = [(nums[k], nums[k + 1]) for k in range(0, len(nums) - 1, 2)]
+            if len(pts) >= 2:
+                subpaths = [(pts, tag == "polygon")]
+        elif tag == "line":
+            subpaths = [([(_svg_num(el.attrib.get("x1")), _svg_num(el.attrib.get("y1"))),
+                          (_svg_num(el.attrib.get("x2")), _svg_num(el.attrib.get("y2")))], False)]
+        _draw_shapes(subpaths, cur_mat, st)
+
+    _walk(root, base_mat, {"fill": "#000000", "stroke": "none", "stroke-width": "1"})
+    if not drew_any:
+        return None
+    final = img.convert("RGB").resize((out_w, out_h), Image.Resampling.LANCZOS)
+    return out_w, out_h, final.tobytes()
 CRIMSON_TINT = mix(CRIMSON, BG, 0.30)
 BLUE = (0x6F, 0xB3, 0xF2)
 BLUE_BORDER = mix(BLUE, SURFACE_2, 0.50)
@@ -335,16 +981,30 @@ def _normalize_hex(value: object) -> str:
 
 
 @lru_cache(maxsize=4)
-def _rail_mark_rgb() -> tuple[int, int, bytes]:
+@lru_cache(maxsize=8)
+def _rail_mark_rgb(accent_hex: str | None = None) -> tuple[int, int, bytes]:
     sprite = load_assets().sprites["mark"]
     out = bytearray(sprite.rgb)
     bg0, bg1, bg2 = BG
     r0, r1, r2 = RAIL
+    norm = _identity_norm_hex(accent_hex)
+    tgt_hsl = None
+    if norm:
+        ac = (int(norm[1:3], 16), int(norm[3:5], 16), int(norm[5:7], 16))
+        tgt_hsl = _rgb_to_hsl(ac)
     for idx in range(0, len(out), 3):
-        if abs(out[idx] - bg0) <= 2 and abs(out[idx + 1] - bg1) <= 2 and abs(out[idx + 2] - bg2) <= 2:
+        pr, pg, pb = out[idx], out[idx + 1], out[idx + 2]
+        if abs(pr - bg0) <= 2 and abs(pg - bg1) <= 2 and abs(pb - bg2) <= 2:
             out[idx] = r0
             out[idx + 1] = r1
             out[idx + 2] = r2
+        elif tgt_hsl is not None and pr > 110 and pr > pg > pb:
+            ph, ps, pl = _rgb_to_hsl((pr, pg, pb))
+            if 18.0 <= ph <= 56.0 and ps >= 0.30:
+                th, ts, tl = tgt_hsl
+                new_l = max(0.08, min(0.92, tl * (pl / 0.65)))
+                nr, ng, nb = _hsl_to_rgb((th, max(ts, 0.25) * min(1.0, ps / 0.70), new_l))
+                out[idx], out[idx + 1], out[idx + 2] = nr, ng, nb
     return sprite.width, sprite.height, bytes(out)
 
 
@@ -1555,6 +2215,21 @@ class TouchscreenApp:
         self.preset_editor_modal: dict | None = None
         self.kbd_modal: dict | None = None
         self.rfid_write_modal: dict | None = None
+        self.vo_settings_tab: str = "guards"  # guards, updates, rollback
+        self.vo_status: dict | None = None
+        self.vo_status_error: str = ""
+        self._vo_status_fetching: bool = False
+        self._vo_status_last_poll: float = 0.0
+        self.vo_ui_version: str = ""
+        self.vo_touchscreen_version: str = _read_local_package_version()
+        self.vo_action_busy: str = ""
+        self.vo_undo_opt: bool = True
+        self.vo_action_modal: dict | None = None
+        self.printer_name: str = ""
+        self.identity_color: str | None = None
+        self.identity_icon_svg: str | None = None
+        self._identity_last_poll: float = 0.0
+        self._identity_fetching: bool = False
         self.runout_selected_slot: int | None = None
         self.runout_box_page: int = 0
         self.done_dismissed_key: tuple[str, int] | None = None
@@ -1704,6 +2379,8 @@ class TouchscreenApp:
             if kind == "connected":
                 st.connected = True
                 self._refresh_presets_async()
+                self._refresh_identity_async()
+                self._refresh_vo_status_async()
                 host = data.get("host") or ""
                 st.ip_address = _local_ip() if host in ("127.0.0.1", "localhost", "") else host
                 self.fetcher.request_filament_db()
@@ -2237,6 +2914,7 @@ class TouchscreenApp:
             or self.preset_editor_modal is not None
             or self.kbd_modal is not None
             or self.rfid_write_modal is not None
+            or self.vo_action_modal is not None
         ):
             return False
         if self.calib_modal and self.calib_modal.get("state") == "running":
@@ -2560,6 +3238,335 @@ class TouchscreenApp:
             except ValueError:
                 pass
         return 0
+
+    def _vo_status_api_base(self) -> str:
+        parsed = urllib.parse.urlparse(self.moonraker_url)
+        host = parsed.hostname or "127.0.0.1"
+        if host in ("127.0.0.1", "localhost"):
+            return "http://127.0.0.1:7133/api"
+        return f"http://{host}/vo-status/api"
+
+    def _is_local_printer(self) -> bool:
+        parsed = urllib.parse.urlparse(self.moonraker_url)
+        return (parsed.hostname or "") in ("127.0.0.1", "localhost")
+
+    def _vo_status_request(self, path: str, method: str = "GET", body: dict | None = None, timeout: float = 5.0) -> dict:
+        url = self._vo_status_api_base().rstrip("/") + path
+        headers = {"Accept": "application/json"}
+        data = None
+        if method == "POST":
+            headers["X-Valve-Oil"] = "status"
+            headers["Content-Type"] = "application/json"
+            data = json.dumps(body if body is not None else {}).encode("utf-8")
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+            return json.loads(raw) if raw.strip() else {}
+        except urllib.error.HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="replace")
+            msg = f"HTTP {exc.code}"
+            try:
+                payload = json.loads(err_body)
+                if isinstance(payload, dict) and payload.get("error"):
+                    msg = str(payload["error"])
+            except Exception:
+                pass
+            raise RuntimeError(msg) from exc
+
+    def _read_ui_version(self) -> str:
+        if self._is_local_printer():
+            for path in (
+                Path("/home/qidi/vo-valve-oil-ui/version.json"),
+                Path("/var/www/vo-valve-oil-ui/version.json"),
+            ):
+                try:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                    if isinstance(data, dict) and data.get("version"):
+                        return str(data["version"]).strip()
+                except Exception:
+                    pass
+        parsed = urllib.parse.urlparse(self.moonraker_url)
+        host = parsed.hostname or "127.0.0.1"
+        for url in (f"http://{host}/valve-oil/version.json", f"http://{host}/version.json"):
+            try:
+                with urllib.request.urlopen(url, timeout=2.5) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                if isinstance(data, dict) and data.get("version"):
+                    return str(data["version"]).strip()
+            except Exception:
+                pass
+        return ""
+
+    def _refresh_vo_status_async(self, *, notify: bool = False) -> None:
+        if self._vo_status_fetching:
+            return
+        self._vo_status_fetching = True
+
+        def _run():
+            try:
+                status = self._vo_status_request("/status", "GET", timeout=4.0)
+                ui_ver = self._read_ui_version()
+                with self.lock:
+                    self.vo_status = status if isinstance(status, dict) else None
+                    self.vo_status_error = ""
+                    if ui_ver:
+                        self.vo_ui_version = ui_ver
+                    if not self.vo_touchscreen_version and isinstance(self.vo_status, dict):
+                        rel = self.vo_status.get("release") or {}
+                        if isinstance(rel, dict) and rel.get("installed"):
+                            self.vo_touchscreen_version = str(rel["installed"])
+                    if notify:
+                        pending = (self.vo_status or {}).get("pending") or []
+                        if pending:
+                            ver = pending[0].get("version") or "available"
+                            self._set_toast(f"Update available: {ver}", 3.0)
+                        else:
+                            self._set_toast("Valve Oil is up to date", 2.5)
+                    self.dirty = True
+            except Exception as exc:
+                with self.lock:
+                    self.vo_status_error = str(exc) or "Status service unavailable"
+                    if notify:
+                        self._set_toast(f"Update check failed: {self.vo_status_error}", 3.5)
+                    self.dirty = True
+            finally:
+                self._vo_status_fetching = False
+
+        threading.Thread(target=_run, name="vo-status-fetch", daemon=True).start()
+
+    def _vo_post_auto_update_async(self, body: dict, label: str) -> None:
+        if self.vo_action_busy:
+            return
+        self.vo_action_busy = label
+        self.dirty = True
+
+        def _run():
+            try:
+                status = self._vo_status_request("/auto-update", "POST", body=body, timeout=6.0)
+                with self.lock:
+                    if isinstance(status, dict) and status:
+                        self.vo_status = status
+                    self.vo_status_error = ""
+                    self._set_toast(label, 2.5)
+            except Exception as exc:
+                with self.lock:
+                    self._set_toast(f"Failed: {exc}", 3.6)
+            finally:
+                with self.lock:
+                    self.vo_action_busy = ""
+                    self.dirty = True
+
+        threading.Thread(target=_run, name="vo-auto-update", daemon=True).start()
+
+    def _vo_check_updates_async(self) -> None:
+        if self.vo_action_busy:
+            return
+        self.vo_action_busy = "Checking for updates…"
+        self._set_toast("Checking for updates…", 2.4)
+        self.dirty = True
+
+        def _run():
+            try:
+                auto_on = bool(((self.vo_status or {}).get("auto_update") or {}).get("enabled"))
+                if self._is_local_printer() and os.geteuid() == 0 and not auto_on:
+                    subprocess.run(
+                        ["systemctl", "start", "vo-auto-update.service"],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=35,
+                        check=False,
+                    )
+                status = self._vo_status_request("/status", "GET", timeout=5.0)
+                ui_ver = self._read_ui_version()
+                with self.lock:
+                    self.vo_status = status if isinstance(status, dict) else self.vo_status
+                    self.vo_status_error = ""
+                    if ui_ver:
+                        self.vo_ui_version = ui_ver
+                    pending = (self.vo_status or {}).get("pending") or []
+                    if pending:
+                        ver = pending[0].get("version") or "new release"
+                        self._set_toast(f"Update available: {ver}", 3.2)
+                    else:
+                        self._set_toast("Up to date", 2.6)
+            except Exception as exc:
+                with self.lock:
+                    self._set_toast(f"Check failed: {exc}", 3.6)
+            finally:
+                with self.lock:
+                    self.vo_action_busy = ""
+                    self.dirty = True
+
+        threading.Thread(target=_run, name="vo-check-updates", daemon=True).start()
+
+    def _vo_start_update_now_async(self) -> None:
+        self.vo_action_modal = None
+        if self.vo_action_busy:
+            return
+        self.vo_action_busy = "Starting Valve Oil update…"
+        self._set_toast("Starting Valve Oil update…", 3.0)
+        self.dirty = True
+
+        def _run():
+            try:
+                resp = self._vo_status_request("/update-now", "POST", body={}, timeout=8.0)
+                with self.lock:
+                    job = resp.get("job") if isinstance(resp, dict) else None
+                    if isinstance(self.vo_status, dict) and isinstance(job, dict):
+                        self.vo_status["job"] = job
+                    self._set_toast("Valve Oil update started — do not power off", 4.0)
+            except Exception as exc:
+                with self.lock:
+                    self._set_toast(str(exc), 4.0)
+            finally:
+                with self.lock:
+                    self.vo_action_busy = ""
+                    self._vo_status_last_poll = 0.0
+                    self.dirty = True
+
+        threading.Thread(target=_run, name="vo-update-now", daemon=True).start()
+
+    def _vo_rollback_touchscreen_async(self) -> None:
+        self.vo_action_modal = None
+        if not self._is_local_printer() or os.geteuid() != 0:
+            self._set_toast("Screen rollback runs only on the printer", 3.2)
+            return
+        self.vo_action_busy = "Restoring stock QIDI touchscreen…"
+        self._set_toast("Switching back to stock QIDI touchscreen…", 4.0)
+        self.dirty = True
+
+        def _run():
+            script = (
+                "sleep 1; "
+                "systemctl disable --now vo-touchscreen.service 2>/dev/null || true; "
+                "rm -f /etc/systemd/system/qidi-client.service.d/vo-touchscreen-disabled.conf; "
+                "systemctl daemon-reload; "
+                "systemctl unmask qidi-client.service 2>/dev/null || true; "
+                "systemctl enable --now qidi-client.service"
+            )
+            try:
+                subprocess.Popen(
+                    [
+                        "systemd-run", "--no-block", "--collect",
+                        "--unit=vo-touchscreen-rollback",
+                        "/bin/sh", "-c", script,
+                    ],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            except Exception as exc:
+                with self.lock:
+                    self.vo_action_busy = ""
+                    self._set_toast(f"Rollback failed: {exc}", 4.0)
+                    self.dirty = True
+
+        threading.Thread(target=_run, name="vo-screen-rollback", daemon=True).start()
+
+    def _vo_uninstall_full_async(self) -> None:
+        self.vo_action_modal = None
+        keep_opt = not self.vo_undo_opt
+        if self.vo_action_busy:
+            return
+        self.vo_action_busy = "Starting Valve Oil uninstall…"
+        self._set_toast("Starting Valve Oil uninstall…", 3.5)
+        self.dirty = True
+
+        def _run():
+            try:
+                resp = self._vo_status_request(
+                    "/uninstall", "POST",
+                    body={"keep_system_optimizations": keep_opt},
+                    timeout=8.0,
+                )
+                with self.lock:
+                    job = resp.get("job") if isinstance(resp, dict) else None
+                    if isinstance(self.vo_status, dict) and isinstance(job, dict):
+                        self.vo_status["job"] = job
+                    self._set_toast("Valve Oil uninstall started — do not power off", 4.5)
+                if self._is_local_printer() and os.geteuid() == 0:
+                    # Also restore stock QIDI screen once vo-status finishes or removes itself
+                    restore_sh = (
+                        "for i in $(seq 1 90); do "
+                        "  systemctl is-active --quiet vo-status.service || break; "
+                        "  sleep 2; "
+                        "done; "
+                        "systemctl disable --now vo-touchscreen.service 2>/dev/null || true; "
+                        "rm -f /etc/systemd/system/qidi-client.service.d/vo-touchscreen-disabled.conf; "
+                        "systemctl daemon-reload; "
+                        "systemctl unmask qidi-client.service 2>/dev/null || true; "
+                        "systemctl enable --now qidi-client.service"
+                    )
+                    subprocess.Popen(
+                        [
+                            "systemd-run", "--no-block", "--collect",
+                            "--unit=vo-touchscreen-post-uninstall",
+                            "/bin/sh", "-c", restore_sh,
+                        ],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+            except Exception as exc:
+                with self.lock:
+                    self._set_toast(str(exc), 4.2)
+            finally:
+                with self.lock:
+                    self.vo_action_busy = ""
+                    self._vo_status_last_poll = 0.0
+                    self.dirty = True
+
+        threading.Thread(target=_run, name="vo-uninstall", daemon=True).start()
+
+    def _refresh_identity_async(self) -> None:
+        if self._identity_fetching:
+            return
+        self._identity_fetching = True
+        base = self.moonraker_url.rstrip("/")
+
+        def _get_db(ns: str, key: str):
+            url = f"{base}/server/database/item?namespace={urllib.parse.quote(ns)}&key={urllib.parse.quote(key)}"
+            try:
+                with urllib.request.urlopen(url, timeout=3) as resp:
+                    payload = json.loads(resp.read().decode("utf-8"))
+                return payload.get("result", {}).get("value")
+            except Exception:
+                return None
+
+        def _run():
+            try:
+                raw_name = _get_db("fluidd", "uiSettings.general.instanceName")
+                name = str(raw_name).strip() if isinstance(raw_name, str) else ""
+
+                ident = _get_db("valve_oil_ui", "identity")
+                if isinstance(ident, dict):
+                    raw_col = ident.get("color")
+                    raw_ico = ident.get("icon")
+                else:
+                    raw_col = _get_db("valve_oil_ui", "identity.color")
+                    raw_ico = _get_db("valve_oil_ui", "identity.icon")
+
+                norm_col = _identity_norm_hex(raw_col)
+                valid_svg = raw_ico if _is_valid_svg_icon(raw_ico) else None
+
+                with self.lock:
+                    changed = (
+                        name != self.printer_name
+                        or norm_col != self.identity_color
+                        or valid_svg != self.identity_icon_svg
+                    )
+                    if changed:
+                        color_changed = (norm_col != self.identity_color)
+                        self.printer_name = name
+                        self.identity_color = norm_col
+                        self.identity_icon_svg = valid_svg
+                        if color_changed:
+                            _apply_identity_palette(norm_col)
+                            self._kbd_cache.clear()
+                        self.dirty = True
+            finally:
+                self._identity_fetching = False
+
+        threading.Thread(target=_run, name="identity-fetch", daemon=True).start()
 
     def _refresh_presets_async(self, *, notify: bool = False) -> None:
         base = self.moonraker_url.rstrip("/")
@@ -3001,6 +4008,21 @@ class TouchscreenApp:
                 if (now - self._calib_last_tick) >= 1.0:
                     self._calib_last_tick = now
                     self.dirty = True
+            if self.state.connected and (now - self._identity_last_poll) >= 15.0:
+                self._identity_last_poll = now
+                self._refresh_identity_async()
+            vo_job_active = bool(
+                self.vo_status
+                and isinstance(self.vo_status.get("job"), dict)
+                and self.vo_status["job"].get("state") == "running"
+            )
+            on_vo_screen = (
+                self.tab == "settings"
+                and self.subscreen in ("settings_valve_oil", "settings_about")
+            )
+            if (on_vo_screen or vo_job_active) and (now - self._vo_status_last_poll) >= (3.0 if vo_job_active else 8.0):
+                self._vo_status_last_poll = now
+                self._refresh_vo_status_async()
             if self.tab == "files" and (now - self._usb_last_check) >= 2.0:
                 prev_usb = self._usb_present
                 now_usb = self._has_usb_storage(force=True)
@@ -3152,6 +4174,7 @@ class TouchscreenApp:
             self.dry_hours = int(h_str)
             return
         if btn_id == "settings:about":
+            self._refresh_vo_status_async()
             self.subscreen = "settings_about"
             return
         if btn_id == "settings:screen":
@@ -3417,6 +4440,8 @@ class TouchscreenApp:
             return
         if btn_id == "settings:valve_oil":
             self.vo_settings_page = 0
+            self.vo_settings_tab = "guards"
+            self._refresh_vo_status_async()
             self.subscreen = "settings_valve_oil"
             return
         if btn_id == "settings:bed_mesh":
@@ -3454,6 +4479,63 @@ class TouchscreenApp:
         if btn_id.startswith("vo_set:page:"):
             delta = int(btn_id.split(":")[2])
             self.vo_settings_page = max(0, min(1, self.vo_settings_page + delta))
+            return
+        if btn_id.startswith("vo_tab:"):
+            self.vo_settings_tab = btn_id.split(":", 1)[1]
+            if self.vo_settings_tab in ("updates", "rollback"):
+                self._refresh_vo_status_async()
+            return
+        if btn_id == "vo_upd:auto":
+            cur = bool(((self.vo_status or {}).get("auto_update") or {}).get("enabled"))
+            nxt = not cur
+            self._vo_post_auto_update_async({"enabled": nxt}, f"Auto-update: {'On' if nxt else 'Off'}")
+            return
+        if btn_id == "vo_upd:dev":
+            cur = bool(((self.vo_status or {}).get("auto_update") or {}).get("experimental"))
+            nxt = not cur
+            self._vo_post_auto_update_async({"experimental": nxt}, f"Dev channel: {'On' if nxt else 'Off'}")
+            return
+        if btn_id == "vo_upd:check":
+            self._vo_check_updates_async()
+            return
+        if btn_id == "vo_upd:run":
+            upd = (self.vo_status or {}).get("update_now") or {}
+            if not upd.get("allowed", False):
+                blocked = upd.get("blocked_by") or []
+                reason = "; ".join(str(b.get("message") or "") for b in blocked if b.get("message")) or "Update currently blocked"
+                self._set_toast(reason, 3.6)
+                return
+            self.vo_action_modal = {"kind": "update_now"}
+            return
+        if btn_id == "vo_rb:screen":
+            if self._is_print_busy():
+                self._set_toast("Finish or cancel the active print before switching screens", 3.4)
+                return
+            self.vo_action_modal = {"kind": "rollback_screen"}
+            return
+        if btn_id == "vo_rb:undo_opt":
+            self.vo_undo_opt = not self.vo_undo_opt
+            return
+        if btn_id == "vo_rb:uninstall":
+            un = (self.vo_status or {}).get("uninstall") or {}
+            if not un.get("allowed", False):
+                blocked = un.get("blocked_by") or []
+                reason = "; ".join(str(b.get("message") or "") for b in blocked if b.get("message")) or "Uninstall currently blocked"
+                self._set_toast(reason, 3.6)
+                return
+            self.vo_action_modal = {"kind": "uninstall_vo"}
+            return
+        if btn_id == "vo_modal:cancel":
+            self.vo_action_modal = None
+            return
+        if btn_id == "vo_modal:confirm":
+            kind = (self.vo_action_modal or {}).get("kind")
+            if kind == "update_now":
+                self._vo_start_update_now_async()
+            elif kind == "rollback_screen":
+                self._vo_rollback_touchscreen_async()
+            elif kind == "uninstall_vo":
+                self._vo_uninstall_full_async()
             return
         if btn_id.startswith("smesh:page:"):
             delta = int(btn_id.split(":")[2])
@@ -4091,6 +5173,8 @@ class TouchscreenApp:
                     self._draw_preset_editor_modal(c)
                 elif self.rfid_write_modal:
                     self._draw_rfid_write_modal(c)
+                elif self.vo_action_modal:
+                    self._draw_vo_action_modal(c)
                 elif self.mesh_setup_modal:
                     self._draw_mesh_setup_modal(c)
                 elif self.calib_modal:
@@ -4134,8 +5218,13 @@ class TouchscreenApp:
     def _draw_rail(self, c: Canvas, active: str) -> None:
         c.fill(0, 0, RAIL_W, HEIGHT, RAIL)
         c.fill(RAIL_W - 1, 0, 1, HEIGHT, LINE)
-        mw, mh, mrgb = _rail_mark_rgb()
-        c.blit((RAIL_W - mw) // 2, 12, mw, mh, mrgb)
+        custom = _render_svg_icon_rgb(self.identity_icon_svg, 46, 42, RAIL) if self.identity_icon_svg else None
+        if custom is not None:
+            mw, mh, mrgb = custom
+            c.blit((RAIL_W - mw) // 2, 11 + (42 - mh) // 2, mw, mh, mrgb)
+        else:
+            mw, mh, mrgb = _rail_mark_rgb(self.identity_color)
+            c.blit((RAIL_W - mw) // 2, 12, mw, mh, mrgb)
         label_font = c.font("button_note")
         for idx, (tab_id, icon_name, label) in enumerate(self.NAV_ITEMS):
             y = 66 + idx * 78
@@ -4216,7 +5305,7 @@ class TouchscreenApp:
                      font_name: str = "body_semibold", stacked_sub: str = "") -> None:
         pressed = self.pressed_button == btn_id
         if kind == "primary":
-            fill, border, fg = AMBER, INK if pressed else AMBER, PRIMARY_INK
+            fill, border, fg = ACCENT_FILL, INK if pressed else ACCENT_FILL, PRIMARY_INK
         elif kind == "danger":
             fill, border, fg = BG, PINK if pressed else CRIMSON, PINK
         elif kind == "active":
@@ -4258,7 +5347,7 @@ class TouchscreenApp:
     def _draw_home(self, c: Canvas) -> None:
         st = self.state
         ip_label = st.ip_address if st.connected else "Connecting…"
-        self._draw_topbar(c, "", right_text=ip_label)
+        self._draw_topbar(c, self.printer_name, right_text=ip_label)
 
         card_w = (MAIN_W - 24) / 3.0
         cards = (
@@ -6148,7 +7237,7 @@ class TouchscreenApp:
         )
         tiles = (
             ("wifi", "wifi", "Wi-Fi", wifi_sub),
-            ("valve_oil", "drop", "Valve Oil", f"Guards & Box · {st.box_count} Box(es)"),
+            ("valve_oil", "drop", "Valve Oil", self._vo_tile_subtitle()),
             ("screen", "sun", "Screen & Clock",
              f"Brightness {self.screen_brightness_pct}% · " + (f"sleeps after {self.sleep_timeout_min} min" if self.sleep_timeout_min else "sleep off")),
             ("bed_mesh", "mesh", "Bed mesh", mesh_sub),
@@ -6176,8 +7265,17 @@ class TouchscreenApp:
 
     def _draw_sleep(self, c: Canvas) -> None:
         st = self.state
-        lw, lh, lrgb = _sleep_logo_rgb(self.sleep_color_idx)
-        c.blit(round(self.sleep_x), round(self.sleep_y), lw, lh, lrgb)
+        custom = _render_svg_icon_rgb(self.identity_icon_svg, 112, 112, BG) if self.identity_icon_svg else None
+        if custom is not None:
+            lw, lh, lrgb = custom
+            c.blit(round(self.sleep_x), round(self.sleep_y), lw, lh, lrgb)
+        else:
+            lw, lh, lrgb = _sleep_logo_rgb(self.sleep_color_idx)
+            c.blit(round(self.sleep_x), round(self.sleep_y), lw, lh, lrgb)
+        if self.printer_name:
+            nf = c.font("body_semibold")
+            nw = nf.measure(self.printer_name)
+            c.text((WIDTH - nw) / 2.0, _baseline(HEIGHT - 134, 24, nf), self.printer_name, nf, mix(AMBER, BG, 0.72), BG)
 
         clock_str = time.strftime("%H:%M")
         clock_col = mix(INK, BG, 0.78)
@@ -6422,7 +7520,30 @@ class TouchscreenApp:
 
         self._draw_button(c, "wifi:refresh", MAIN_R - 210, BOTTOM_Y, 210, BOTTOM_H, "Scan networks", icon="refresh")
 
+    def _vo_tile_subtitle(self) -> str:
+        rel = (self.vo_status or {}).get("release") or {}
+        ver = str(rel.get("installed") or self.vo_touchscreen_version or "").strip()
+        pending = (self.vo_status or {}).get("pending") or []
+        if ver and pending:
+            return f"v{ver} · Update available"
+        if ver:
+            return f"v{ver} · Guards, Updates & Rollback"
+        return f"Guards, Updates & Rollback · {self.state.box_count} Box(es)"
+
     def _draw_settings_valve_oil(self, c: Canvas) -> None:
+        segs = [
+            ("vo_tab:guards", "Guards", self.vo_settings_tab == "guards"),
+            ("vo_tab:updates", "Updates", self.vo_settings_tab == "updates"),
+            ("vo_tab:rollback", "Rollback", self.vo_settings_tab == "rollback"),
+        ]
+        self._draw_topbar(c, "Valve Oil", back=True, segs=segs)
+        if self.vo_settings_tab == "updates":
+            self._draw_settings_vo_updates(c)
+            return
+        if self.vo_settings_tab == "rollback":
+            self._draw_settings_vo_rollback(c)
+            return
+
         items = (
             ("vo_keep_loaded_between_prints", True, "Keep filament loaded", "Leave Box filament loaded in the toolhead between prints"),
             ("vo_staggered_start_heating", False, "Staggered start heating", "Warm the bed first before heating the nozzle"),
@@ -6434,7 +7555,6 @@ class TouchscreenApp:
             ("vo_resonance_sweep", True, "Sweeping resonance test", "Use upstream Klipper sweeping test for Input Shaper"),
         )
         page = max(0, min(1, self.vo_settings_page))
-        self._draw_topbar(c, "Valve Oil", back=True, right_text=f"Page {page + 1} of 2")
         tf = c.font("body_semibold")
         sf = c.font("small")
 
@@ -6454,8 +7574,189 @@ class TouchscreenApp:
                           kind="default" if page > 0 else "muted")
         self._draw_button(c, "vo_set:page:1", MAIN_X + 162, BOTTOM_Y, 150, BOTTOM_H, "Next", icon="right",
                           kind="default" if page < 1 else "muted")
-        c.text(MAIN_R - sf.measure("Saved in Klipper variables.cfg"), _baseline(BOTTOM_Y, BOTTOM_H, sf),
-               "Saved in Klipper variables.cfg", sf, INK_3, BG)
+        plbl = f"Page {page + 1} of 2 · variables.cfg"
+        c.text(MAIN_R - sf.measure(plbl), _baseline(BOTTOM_Y, BOTTOM_H, sf), plbl, sf, INK_3, BG)
+
+    def _draw_settings_vo_updates(self, c: Canvas) -> None:
+        tf = c.font("body_semibold")
+        sf = c.font("small")
+        dim_f = c.font("button_note")
+
+        st_data = self.vo_status if isinstance(self.vo_status, dict) else {}
+        rel = st_data.get("release") or {}
+        au = st_data.get("auto_update") or {}
+        pending = st_data.get("pending") or []
+        job = st_data.get("job") or {}
+        upd_now = st_data.get("update_now") or {}
+        chk = st_data.get("check") or {}
+
+        vo_ver = str(rel.get("installed") or self.vo_touchscreen_version or "Unknown")
+        vo_chan = str(rel.get("channel") or "")
+        ui_ver = _short_version(self.vo_ui_version) or vo_ver
+        ts_ver = _short_version(self.vo_touchscreen_version or vo_ver)
+
+        # Top Version & Update Status card
+        c.round_rect(MAIN_X, BODY_Y, MAIN_W, 128, 14, SURFACE, AMBER_BORDER if pending else LINE)
+        ver_head = f"Valve Oil {vo_ver}" + (f" ({vo_chan})" if vo_chan else "")
+        c.text(MAIN_X + 16, _baseline(BODY_Y + 12, 26, tf), ver_head, tf, INK, SURFACE, clip=MAIN_R - 16)
+        paired = f"Touchscreen {ts_ver}  ·  Valve Oil UI {ui_ver}"
+        c.text(MAIN_X + 16, _baseline(BODY_Y + 42, 22, sf), paired, sf, INK_2, SURFACE, clip=MAIN_R - 16)
+
+        c.fill(MAIN_X + 16, BODY_Y + 74, MAIN_W - 32, 1, LINE)
+        if self.vo_action_busy:
+            status_line, status_col = self.vo_action_busy, AMBER
+        elif job.get("kind") == "update_now" and job.get("state") == "running":
+            logs = job.get("log") or []
+            tail = str(logs[-1]) if logs else "Installing update — do not power off…"
+            status_line, status_col = f"Updating: {tail}", AMBER
+        elif pending:
+            first = pending[0]
+            pv = first.get("version") or "new version"
+            kind_s = str(first.get("kind") or "release")
+            status_line = f"Update ready ({kind_s}): {pv}"
+            status_col = AMBER
+        elif self.vo_status_error:
+            status_line, status_col = f"Status service: {self.vo_status_error}", PINK
+        elif chk.get("result") == "ok":
+            status_line, status_col = "Valve Oil is up to date", GREEN
+        else:
+            status_line, status_col = "Tap Check for updates to query Valve Oil status", INK_2
+        c.text(MAIN_X + 16, _baseline(BODY_Y + 86, 26, sf), status_line, sf, status_col, SURFACE, clip=MAIN_R - 16)
+
+        # Toggle 1: Automatic updates
+        r1_y = BODY_Y + 142
+        auto_on = bool(au.get("enabled"))
+        c.round_rect(MAIN_X, r1_y, MAIN_W, 76, 13, SURFACE, LINE)
+        c.text(MAIN_X + 16, _baseline(r1_y + 11, 24, tf), "Automatic updates", tf, INK, SURFACE, clip=MAIN_R - 104)
+        c.text(MAIN_X + 16, _baseline(r1_y + 40, 22, sf),
+               "Automatically check and install Valve Oil updates when idle", sf, INK_2, SURFACE, clip=MAIN_R - 104)
+        self._draw_toggle_pill(c, MAIN_R - 84, r1_y + 20, 68, 36, auto_on)
+        self._btn("vo_upd:auto", MAIN_X, r1_y, MAIN_W, 76)
+
+        # Toggle 2: Dev / Experimental channel
+        r2_y = BODY_Y + 230
+        dev_on = bool(au.get("experimental"))
+        c.round_rect(MAIN_X, r2_y, MAIN_W, 76, 13, SURFACE, AMBER_BORDER if dev_on else LINE)
+        c.text(MAIN_X + 16, _baseline(r2_y + 11, 24, tf), "Dev channel (experimental)", tf, INK, SURFACE, clip=MAIN_R - 104)
+        c.text(MAIN_X + 16, _baseline(r2_y + 40, 22, sf),
+               "Follow pre-release development builds instead of stable releases", sf, INK_2, SURFACE, clip=MAIN_R - 104)
+        self._draw_toggle_pill(c, MAIN_R - 84, r2_y + 20, 68, 36, dev_on)
+        self._btn("vo_upd:dev", MAIN_X, r2_y, MAIN_W, 76)
+
+        # Bottom buttons: Check for updates + Update now
+        bw = (MAIN_W - 12) / 2.0
+        self._draw_button(c, "vo_upd:check", MAIN_X, BOTTOM_Y, bw, BOTTOM_H,
+                          "Checking…" if self.vo_action_busy else "Check for updates", icon="refresh")
+        can_update = bool(upd_now.get("allowed", False)) and (bool(pending) or au.get("source_checked") is False)
+        upd_lbl = "Update now" if can_update else ("Update blocked" if pending else "Up to date")
+        self._draw_button(c, "vo_upd:run", MAIN_X + bw + 12, BOTTOM_Y, bw, BOTTOM_H,
+                          upd_lbl, icon="check" if not pending else "refresh",
+                          kind="primary" if can_update else "default")
+
+    def _draw_settings_vo_rollback(self, c: Canvas) -> None:
+        tf = c.font("body_semibold")
+        sf = c.font("small")
+        dim_f = c.font("button_note")
+
+        st_data = self.vo_status if isinstance(self.vo_status, dict) else {}
+        un = st_data.get("uninstall") or {}
+        job = st_data.get("job") or {}
+
+        # Card 1: Touchscreen-only rollback (keeps Valve Oil installed)
+        c1_y = BODY_Y
+        c.round_rect(MAIN_X, c1_y, MAIN_W, 148, 14, SURFACE, LINE)
+        c.text(MAIN_X + 16, _baseline(c1_y + 12, 22, dim_f), "TOUCHSCREEN ONLY · KEEPS VALVE OIL", dim_f, AMBER, SURFACE)
+        c.text(MAIN_X + 16, _baseline(c1_y + 34, 26, tf), "Restore stock QIDI screen", tf, INK, SURFACE)
+        c.text(MAIN_X + 16, _baseline(c1_y + 64, 22, sf),
+               "Switches display back to qidi-client while keeping Valve Oil UI & macros.", sf, INK_2, SURFACE, clip=MAIN_R - 16)
+        self._draw_button(c, "vo_rb:screen", MAIN_X + 16, c1_y + 92, 260, 44,
+                          "Restore QIDI screen", icon="refresh", font_name="chip")
+
+        # Card 2: Full Valve Oil uninstall (restores stock QIDI firmware/UI/config)
+        c2_y = BODY_Y + 162
+        c.round_rect(MAIN_X, c2_y, MAIN_W, 174, 14, SURFACE, CRIMSON)
+        c.text(MAIN_X + 16, _baseline(c2_y + 12, 22, dim_f), "FULL UNINSTALL · RESTORES STOCK QIDI", dim_f, PINK, SURFACE)
+        c.text(MAIN_X + 16, _baseline(c2_y + 34, 26, tf), "Uninstall Valve Oil completely", tf, INK, SURFACE)
+        if job.get("kind") == "uninstall" and job.get("state") == "running":
+            desc = "Uninstall running — do not power off printer…"
+        elif un and not un.get("allowed", False):
+            blocked = un.get("blocked_by") or []
+            reason = "; ".join(str(b.get("message") or "") for b in blocked if b.get("message")) or "Blocked"
+            desc = f"Blocked: {reason}"
+        else:
+            desc = "Removes Valve Oil macros, Web UI, touchscreen, and restores stock QIDI."
+        c.text(MAIN_X + 16, _baseline(c2_y + 64, 22, sf), desc, sf, INK_2, SURFACE, clip=MAIN_R - 16)
+
+        # Undo OS optimizations toggle row inside Uninstall card
+        opt_y = c2_y + 96
+        c.text(MAIN_X + 16, _baseline(opt_y, 34, sf), "Undo OS optimizations (reboots host)", sf, INK, SURFACE)
+        self._draw_toggle_pill(c, MAIN_X + 318, opt_y, 64, 34, self.vo_undo_opt)
+        self._btn("vo_rb:undo_opt", MAIN_X + 12, opt_y - 4, 380, 42)
+
+        self._draw_button(c, "vo_rb:uninstall", MAIN_R - 236, c2_y + 118, 220, 44,
+                          "Uninstall Valve Oil", icon="warn", kind="danger", font_name="chip")
+
+        self._draw_button(c, "back", MAIN_X, BOTTOM_Y, 150, BOTTOM_H, "Back")
+
+    def _draw_vo_action_modal(self, c: Canvas) -> None:
+        m = self.vo_action_modal
+        if not m:
+            return
+        self.buttons.clear()
+        kind = m.get("kind")
+
+        mx, my, mw, mh = 104, 78, 592, 324
+        is_danger = (kind == "uninstall_vo")
+        c.round_rect(mx - 4, my - 4, mw + 8, mh + 8, 18, BG, LINE)
+        c.round_rect(mx, my, mw, mh, 16, SURFACE, CRIMSON if is_danger else AMBER)
+
+        bf = c.font("body_semibold")
+        sf = c.font("body")
+        sm = c.font("small")
+
+        if kind == "update_now":
+            title = "Install Valve Oil update now?"
+            lines = (
+                "Valve Oil will download and install the pending update.",
+                "Klipper, Moonraker, and the screen will briefly restart.",
+                "Do not turn off the printer until the update finishes.",
+            )
+            confirm_lbl = "Update now"
+            confirm_kind = "primary"
+        elif kind == "rollback_screen":
+            title = "Restore stock QIDI touchscreen?"
+            lines = (
+                "Stops Valve Oil touchscreen and starts QIDI's stock screen.",
+                "Valve Oil macros, Box firmware, and Web UI stay installed.",
+                "You can re-enable Valve Oil touchscreen later via installer/SSH.",
+            )
+            confirm_lbl = "Restore QIDI screen"
+            confirm_kind = "primary"
+        else:
+            title = "Uninstall Valve Oil completely?"
+            opt_txt = (
+                "OS optimizations WILL be undone and the printer will reboot."
+                if self.vo_undo_opt
+                else "OS optimizations will be kept; services will restart."
+            )
+            lines = (
+                "Removes Valve Oil, restores QIDI stock config, Fluidd, and screen.",
+                opt_txt,
+                "Do not turn off the printer while uninstall is running.",
+            )
+            confirm_lbl = "Uninstall Valve Oil"
+            confirm_kind = "danger"
+
+        c.text(mx + 22, _baseline(my + 16, 28, bf), title, bf, PINK if is_danger else INK, SURFACE)
+        c.fill(mx + 20, my + 52, mw - 40, 1, LINE)
+        c.round_rect(mx + 22, my + 68, mw - 44, 168, 12, BG, LINE)
+        for i, line in enumerate(lines):
+            c.text(mx + 36, _baseline(my + 86 + i * 44, 28, sf if i == 0 else sm),
+                   line, sf if i == 0 else sm, INK if i == 0 else INK_2, BG, clip=mx + mw - 56)
+
+        self._draw_button(c, "vo_modal:cancel", mx + 22, my + mh - 64, 160, 48, "Cancel")
+        self._draw_button(c, "vo_modal:confirm", mx + mw - 248, my + mh - 64, 226, 48,
+                          confirm_lbl, kind=confirm_kind)
 
     def _draw_settings_bed_mesh(self, c: Canvas) -> None:
         st = self.state
@@ -7774,22 +9075,30 @@ class TouchscreenApp:
 
     def _draw_settings_about(self, c: Canvas) -> None:
         self._draw_topbar(c, "About & stats", back=True)
-        c.round_rect(MAIN_X, BODY_Y, MAIN_W, 260, 14, SURFACE, LINE)
+        rel = (self.vo_status or {}).get("release") or {}
+        vo_ver = str(rel.get("installed") or self.vo_touchscreen_version or "Unknown")
+        vo_chan = str(rel.get("channel") or "")
+        vo_commit = str(rel.get("commit") or "")
+        vo_str = vo_ver + (f" ({vo_chan}" + (f" · {vo_commit}" if vo_commit else "") + ")" if vo_chan else "")
+        ui_ver = _short_version(self.vo_ui_version) or vo_ver
+        ts_ver = _short_version(self.vo_touchscreen_version or vo_ver)
         thumb_mode = "Pillow enabled" if Image is not None else "No Pillow"
         rows = (
+            ("Valve Oil", vo_str),
+            ("UI & Screen", f"UI {ui_ver}  ·  Touchscreen {ts_ver}"),
             ("Moonraker", f"{self.moonraker_url} ({'connected' if self.state.connected else 'disconnected'})"),
             ("Thumbnails", f"{thumb_mode} · {len(self.state.filament_db)} filaments loaded"),
             ("Last compose", f"{self.last_compose_ms:.1f} ms  (diff {self.last_diff_ms:.1f} ms, fb {self.last_fb_ms:.1f} ms)"),
-            ("Dirty region", f"{self.last_dirty_rects} rect(s) · {self.last_dirty_pct:.1f}% of screen"),
-            ("Process RSS", f"{_process_rss_mb():.1f} MiB · Boxes: {self.state.box_count}"),
+            ("Process RSS", f"{_process_rss_mb():.1f} MiB · Boxes: {self.state.box_count} · {self.last_dirty_rects} rect(s)"),
         )
+        c.round_rect(MAIN_X, BODY_Y, MAIN_W, 316, 14, SURFACE, LINE)
         bf = c.font("body")
         for idx, (k, v) in enumerate(rows):
-            ry = BODY_Y + 12 + idx * 48
+            ry = BODY_Y + 12 + idx * 50
             if idx:
                 c.fill(MAIN_X + 16, ry - 6, MAIN_W - 32, 1, LINE)
             c.text(MAIN_X + 18, _baseline(ry, 36, bf), k, bf, INK_2, SURFACE)
-            c.text(MAIN_X + 190, _baseline(ry, 36, bf), v, bf, INK, SURFACE, clip=MAIN_R - 18)
+            c.text(MAIN_X + 178, _baseline(ry, 36, bf), v, bf, INK, SURFACE, clip=MAIN_R - 18)
 
     def _draw_klipper_error(self, c: Canvas) -> None:
         c.fill(0, 0, WIDTH, HEIGHT, BG)
