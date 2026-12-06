@@ -50,6 +50,7 @@ AUTO_UPDATE_OFF = "Automatic updates are off: the hourly update check only shows
 AUTO_UPDATE_NOT_SCHEDULED = "The update check isn't scheduled on this printer yet; the next install (./install.sh) schedules it."
 AUTO_UPDATE_NOT_INSTALLED = "Update check: Valve Oil is not installed, so there is nothing to check."
 AUTO_UPDATE_CHECKED_NOT_ENROLLED = "Update check: automatic updates are off, so nothing was installed; what is waiting is shown in Fluidd, Valve Oil UI, and the printer warnings."
+AUTO_UPDATE_CHECKED_ONLY = "Update check: checked only, so nothing was installed; automatic updates install what is waiting at their next run."
 AUTO_UPDATE_STATE_UNREADABLE = "Valve Oil's installed state or the printer's firmware could not be read."
 AUTO_UPDATE_DISABLE_FAILED = "The update check's units could not be removed."
 AUTO_UPDATE_ALREADY_CURRENT = "Auto-update check: already current."

@@ -199,7 +199,10 @@ Turn automatic updates on or off with the **Automatic updates** switch in Fluidd
 ~/valve-oil/auto-update.sh --disable   # turn them off
 ~/valve-oil/auto-update.sh --status    # whether they're on, the update window, the last check, and what's waiting
 ~/valve-oil/auto-update.sh --run       # check now; installs only with automatic updates on
+~/valve-oil/auto-update.sh --run --check-only   # check now and install nothing, as Check now does
 ```
+
+**Check now**, on Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen, runs the check straight away instead of waiting for the next hour. It only looks, with automatic updates on or off, so it installs nothing and the printer can keep printing. The screen then shows what's waiting, and **Update now** installs it. Automatic updates still install it at their next check. It can't start while another check, an update, or an uninstall runs, and **Update now** and **Uninstall** can't start until it finishes.
 
 Automatic updates use `sudo` with QIDI's default password, `qiditech`. On a printer whose `qidi` password has been changed, they can't install releases or the QIDI firmware update.
 

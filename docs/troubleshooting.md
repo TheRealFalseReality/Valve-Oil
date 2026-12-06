@@ -302,5 +302,6 @@ It prints the installed Valve Oil version, QIDI's firmware versions for every bo
 - **Automatic update output:** `journalctl -u vo-auto-update.service --since "2 days ago"`.
 - **QIDI firmware update output:** `~/.cache/valve-oil/firmware-update/update.log` and `qidi-package.log` beside it, and `journalctl -u vo-firmware-update.service --since "2 days ago"`.
 - **Update now output:** `~/.cache/valve-oil/status/job.log`, the log **Show log** shows in Fluidd and Valve Oil UI.
+- **Check now output:** `~/.cache/valve-oil/status/check.log`, from the last **Check now** on Valve Oil UI's Updates screen.
 - **`moonraker.log`:** `~/printer_data/logs/moonraker.log`, for Fluidd or file upload problems.
 - **The sliced file**, for print problems: attach the `.gcode` or `.gcode.3mf`, zipped.

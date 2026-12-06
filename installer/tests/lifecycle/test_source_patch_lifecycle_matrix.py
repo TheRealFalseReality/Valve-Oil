@@ -45,7 +45,7 @@ from installer.runtime.auto_update import (
     staging_root,
     state_path,
 )
-from installer.runtime.cli import main
+from installer.runtime.cli import main, parse_args
 from installer.runtime.locking import acquire
 from installer.runtime.backup import load_backup_snapshot, snapshot_runtime_tree
 from installer.runtime.bootstrap import copy_bundle
@@ -1763,6 +1763,59 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                                        read_session=forbidden)
         self.assertEqual(result.action, "skipped-active-print")
         self.assertTrue(all(item.blocked_by[0].code == "printing" for item in valve_oil_status.load_status(paths).pending))
+
+    def test_a_check_asked_for_on_an_enrolled_printer_only_looks(self):
+        # Valve Oil UI's Check now runs `auto-update --run --check-only` whether or not automatic updates are on. On an
+        # enrolled printer it publishes what is waiting and why it hasn't run, as the automatic run would, but installs,
+        # reconciles, flashes, restarts, and uses sudo for nothing, and leaves the checksum state the next automatic
+        # run decides from as it was, so that run still installs what this check found.
+        printer_root, paths, urlopen, forbidden, state = self._waiting_printer()
+        env = build_env(printer_root, moonraker_url="http://moonraker.invalid/printer/objects/query?print_stats")
+        env["VO_AUTO_UPDATE_CHECKSUM_URL"] = "https://example.invalid/latest.sha256"
+        enrollment_path(paths).write_text("1\n", encoding="utf-8")
+        recorded = {"available_checksum": "1" * 64, "available_channel": "release", "latest_checksum": "1" * 64,
+                    "latest_channel": "release"}
+        state_path(paths).write_text(json.dumps(recorded), encoding="utf-8")
+        before = snapshot_tree(printer_root)
+        held_shared = []
+
+        def check(**kwargs):
+            from installer.runtime.locking import acquire_shared
+
+            # Print admission can proceed throughout, as for an unenrolled check.
+            with acquire_shared(paths.lock_path):
+                held_shared.append(True)
+            return run_auto_update_check(**kwargs, urlopen=urlopen, run=forbidden, start_firmware=forbidden,
+                                         deliver=forbidden, read_session=forbidden)
+
+        with mock.patch("installer.runtime.cli.prefetch_latest_release",
+                        side_effect=lambda environ, **kwargs: auto_update.prefetch_latest_release(environ, urlopen=urlopen)), \
+                mock.patch("installer.runtime.cli.run_auto_update_check", side_effect=check), \
+                mock.patch("installer.runtime.cli.repair_installer_ownership", side_effect=forbidden), \
+                mock.patch("installer.runtime.cli.recover_pending_system_optimization", side_effect=forbidden), \
+                mock.patch("installer.runtime.cli.maybe_reconcile_system_optimizations", side_effect=forbidden), \
+                mock.patch("installer.runtime.cli.maybe_schedule_host_reboot", side_effect=forbidden), \
+                mock.patch("installer.runtime.cli.maybe_schedule_recommended_reboot", side_effect=forbidden), \
+                mock.patch("installer.runtime.auto_update._complete_pending_activation", side_effect=forbidden):
+            output = io.StringIO()
+            self.assertEqual(main(["auto-update", "--run", "--check-only", "--plain"], bundle_root=REPO_ROOT,
+                                  environ=env, stream=output), 0)
+        self.assertEqual(held_shared, [True])
+        self.assertIn(messages.AUTO_UPDATE_CHECKED_ONLY, output.getvalue())
+        self.assertFalse(any(url.endswith(".tar.gz") for url in state["opened"]))
+        self.assertEqual(json.loads(state_path(paths).read_text(encoding="utf-8")), recorded)
+        self.assertTrue(paths.restart_marker_path.exists())
+        written = {valve_oil_status.STATUS_FILE, valve_oil_status.LOCK_FILE, ".vo_installer.lock"}
+        after = snapshot_tree(printer_root)
+        self.assertEqual({key: value for key, value in after.items() if key not in written},
+                         {key: value for key, value in before.items() if key not in written})
+        status = valve_oil_status.load_status(paths)
+        self.assertEqual((status.check.enrolled, status.check.result), (True, "ok"))
+        self.assertEqual([item.kind for item in status.pending], ["release", "firmware", "board"])
+        # --check-only belongs to a run of the check.
+        for argv in (["auto-update", "--status", "--check-only"], ["install", "--check-only"]):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                parse_args(argv)
 
     def test_enrolled_check_starts_the_firmware_update_still_waiting_after_the_release(self):
         # The mirror was unreachable when the release was installed; the release is current now.
