@@ -21,7 +21,10 @@ Evidence qualifiers are defined in `openspec/observations/README.md`. Sources: t
 ## Frame format
 
 - **Harness-recovered:** a frame is `AA 55`, the device address, the command id, the payload length, the payload, and a CRC-16/ARC (polynomial `0xA001` reflected, initial value 0) of everything before it, big-endian. `box_protocol.CMD` maps command names to ids and `REV_SLAVE_CMD` maps them back. Device types are `multicolor` 1, `buffer` 2, and `rack` 3. Addresses `1`–`127` are leased to Boxes, `128` is the rack, and `129` the buffer.
-- **Harness-recovered:** discovery broadcasts `GET_UUID` (command 1) to address 0 with a 4-byte payload that changes between broadcasts. A device answers `UUID_ACK` (command 2) whose payload starts with its 12-byte chip id. The host then saves that id as `box0_mcu_id` through `box3_mcu_id` (`MAX_PERSIST_BOX_SLOTS` 4) and keeps address leases in `box485_leases` (24 h default lease). Printers that have only had USB Boxes have none of these variables.
+- **Harness-recovered:** discovery broadcasts `GET_UUID` (command 1) to address 0 with a 4-byte payload that changes between broadcasts. A device answers `UUID_ACK` (command 2) whose payload starts with its 12-byte chip id. The host then saves that id as `box0_mcu_id` through `box3_mcu_id` (`MAX_PERSIST_BOX_SLOTS` 4) and keeps address leases in `box485_leases` (24 h default lease).
+- **Static-recovered:** on `01.01.07.02`, `box485_multicolor.so` has `_set_persisted_slot_mcu_id` and `BOX_CLEAR_MCU_IDS`; the USB Box module `box_device.so` has no symbol that saves a Box id.
+- **Runtime-confirmed:** a test Max 4 on `01.01.07.02` with two USB Boxes and no RS-485 hardware had none of these variables (2026-12-03).
+- **Unresolved, user report (issue #479):** an operator Max 4 on `01.01.07.02` with one USB Box, treated as never having had RS-485 hardware, had `box0_mcu_id` through `box3_mcu_id` saved. How they were written is unknown, so saved ids are no evidence of RS-485 hardware.
 
 ## Misconfigured port
 

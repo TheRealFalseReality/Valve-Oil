@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 from installer.runtime import box_config
-from installer.tests.helpers import REPO_ROOT, temp_path
+from installer.tests.helpers import REPO_ROOT, _JsonResponse, moonraker_http, temp_path
 
 MONITOR = box_config.monitor()
 
@@ -25,6 +25,7 @@ class Printer:
         self.by_id.mkdir()
         (self.by_id / "usb-Klipper_QIDI_MAIN_V2_1.0.12_M41N-if00").write_text("")
         self.now, self.events, self.restarts, self.busy = 0.0, [], 0, None
+        self.print_started = False  # a print that started after the monitor's idle check
 
     def box(self, serial: str) -> str:
         return str(self.by_id / f"usb-Klipper_QIDI_BOX_V2_1.2.1_{serial}-if00")
@@ -48,6 +49,8 @@ class Printer:
 
     def run(self, *, patched=True):
         def restart():
+            if self.print_started:
+                raise MONITOR.PrintRunning("a print is running or paused")
             self.restarts += 1
 
         return MONITOR.run(str(self.data), boxes_now=lambda: MONITOR.connected(str(self.by_id)),
@@ -173,6 +176,44 @@ class BoxConfigTests(unittest.TestCase):
         printer.run()
         self.assertGreaterEqual(printer.now, 630)
         self.assertEqual((printer.box_cfg.read_text(), printer.restarts), ("# No Box Config\n", 2))
+
+    def test_a_print_started_after_the_idle_check_holds_klippers_restart_until_it_ends(self):
+        # box.cfg is written once the printer is idle; a print that starts before the restart isn't ended by it.
+        printer = Printer("# No Box Config\n")
+        printer.plug("AAA")
+        printer.print_started = True
+        printer.at(900, lambda: setattr(printer, "print_started", False))
+        printer.run()
+        self.assertGreaterEqual(printer.now, 900)
+        self.assertEqual(printer.restarts, 1)
+        self.assertEqual(printer.box_cfg.read_text(), MONITOR.generate([printer.box("AAA")]))
+
+    def test_klipper_is_restarted_only_when_moonraker_reports_no_print(self):
+        printing = {"print_stats": {"state": "standby"}, "virtual_sdcard": {"is_active": True}}
+        cases = (("ready", printing, True), ("ready", {"print_stats": {"state": "paused"},
+                                                      "virtual_sdcard": {"is_active": False}}, True),
+                 ("ready", {"print_stats": {"state": "standby"}}, True),  # no print state: fails closed
+                 ("ready", {"print_stats": {"state": "standby"}, "virtual_sdcard": {"is_active": False}}, False),
+                 ("shutdown", printing, False))
+        for klippy_state, status, refused in cases:
+            restarts = []
+
+            def urlopen(request, timeout=0):
+                url = getattr(request, "full_url", str(request))
+                if "/machine/services/restart" in url:
+                    restarts.append(url)
+                    return _JsonResponse({"result": "ok"})
+                if "/server/info" in url:
+                    return _JsonResponse({"result": {"klippy_state": klippy_state}})
+                return _JsonResponse({"result": {"status": status}})
+
+            with self.subTest(klippy_state=klippy_state, status=status), moonraker_http(urlopen) as moonraker:
+                if refused:
+                    with self.assertRaises(MONITOR.PrintRunning):
+                        MONITOR.restart_klipper(moonraker)
+                else:
+                    MONITOR.restart_klipper(moonraker)
+                self.assertEqual(len(restarts), 0 if refused else 1)
 
     def test_box_cfg_is_left_to_the_app_or_the_operator_when_valve_oil_doesnt_own_it(self):
         # QIDI's firmware package installs a box.cfg of comments, which lists no Box.

@@ -926,16 +926,16 @@ When parts were cancelled before a power loss, optimized configuration SHALL, af
 - **THEN** the toolhead lifts and goes to the chute before the rest of the filament change, which moves the toolhead and extruder, and the cancelled part's lines after `TOOL_CHANGE_END` are dropped
 
 ### Requirement: Spoolman spools follow the loaded QIDI Box slot
-Valve Oil's configuration SHALL keep an operator-assigned Spoolman spool for each QIDI Box slot and the external spool, and SHALL make the loaded slot's spool Moonraker's active spool whenever the slot recorded as loaded changes.
+Valve Oil's configuration SHALL keep an operator-assigned Spoolman spool for each QIDI Box slot and the external spool, SHALL keep each spool in at most one slot, and SHALL make the loaded slot's spool Moonraker's active spool whenever the slot recorded as loaded changes.
 
 #### Scenario: A slot is loaded
-- **WHEN** at least one slot has a spool and the slot recorded as loaded changes
+- **WHEN** at least one slot or tag has a spool and the slot recorded as loaded changes
 - **THEN** that slot's spool becomes the active spool, or no spool is active when that slot has none
 - **AND** the external spool's spool applies when no Box slot is loaded or the Box is disabled
 
 #### Scenario: No slot spools are assigned
-- **WHEN** no slot has a spool
-- **THEN** the active spool is never changed
+- **WHEN** no slot and no tag has a spool
+- **THEN** the active spool is never changed, and tag reads print nothing to the console
 
 #### Scenario: Moonraker is unavailable
 - **WHEN** Moonraker is not connected or has no Spoolman section
@@ -944,7 +944,23 @@ Valve Oil's configuration SHALL keep an operator-assigned Spoolman spool for eac
 #### Scenario: Assigning spools
 - **WHEN** the operator runs `VO_SPOOLMAN_SLOT` with a slot number and spool ID, with only a spool ID, or with `RESET=1`
 - **THEN** the named slot, the loaded slot, or every slot is assigned or cleared, the assignment is saved, and the active spool is updated immediately
+- **AND** a spool assigned to a slot leaves any other slot, and `RESET=1` also forgets every tag's spool
 - **AND** without parameters the command lists the assignments and the loaded slot, and names a missing Moonraker Spoolman connection
+
+### Requirement: Spoolman spools follow spool tags
+On USB Boxes running the Valve Oil Box firmware, a spool assigned to a slot SHALL become the spool of the tag last read in that slot, a tag read in a slot SHALL give the slot that tag's spool, and tags SHALL be told apart by their UIDs without the UIDs being recorded.
+
+#### Scenario: A tagged spool is inserted
+- **WHEN** QIDI's read of a slot accepts a tag that has a spool
+- **THEN** that spool becomes the slot's spool and leaves any other slot
+
+#### Scenario: A spool with a new tag replaces a slot's spool
+- **WHEN** QIDI's read of a slot accepts a tag that has no spool, while any slot or tag has one
+- **THEN** the slot's spool is cleared so the spool it held is not charged, the console says how to choose one, and Valve Oil UI lists the slot as needing a spool until one is given
+
+#### Scenario: A read finds no tag
+- **WHEN** QIDI's read of a slot ends without accepting a tag, or its two confirming reads came from different tags
+- **THEN** no slot's spool changes
 
 ### Requirement: QIDI Box processor temperature
 Valve Oil's configuration SHALL provide a temperature sensor named `BoxN_MCU` for the processor of each USB QIDI Box Klipper is configured with, numbered as that Box's MCU, and none when no Box is configured. These sensors SHALL set no temperature limits.
@@ -1109,16 +1125,28 @@ On printers with QIDI's closed-loop X/Y drivers, while the X/Y homing guard is o
 - **THEN** homing fails before the toolhead moves, with an error saying a motor firmware upgrade is running
 
 ### Requirement: QIDI RS-485 device evidence
-Valve Oil's configuration SHALL detect QIDI RS-485 Boxes, buffers, and racks, and evidence that one was attached, without changing how QIDI's code talks to them. Once detected, it SHALL record RS-485 frames in both directions, QIDI's RS-485 log lines, and status changes outside `klippy.log`, keep a shareable report current, and ask once per Klipper start for an issue. Chip ids and USB serial numbers SHALL be salted hashes. `VO_RS_BOX_REPORT` SHALL write the report on demand.
+Valve Oil's configuration SHALL detect QIDI RS-485 Boxes, buffers, and racks without changing how QIDI's code talks to them. Once detected, it SHALL record RS-485 frames in both directions, QIDI's RS-485 log lines, and status changes outside `klippy.log`, keep a shareable report current, and ask once per Klipper start for an issue. Chip ids and USB serial numbers SHALL be salted hashes. `VO_RS_BOX_REPORT` SHALL write the report on demand.
 
 #### Scenario: Printer without RS-485 hardware
-- **WHEN** no RS-485 adapter, device, or saved RS-485 Box id is present
+- **WHEN** no RS-485 adapter, device, or non-Klipper USB serial adapter is present
 - **THEN** no RS-485 log, report, or salt file is written unless `VO_RS_BOX_REPORT` runs
 - **AND** QIDI's code retries its missing adapter every 30 s instead of every 2 s, and detection runs every minute instead of every 10 s, until RS-485 hardware is seen
 
 #### Scenario: RS-485 hardware is attached
-- **WHEN** QIDI's RS-485 code opens its adapter or an RS-485 device or saved RS-485 Box id appears
+- **WHEN** QIDI's RS-485 code opens its adapter, an RS-485 device registers or sends traffic, or a non-Klipper USB serial adapter appears
 - **THEN** every frame in both directions is recorded with its time, address, command, and payload, identical repeats are counted rather than repeated, and the console asks once for an issue with the report and log
+
+#### Scenario: Only saved RS-485 Box ids or leases
+- **WHEN** saved variables hold RS-485 Box ids or address leases and nothing else points to RS-485 hardware
+- **THEN** nothing is recorded and the console asks for nothing, and a report written by `VO_RS_BOX_REPORT` lists them with the ids as salted hashes
+
+### Requirement: RS-485 report keeps Klipper's main loop free
+Keeping the RS-485 report current SHALL hold Klipper's main loop only to read the printer's state. Hashing QIDI's modules, reading the kernel log, and writing the report SHALL happen outside it, and the hashes and kernel log SHALL be read again only when the modules or the USB serial devices change.
+
+#### Scenario: Report rewritten while recording
+- **WHEN** RS-485 hardware is being recorded and the report is due
+- **THEN** Klipper's main loop reads the printer's state and moves on, and the report file is written without holding it
+- **AND** `VO_RS_BOX_REPORT`, and the report at shutdown, read the kernel log again and are written before they return
 
 ### Requirement: QIDI RS-485 code stays off Klipper MCU ports
 Valve Oil's configuration SHALL keep QIDI's RS-485 code from opening a serial port that belongs to a Klipper MCU, and SHALL say in the console how to fix `[box485] serial_port`.
@@ -1796,11 +1824,16 @@ On the Plus 5, Valve Oil's macros SHALL use the Plus 5's homing sequence, positi
 - **THEN** its start path follows the Plus 5 start-print contract, including the Plus 5 prime line and `M1006 Z` temperature compensation
 
 ### Requirement: Plus 5 and Smart 5 extruder current
-On the Plus 5 and Smart 5, Valve Oil SHALL run the extruder motor at 0.6 A, below QIDI's 0.857 A, so its toolhead driver doesn't overheat in a hot chamber.
+On the Plus 5 and Smart 5, Valve Oil SHALL run the extruder motor at 0.7 A, below QIDI's 0.857 A, so its toolhead driver doesn't overheat in a hot chamber.
 
-#### Scenario: Extruder runs at 0.6 A
+#### Scenario: Extruder runs at 0.7 A
 - **WHEN** Klipper starts on a Plus 5 or Smart 5 with Valve Oil installed
-- **THEN** the TMC2209 extruder driver's `run_current` is 0.6 A, where QIDI set 0.857 A
+- **THEN** the TMC2209 extruder driver's `run_current` is 0.7 A, where QIDI set 0.857 A
+
+#### Scenario: An install at 0.6 A moves to 0.7 A
+- **WHEN** Valve Oil is installed over a release that set the extruder to 0.6 A (26.11.23.3 to 26.11.29.1)
+- **THEN** the extruder's `run_current` becomes 0.7 A
+- **AND** uninstall puts back QIDI's 0.857 A
 
 ### Requirement: Writing a slot's filament to a spool tag
 On a USB Box running the Valve Oil Box firmware, Valve Oil configuration SHALL, on operator request, write a filament from the printer's filament database, by default the slot's own, and up to four colors to the tag of the spool in that slot, then read the tag back and report whether the write took. It MUST NOT write a tag that is locked, a Bambu Lab tag, or a tag holding another brand's data.
@@ -1874,3 +1907,60 @@ Valve Oil's macros SHALL run `Z_TILT_ADJUST` only when Klipper has a `z_tilt` ob
 #### Scenario: Bed screw check without screw positions
 - **WHEN** `VO_CORNER_BED_SCREW_CHECK` runs on a printer without `[screws_tilt_adjust]`
 - **THEN** it stops before homing and says the printer has no bed screw positions set up
+
+### Requirement: Pending configuration status reflects unsaved values
+
+Valve Oil SHALL report pending configuration changes when current saveable values or deleted saved sections differ from confirmed persisted state, or an attempted save remains unconfirmed. With confirmed persistence, repeating or reverting an edit SHALL not leave a false pending indication. Save failure SHALL not acknowledge unsaved values.
+
+#### Scenario: An edit repeats or returns to a saved value
+
+- **WHEN** a configuration setter repeats a saved value, an edit returns to that value, or a newly added section is removed before saving
+- **THEN** those operations leave no pending item unless other unsaved changes remain
+- **AND** saved values outside the generated autosave block are also recognized
+
+#### Scenario: A background or native save succeeds
+
+- **WHEN** configuration values are written and flushed to storage and the persisted state is read back
+- **THEN** the pending items reflect differences from that saved state
+- **AND** with no newer differences the native pending flag is false for all UI consumers
+
+#### Scenario: A saved value spans several lines
+
+- **WHEN** a bed mesh profile's indented `points` are saved and read back with the indentation stripped
+- **THEN** the saved profile is not pending
+
+#### Scenario: A re-added section lacks a saved option
+
+- **WHEN** a saved autosave section is removed and added again without one of its saved options
+- **THEN** the section is pending, since saving would drop that option
+
+#### Scenario: A native save without restart is confirmed
+
+- **WHEN** QIDI's `SAVE_CONFIG_QD` has written printer.cfg
+- **THEN** reading it back to confirm the save runs off Klipper's main loop, and later saves wait for it
+
+#### Scenario: A native save is refused before writing
+
+- **WHEN** a native save fails before printer.cfg changes, such as for an option that conflicts with an included file
+- **THEN** persistence is not marked unconfirmed
+- **AND** reverting the edit leaves nothing pending
+
+#### Scenario: Edits arrive while a background save is running
+
+- **WHEN** the worker saves one snapshot and newer values or section removals arrive before completion is reconciled
+- **THEN** only the snapshot confirmed on disk becomes the saved baseline
+- **AND** newer differences remain pending, including an edit back to a value from before the save
+- **AND** a delayed older completion cannot replace a newer acknowledged save
+
+#### Scenario: Saving or confirming persistence fails
+
+- **WHEN** a write, storage flush or persisted-state read fails
+- **THEN** the prior confirmed baseline remains authoritative and unsaved changes remain pending
+- **AND** the error is reported rather than announcing a completed save
+- **AND** reverting an edit after a failed write or flush does not claim that disk contents are unchanged; the pending indication remains until a save is confirmed
+
+#### Scenario: A saved section is removed
+
+- **WHEN** an operator removes a previously saved section
+- **THEN** its removal remains pending until it is absent from the persisted configuration
+- **AND** background saving supports removal of the final autosave section

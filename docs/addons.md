@@ -2,9 +2,13 @@
 
 [← Back to the docs](README.md)
 
-Add-ons are optional programs that Valve Oil installs, updates, and removes for you. Each one runs from its own folder. OctoEverywhere and Obico come with their own copy of the Python packages they need, which ship with Valve Oil. Tailscale and ZeroTier are downloaded from Tailscale and ZeroTier when you install them. Installing an add-on doesn't install system packages, doesn't change files in `printer_data/config`, and doesn't turn on Moonraker's update manager. QIDI firmware updates leave add-ons and their settings in place.
+Add-ons are optional programs that Valve Oil installs, updates, and removes for you. Each one runs from its own folder under `~/vo-addons/`, as its own service at a lower priority than Klipper. Installing an add-on doesn't install system packages, doesn't change files in `printer_data/config`, and doesn't turn on Moonraker's update manager, which their own installers do. QIDI firmware updates leave add-ons and their settings in place.
+
+If you installed an add-on with its own installer, Fluidd shows it as installed outside Valve Oil and leaves it alone.
 
 The add-ons are [OctoEverywhere](#octoeverywhere), [Obico](#obico), [Tailscale](#tailscale), and [ZeroTier](#zerotier).
+
+Valve Oil's Add-ons page also lets you [connect to Spoolman](spoolman.md#setting-it-up). It does not install Spoolman on the printer.
 
 OctoEverywhere and Obico both give remote access to Fluidd and the camera, print notifications, and AI failure detection, so only one of them can be installed at a time. To switch, remove the one you have first. Fluidd's **Install** for the other says which one to remove.
 
@@ -14,13 +18,11 @@ Tailscale and ZeroTier each put the printer on your own private network, so your
 
 Open Fluidd's **Settings** and go to **Add-ons**. Each add-on has an **Install** button. Installing takes about a minute and shows its progress, with the full log one click away. **Remove** asks first, then stops the add-on and deletes it with its settings.
 
-Add-ons can be installed, updated, or relinked only while the printer isn't printing or running G-code such as a calibration, since building one takes CPU time and memory those need. A heater that is on doesn't stop it. One change runs at a time, and it keeps running if you close the page.
-
-Fluidd's **Add-ons** section talks to the printer it was opened from. Moonraker decides who may use it, the same way it does for Fluidd itself.
+Add-ons can be installed, updated, or relinked only while the printer isn't printing or running G-code such as a calibration. One change runs at a time, and it keeps running if you close the page.
 
 ## Updating
 
-Each Valve Oil release pins the version of every add-on it offers. When you install or update Valve Oil, including through automatic updates, installed add-ons move to that release's version. If an add-on's new version doesn't keep running, or Tailscale's or ZeroTier's new version can't be downloaded, the version you had stays and the install says so. Valve Oil also says when an add-on update fails, and the rest of the update still goes ahead.
+Each Valve Oil release pins the version of every add-on it offers. When you install or update Valve Oil, including through automatic updates, installed add-ons move to that release's version. If an add-on's new version doesn't work, the version you had stays, the install says so, and the rest of the update still goes ahead.
 
 ## From SSH
 
@@ -50,15 +52,12 @@ After installing, the OctoEverywhere panel under **Add-ons** shows whether it's 
 
 ### What it changes
 
-OctoEverywhere's own installer is written for many kinds of printer. On a QIDI printer it also installs system packages, removes the `ntp` and `ntpdate` packages, rewrites the clock settings, and adds itself to Moonraker's update manager. That last change turns on Moonraker's update panel in Fluidd, which then offers to upgrade the printer's Debian packages, and QIDI warns against using that panel after installing OctoEverywhere. Valve Oil's install does none of that. It installs:
+- It lives in `~/vo-addons/octoeverywhere/`, with its settings and identity in `~/vo-addons/octoeverywhere-data/`.
+- Its service is `octoeverywhere`, listed in Fluidd's power menu. Its log is `octoeverywhere.log` in Fluidd's **Logs**.
+- Its remote access opens the Fluidd on port 80.
+- It uses about 55 MB of memory, and during a print about 14% of one CPU core.
 
-- the OctoEverywhere release and its packages in `~/vo-addons/octoeverywhere/`;
-- its settings and identity in `~/vo-addons/octoeverywhere-data/`;
-- the `octoeverywhere` service, running on CPUs 0 and 3, away from Klipper's CPUs, at a lower priority than Klipper.
-
-Its log is `octoeverywhere.log` in Fluidd's **Logs**. Fluidd's power menu lists the `octoeverywhere` service with **Restart**, **Stop**, and **Start**. Valve Oil sets OctoEverywhere's remote access to open the Fluidd on port 80. OctoEverywhere uses about 55 MB of the printer's memory. During a print it also uses about 14% of one CPU core, mostly for the camera snapshots it takes every few seconds while printing.
-
-Removing OctoEverywhere deletes its identity, so installing it again later gives a new printer to link. If you installed OctoEverywhere with its own installer, Fluidd shows it as installed outside Valve Oil and leaves it alone.
+Removing OctoEverywhere deletes its identity, so installing it again later gives a new printer to link.
 
 ## Obico
 
@@ -80,19 +79,13 @@ Click **Change** next to the server to choose Obico Cloud or your own Obico serv
 
 ### What it changes
 
-Obico's own installer also installs system packages, adds itself to Moonraker's update manager, keeps its settings in `printer_data/config`, and adds `[include moonraker_obico_macros.cfg]` to `printer.cfg`. Valve Oil's install does none of that. It installs:
+- It lives in `~/vo-addons/obico/`, with its settings and account link in `~/vo-addons/obico-data/`.
+- Its service is `moonraker-obico`, listed in Fluidd's power menu once Moonraker has restarted. Its log is `moonraker-obico.log` in Fluidd's **Logs**.
+- Its remote access opens the Fluidd on port 80. Updates keep the server you chose.
+- It streams the camera only while someone has the printer open in Obico, and for a minute after, instead of all the time. Obico's first-layer scan needs a nozzle camera, so it isn't used.
+- Linked and not watched, it uses about 4% of one CPU core and 57 MB of memory. While it waits to be linked, it uses about 11%, and answers on port 46793 so the Obico app can find it.
 
-- the Obico release and its packages in `~/vo-addons/obico/`;
-- its settings and account link in `~/vo-addons/obico-data/`;
-- the `moonraker-obico` service, running on CPUs 0 and 3, away from Klipper's CPUs, at a lower priority than Klipper.
-
-Its log is `moonraker-obico.log` in Fluidd's **Logs**. Fluidd's power menu lists the `moonraker-obico` service once Moonraker has restarted. Valve Oil sets Obico's remote access to open the Fluidd on port 80, and keeps the server you chose when Obico is updated.
-
-Obico streams the camera with the WebRTC server it ships for Raspberry Pi's Debian 11, which runs on QIDI's Debian 11. Out of the box it looks for one made for the printer's board and, finding none, streams no video. On a board without a video encoder, such as QIDI's, Obico streams by sending the camera's full-size snapshots, and it does that all the time, whether or not anyone is watching. Valve Oil's Obico sends them only while someone has the printer open in Obico, and for a minute after. Obico's first-layer scan needs a nozzle camera and its macros in `printer.cfg`, so it is not used.
-
-On the test Max 4, a linked Obico that nobody is watching uses about 4% of one CPU core and 57 MB of memory, its WebRTC server included. Streaming all the time, as Obico does by itself, took about 30% of one core. While it waits to be linked, Obico checks in with the server every 2 seconds for its link code, which takes about 11% of one core, and answers on port 46793, which the Obico app uses to find printers on its network.
-
-Removing Obico deletes its settings and account link. If you installed Obico with its own installer, Fluidd shows it as installed outside Valve Oil and leaves it alone.
+Removing Obico deletes its settings and account link.
 
 ## Tailscale
 
@@ -100,7 +93,7 @@ Removing Obico deletes its settings and account link. If you installed Obico wit
 
 ### Installing
 
-Installing Tailscale needs the printer to be online. Valve Oil downloads Tailscale 1.104.6 for the printer, a 38 MB file, from `pkgs.tailscale.com`, and installs it only if it is exactly the file this Valve Oil release names. It takes about a minute.
+Installing Tailscale needs the printer to be online. Valve Oil downloads Tailscale from `pkgs.tailscale.com` and checks it's exactly the file this release names. It takes about a minute.
 
 ### Logging in
 
@@ -125,13 +118,11 @@ The printer's own programs can't open connections to other devices on your tailn
 
 ### What it changes
 
-Tailscale's own packages install system-wide and expect a tunnel device, firewall, and routing features that QIDI's Linux kernel doesn't have, so they don't work on a QIDI printer. Valve Oil runs Tailscale's own programs in their userspace networking mode, which needs none of those, as the `qidi` user instead of root. It changes no routes, firewall rules, or DNS settings. It installs:
+Tailscale's own packages don't work on QIDI's kernel, so Valve Oil runs Tailscale's unmodified programs in their userspace networking mode, as the `qidi` user. It changes no routes, firewall rules, or DNS settings.
 
-- Tailscale's `tailscaled` and `tailscale` programs, unmodified, in `~/vo-addons/tailscale/`;
-- the printer's Tailscale identity and settings in `~/vo-addons/tailscale-data/`;
-- the `tailscaled` service, running on CPUs 0 and 3, away from Klipper's CPUs, at a lower priority than Klipper.
-
-On the test Plus 5, a connected Tailscale that nobody is using takes about 34 MB of memory and under 0.5% of one CPU core. Watching the camera over Tailscale took about 27% of one core, since Tailscale encrypts everything it carries. Devices on the same home network as the printer connect to it directly, and Tailscale relays through its servers only when no direct path exists.
+- It lives in `~/vo-addons/tailscale/`, with the printer's Tailscale identity in `~/vo-addons/tailscale-data/`.
+- Its service is `tailscaled`.
+- Idle, it uses about 34 MB of memory and under 0.5% of one CPU core. Watching the camera over Tailscale takes about 27% of one core.
 
 Its log is in the system journal. Read it with `journalctl -u tailscaled` over SSH. To use Tailscale's command line, name its socket:
 
@@ -139,7 +130,7 @@ Its log is in the system journal. Read it with `journalctl -u tailscaled` over S
 ~/vo-addons/tailscale/app/tailscale --socket=$HOME/vo-addons/tailscale-data/tailscaled.sock status
 ```
 
-Removing Tailscale logs the printer out of your tailnet and deletes its identity, so installing it again later means logging in again, and it joins as a new machine. If you installed Tailscale some other way, Fluidd shows it as installed outside Valve Oil and leaves it alone.
+Removing Tailscale logs the printer out of your tailnet and deletes its identity, so installing it again later means logging in again, and it joins as a new machine.
 
 ## ZeroTier
 
@@ -149,9 +140,9 @@ You need a ZeroTier account. ZeroTier's licence lets you use the build Valve Oil
 
 ### Installing
 
-Installing ZeroTier needs the printer to be online. Valve Oil downloads ZeroTier 1.16.2's Debian 11 package for the printer, a 2.8 MB file, from `download.zerotier.com`, and installs it only if it is exactly the file this Valve Oil release names. It takes under a minute.
+Installing ZeroTier needs the printer to be online. Valve Oil downloads ZeroTier from `download.zerotier.com` and checks it's exactly the file this release names. It takes under a minute.
 
-ZeroTier needs Linux's `tun` driver, which QIDI's kernel doesn't include, so Valve Oil brings its own build of it, made for the kernels of the Max 4, Plus 5, and Smart 5 firmware Valve Oil supports. The install is refused on a printer whose kernel is a build the driver isn't made for, and if a QIDI firmware update later brings a different kernel, ZeroTier doesn't start until a Valve Oil release supports it.
+ZeroTier needs Linux's `tun` driver, which QIDI's kernel doesn't include, so Valve Oil brings its own build for the kernels of the QIDI firmware it supports. On any other kernel, the install is refused, or ZeroTier doesn't start until a Valve Oil release supports it.
 
 ### Joining a network
 
@@ -175,14 +166,10 @@ Join the printer only to networks whose devices and people you'd let use it. To 
 
 ### What it changes
 
-ZeroTier's own package installs system-wide and runs as root. Valve Oil installs:
-
-- ZeroTier's `zerotier-one` program, unmodified, in `~/vo-addons/zerotier/`;
-- the printer's ZeroTier identity and its networks in `~/vo-addons/zerotier-data/`;
-- the `tun` driver and the script that loads it in `/usr/local/lib/vo-addons/zerotier/`, owned by root, since root loads them;
-- the `zerotier-one` service, which loads the `tun` driver as root and then runs ZeroTier as the `qidi` user with only the rights it needs to create and configure its network connection, on CPUs 0 and 3, away from Klipper's CPUs, at a lower priority than Klipper.
-
-On the test Plus 5, ZeroTier takes about 12 MB of memory and under 1% of one CPU core while nothing uses it.
+- It lives in `~/vo-addons/zerotier/`, with the printer's ZeroTier identity and networks in `~/vo-addons/zerotier-data/`.
+- The `tun` driver and the script that loads it are in `/usr/local/lib/vo-addons/zerotier/`.
+- Its service is `zerotier-one`. It loads the driver as root, then runs ZeroTier as the `qidi` user.
+- Idle, it uses about 12 MB of memory and under 1% of one CPU core.
 
 Its log is in the system journal. Read it with `journalctl -u zerotier-one` over SSH. To use ZeroTier's command line, name its folder:
 
@@ -190,4 +177,4 @@ Its log is in the system journal. Read it with `journalctl -u zerotier-one` over
 ~/vo-addons/zerotier/app/zerotier-one -q -D$HOME/vo-addons/zerotier-data listnetworks
 ```
 
-Removing ZeroTier unloads the `tun` driver and deletes the printer's ZeroTier identity, so installing it again later gives the printer a new node ID, which you authorize again. If you installed ZeroTier some other way, Fluidd shows it as installed outside Valve Oil and leaves it alone.
+Removing ZeroTier unloads the `tun` driver and deletes the printer's ZeroTier identity, so installing it again later gives the printer a new node ID, which you authorize again.

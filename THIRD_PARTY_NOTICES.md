@@ -165,12 +165,13 @@ ZeroTier is not carried in release bundles either. When the operator installs th
 - License: MIT
 - License text: [`LICENSES/OpenSpec-MIT.txt`](LICENSES/OpenSpec-MIT.txt)
 - Paths:
-  - `.pi/prompts/opsx-*.md`
-  - `.pi/skills/openspec-*/SKILL.md`
+  - `.agents/skills/.openspec-target`
+  - `.agents/skills/openspec/`
+  - `.agents/skills/openspec-*/SKILL.md`
 
 ## Additional project license
 
-`.pi/skills/qidi-firmware-release-update/SKILL.md` is licensed under the MIT License declared in that file. The full text is available in [`LICENSES/QIDI-firmware-release-update-MIT.txt`](LICENSES/QIDI-firmware-release-update-MIT.txt).
+`.agents/skills/qidi-firmware-release-update/SKILL.md` is licensed under the MIT License declared in that file. The full text is available in [`LICENSES/QIDI-firmware-release-update-MIT.txt`](LICENSES/QIDI-firmware-release-update-MIT.txt).
 
 ## QIDI stock material
 

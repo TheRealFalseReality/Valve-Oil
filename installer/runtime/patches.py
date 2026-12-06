@@ -70,8 +70,9 @@ def _above_maximum(current: str, maximum: float | None) -> bool:
 
 
 def _prior_managed_value(current: str, prior_state, patch: PatchSpec) -> bool:
-    # Values earlier releases set. The Plus 5 had 565 mm/s probing travel before its 400 mm/s limit, and the error
-    # macro was OPTIMIZED_CANCEL_PRINT_ON_ERROR before 26.11.18.2.
+    # Values earlier releases set. The Plus 5 had 565 mm/s probing travel before its 400 mm/s limit, the error
+    # macro was OPTIMIZED_CANCEL_PRINT_ON_ERROR before 26.11.18.2, and the Plus 5 and Smart 5 extruder ran at 0.6 A
+    # from 26.11.23.3 to 26.11.29.1.
     prior_values = {
         "stepper_x_homing_speed": ("100",),
         "stepper_y_homing_speed": ("100",),
@@ -80,6 +81,7 @@ def _prior_managed_value(current: str, prior_state, patch: PatchSpec) -> bool:
         "z_tilt_speed": ("600", "565"),
         "bed_mesh_speed": ("600", "565"),
         "virtual_sdcard_on_error_gcode": ("OPTIMIZED_CANCEL_PRINT_ON_ERROR",),
+        "extruder_run_current": ("0.6",),
     }.get(patch.id, ())
     if current not in prior_values or prior_state is None:
         return False

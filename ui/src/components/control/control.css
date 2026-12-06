@@ -36,6 +36,8 @@
 .jog.home { color: var(--accent-ink); }
 /* The Z buttons say which way the bed moves, so they widen to fit the words. */
 .jog-z .jog { width: 100%; min-width: 52px; padding: 0 8px !important; }
+/* The ends of the Z column, "Z all the way up" and "down": shorter than the jogs. */
+.jog-z .jog.end { height: 40px; gap: 1px; }
 @media (min-width: 640px) {
   .jog { width: 58px; height: 58px; }
 }
@@ -46,3 +48,4 @@
 /* A slider's value as a button that opens its presets. */
 .slider-value { width: 52px; flex: none; justify-content: flex-end; border: 0; background: none; padding: 2px 4px; border-radius: 6px; text-align: right; font-weight: 600; display: inline-flex; }
 .slider-value:hover { background: var(--hover); }
+

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Activity, ChevronRight } from 'lucide-react'
 import { href } from '../lib/router'
-import { client, useConnected, usePrinter } from '../state/printer'
+import { client, useConnected, useFilesRev, usePrinter } from '../state/printer'
 import { fmtDuration, prettyName } from '../lib/format'
 import { usePopup } from '../lib/browser'
 import { KV } from './ui'
@@ -135,7 +135,7 @@ function LevelBar({ v, limits: [warn, bad] }: { v: number; limits: readonly [num
 
 function useDisk(): Disk | null {
   const [disk, setDisk] = useState<Disk | null>(null)
-  const rev = usePrinter((s) => s.filesRev)
+  const rev = useFilesRev()
   const ready = useConnected()
   useEffect(() => {
     if (!ready) return

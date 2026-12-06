@@ -1,10 +1,10 @@
 import { useState, type ReactNode } from 'react'
 import { BoxToolsCard } from '../box/BoxTools'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronDown, Gauge, House, Move as MoveIcon, Pipette, Snowflake, Wrench } from 'lucide-react'
+import { ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUp, ArrowUpToLine, ChevronDown, Gauge, House, Move as MoveIcon, Pipette, Snowflake, Wrench } from 'lucide-react'
 import { Card, Choices, MenuButton, Segmented, Stepper } from '../ui'
 import { Columns, NumberInput, Note, jog as jogAxis, send, useHomedAxes, usePercent, useZOffset } from './common'
 import { usePrinting } from '../../state/job'
-import { extrudeGcode, gcode, moveGcode } from './gcode'
+import { extrudeGcode, gcode, moveGcode, zEnds } from './gcode'
 import { registerObjects, useHasCommand, usePrinter } from '../../state/printer'
 import { createStore, useStore } from '../../lib/store'
 import { t } from '../../i18n'
@@ -79,6 +79,14 @@ export function ToolheadCard() {
     dir > 0
       ? move('Z', 1, Icon, t('control.toolhead.bed_down'), t('control.toolhead.z_up'), 'Z+' /* i18n-ignore: an axis name */)
       : move('Z', -1, Icon, t('control.toolhead.bed_up'), t('control.toolhead.z_down'), 'Z−' /* i18n-ignore: an axis name */)
+  const ends = useZEnds()
+  const zEnd = (end: ZEnd, Icon: typeof ArrowUp) =>
+    end && (
+      <button type="button" title={end.title} aria-label={end.title} disabled={end.disabled} onClick={end.go} className="btn jog end">
+        <Icon size={15} />
+        <span className="ax">Z {end.z}</span>
+      </button>
+    )
   const home = (label: string, text: string, command: string) => <Jog label={label} text={text} icon={<House size={17} />} home disabled={printing} onClick={() => send(command)} />
   const missing = 'XYZ'.split('').filter((a) => !homed.includes(a.toLowerCase()))
   return (
@@ -89,7 +97,7 @@ export function ToolheadCard() {
     >
       <div className="flex flex-wrap items-start gap-x-6 gap-y-4">
         <div className="flex gap-3">
-          <div className="grid grid-cols-3 gap-1.5" role="group" aria-label={t('control.toolhead.move_xy')}>
+          <div className="grid grid-cols-3 gap-1.5 self-center" role="group" aria-label={t('control.toolhead.move_xy')}>
             <span />
             {move('Y', 1, ArrowUp, 'Y+')}
             <span />
@@ -100,10 +108,12 @@ export function ToolheadCard() {
             {move('Y', -1, ArrowDown, 'Y−')}
             <span />
           </div>
-          <div className="jog-z grid grid-rows-3 gap-1.5" role="group" aria-label={t('control.toolhead.move_z')}>
+          <div className="jog-z grid gap-1.5" role="group" aria-label={t('control.toolhead.move_z')}>
+            {zEnd(zUp > 0 ? ends.down : ends.up, ArrowUpToLine)}
             {zJog(zUp, ArrowUp)}
             {home(t('control.toolhead.home_z'), 'Z', 'G28 Z')}
             {zJog(zUp === 1 ? -1 : 1, ArrowDown)}
+            {zEnd(zUp > 0 ? ends.up : ends.down, ArrowDownToLine)}
           </div>
         </div>
         <div className="grid min-w-[220px] flex-1 content-start gap-3">
@@ -137,6 +147,29 @@ export function ToolheadCard() {
     </Card>
   )
 }
+
+/**
+ * "Z all the way up" and "Z all the way down", the ends of the Z strips: the bed up to Z 10, or down to 10 mm short of
+ * max Z, in one press. An end is null when the printer reports no max Z with room for it.
+ */
+export function useZEnds() {
+  const zHomed = useHomedAxes().includes('z')
+  const printing = usePrinting()
+  const clientMacro = useClientMacro()
+  const { top, bottom } = zEnds(usePrinter((s) => (s.status.toolhead?.axis_maximum as number[] | undefined)?.[2]))
+  const end = (z: number | null, up: boolean) =>
+    z == null
+      ? null
+      : {
+          z,
+          disabled: printing || !zHomed,
+          title: t(up ? 'control.toolhead.z_top' : 'control.toolhead.z_bottom', { z }),
+          go: () => send(moveGcode({ Z: z }, Z_SPEED, true, clientMacro)),
+        }
+  return { up: end(top, true), down: end(bottom, false) }
+}
+
+export type ZEnd = ReturnType<typeof useZEnds>['up']
 
 function Jog({ label, text, sub, icon, disabled, onClick, home }: { label: string; text: string; sub?: string; icon: ReactNode; disabled?: boolean; onClick: () => void; home?: boolean }) {
   return (

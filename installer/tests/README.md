@@ -1,6 +1,6 @@
 # Installer tests
 
-`python3 scripts/run_installer_core_tests.py` runs `scripts/check_gcode_paths.py`, checks that a test names each Klipper module in `installer/klipper/extras/`, then runs each test module in its own worker process, so a module's tests can't depend on another module having run. It runs under a Python with `requirements.txt`, setting up `build/test-venv` on first use.
+`python3 scripts/run_installer_core_tests.py` runs `scripts/check_gcode_paths.py` and `scripts/check_print_disruption.py`, checks that a test names each Klipper module in `installer/klipper/extras/`, then runs each test module in its own worker process, so a module's tests can't depend on another module having run. It runs under a Python with `requirements.txt`, setting up `build/test-venv` on first use.
 
 ## Layout
 

@@ -15,6 +15,7 @@ from pathlib import Path
 from . import messages
 from .board_guard import critical_window, detached
 from .board_images import board_manifest_path, installed_printer, pinned_for_installed_printer, runs_target_firmware
+from . import printer_disruption
 from .errors import InstallerError
 from .fs_atomic import atomic_delete, atomic_write_bytes, atomic_write_text, fsync_directory
 from .naming import ISSUES_URL
@@ -205,7 +206,7 @@ def flash_thr_firmware(
     command = _tool_command(session, python, tool, Path(manifest_path).name, directory)
 
     def service_action(action, service):
-        result = run_sudo(["systemctl", action, service], run=session, password=password, timeout=60)
+        result = run_sudo(printer_disruption.systemctl(paths, action, service), run=session, password=password, timeout=60)
         if result.returncode:
             raise ThrFirmwareError("Could not " + action + " " + service)
 
@@ -445,7 +446,7 @@ def finish_pending(*, paths, reporter, environ=None, input_stream=None, run=None
         install_rescue_unit(paths, run=session, password=password)
         for service in reversed(protocol.SERVICES):
             if states[service] == "active":
-                run_sudo(["systemctl", "stop", service], run=session, password=password, timeout=60)
+                run_sudo(printer_disruption.systemctl(paths, "stop", service), run=session, password=password, timeout=60)
         try:
             outcome, _ = rescue(paths, record, command=command, manifest=_manifest(paths, record))
         except ThrFirmwareError as exc:

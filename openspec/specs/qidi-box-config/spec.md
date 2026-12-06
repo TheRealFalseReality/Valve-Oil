@@ -52,6 +52,7 @@ Valve Oil SHALL restart Klipper for a Box change only while no print runs or is 
 - **WHEN** a Box change waits while a print runs or a heater is on
 - **THEN** `box.cfg` and Klipper are left as they are and a printer warning says the Box change applies once the printer is idle
 - **AND** the change is written and Klipper restarted once the printer is idle
+- **AND** a print that starts after `box.cfg` was written holds Klipper's restart until no print is running
 
 #### Scenario: A board operation runs
 - **WHEN** Valve Oil holds the installer lock or a board recovery record exists

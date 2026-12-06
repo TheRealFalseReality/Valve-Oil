@@ -102,13 +102,10 @@ def main(argv: list[str] | None = None) -> int:
                         help="worker processes (default: one per CPU, at most 8)")
     args = parser.parse_args(argv)
 
-    path_check = subprocess.run(
-        [sys.executable, str(REPO_ROOT / "scripts/check_gcode_paths.py")],
-        cwd=REPO_ROOT,
-        check=False,
-    )
-    if path_check.returncode != 0:
-        return path_check.returncode
+    for checker in ("check_gcode_paths.py", "check_print_disruption.py"):
+        check = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / checker)], cwd=REPO_ROOT, check=False)
+        if check.returncode != 0:
+            return check.returncode
     untested = untested_extras()
     if untested:
         print(f"No test names these Klipper modules in {EXTRAS.relative_to(REPO_ROOT)}: {', '.join(untested)}; "

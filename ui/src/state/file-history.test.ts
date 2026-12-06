@@ -13,6 +13,7 @@ vi.mock('./printer', () => ({
   },
   afterKlipperAnswers: () => null,
   useConnected: () => false,
+  useFilesRev: () => 0,
   usePrinter: () => 0,
 }))
 import { fileHistory, resolveGcodesFile, type HistoryJob } from './files'

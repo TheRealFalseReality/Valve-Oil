@@ -76,6 +76,7 @@ COULD_NOT_VALIDATE_PREVIOUS_PACKAGE_VERSION = "Could not validate previous packa
 CANNOT_CONTINUE_MISSING_THINGS = "Cannot continue because you're missing these things."
 COULD_NOT_DETERMINE_PRINTER_STATE = "Could not determine printer state."
 CANNOT_CONTINUE_ACTIVE_PRINT = "Cannot continue while a print is active or paused."
+REFUSED_DURING_PRINT = "A print is running or paused, so this was not done: {action}."
 CANNOT_CONTINUE_HEATER_ON = "Cannot continue while a heater is on. Turn the heaters off, then try again."
 KLIPPER_BUSY = "Klipper has not been idle long enough."
 NOT_ENOUGH_FREE_SPACE = "There is not enough free space to continue."

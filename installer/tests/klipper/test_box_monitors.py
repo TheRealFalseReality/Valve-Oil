@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -207,6 +209,38 @@ class Dmesg:
         return types.SimpleNamespace(stdout="\n".join(self.lines).encode())
 
 
+class ReportWorker:
+    """The module's report thread. The test decides when it runs: reading the report runs what is waiting, as do
+    Klipper's own waits for it."""
+
+    class Job:
+        def __init__(self, target, args):
+            self.target, self.args, self.done = target, args, False
+
+        def is_alive(self):
+            return not self.done
+
+        def join(self):
+            if not self.done:
+                self.done = True
+                self.target(*self.args)
+
+    def __init__(self):
+        self.jobs = []
+
+    def start(self, target, *args):
+        job = self.Job(target, args)
+        self.jobs.append(job)
+        return job
+
+    def waiting(self):
+        return [job for job in self.jobs if job.is_alive()]
+
+    def finish(self):
+        for job in self.waiting():
+            job.join()
+
+
 def new_home(test, prefix):
     home = Path(tempfile.mkdtemp(prefix=prefix))
     test.addCleanup(shutil.rmtree, home, ignore_errors=True)
@@ -358,7 +392,7 @@ class Rs485Printer:
     are Klipper MCUs on USB; it has no RS-485 hardware until the test adds some."""
 
     def __init__(self, test, *, box485_port=BY_ID + QIDI_ADAPTER, variables=None, options=None, home=None,
-                 box485_loads_first=True, exported=True, reconnect_timer=True):
+                 box485_loads_first=True, exported=True, reconnect_timer=True, real_threads=False):
         self.home = home or new_home(test, "vo-box485-")
         self.printer_data = self.home / "printer_data"
         self.logs = self.printer_data / "logs"
@@ -384,7 +418,10 @@ class Rs485Printer:
         self.module = load_extra("box485_monitor", "extras.vo_box485_monitor")
         self.module.os = self.dev
         self.module.time = self.clock = WallClock()
-        self.module.subprocess = Dmesg()
+        self.module.subprocess = self.dmesg = Dmesg()
+        self.worker = ReportWorker()
+        if not real_threads:
+            self.module._start_thread = self.worker.start
         # QIDI's firmware manifest is under /home/qidi; this printer has none.
         self.module.FIRMWARE_MANIFEST = str(self.home / "host" / "firmware_manifest.json")
         self.manager_class = box485_manager(self.serial_ports, self.said, reconnect_timer)
@@ -438,6 +475,7 @@ class Rs485Printer:
         self.printer.gcode.commands[command](self.printer.gcode)
 
     def written(self):
+        self.worker.finish()
         return files_under(self.printer_data)
 
     def log(self):
@@ -445,10 +483,12 @@ class Rs485Printer:
         return path.read_text(encoding="utf-8") if path.exists() else ""
 
     def report(self):
+        self.worker.finish()
         return json.loads((self.logs / "vo_box485_report.json").read_text(encoding="utf-8"))
 
     def shared(self):
         """Everything in the logs folder, which Fluidd serves and the operator is asked to attach to an issue."""
+        self.worker.finish()
         return "\n".join(path.read_text(encoding="utf-8") for path in sorted(self.logs.iterdir()))
 
     def told(self):
@@ -500,13 +540,113 @@ class Box485MonitorTest(unittest.TestCase):
         self.assertEqual(printer.console, [])
         self.assertFalse(printer.monitor.get_status(0.)["detected"])
 
+    def test_saved_rs485_box_ids_alone_start_no_recording_and_show_in_the_report_only_redacted(self) -> None:
+        # Issue #479: a Max 4 with one USB Box and no RS-485 hardware had box0_mcu_id to box3_mcu_id saved. Taking
+        # them for hardware started the recording and its 10-minute reports in the middle of prints.
+        printer = Rs485Printer(self, variables={
+            **{"box%d_mcu_id" % index: SAVED_RS485_CHIP for index in range(4)},
+            "box485_leases": {LEASED_RS485_CHIP.hex(): 1}})
+
+        printer.ready()
+        printer.qidi_logs("box1 slot 2 filament loaded")
+        printer.advance(3600.)
+
+        self.assertEqual(printer.written(), [])
+        self.assertEqual(printer.console, [])
+        self.assertFalse(printer.monitor.get_status(0.)["detected"])
+        self.assertEqual(printer.monitor.get_status(0.)["signals"], [])
+        # Asked for, the report lists them, with the ids replaced.
+        printer.run("VO_RS_BOX_REPORT")
+        saved = printer.report()["saved_variables"]
+        self.assertEqual(sorted(saved), ["box0_mcu_id", "box1_mcu_id", "box2_mcu_id", "box3_mcu_id", "box485_leases"])
+        self.assertNotIn(SAVED_RS485_CHIP.lower(), printer.shared().lower())
+        self.assertNotIn(LEASED_RS485_CHIP.hex(), printer.shared().lower())
+        self.assertIn("No QIDI RS-485 hardware detected", printer.console[-1])
+
+    def test_the_reports_slow_parts_stay_out_of_klippers_main_loop_and_run_again_only_when_needed(self) -> None:
+        # Issue #479: hashing QIDI's modules and reading the kernel log held Klipper's main loop for about 0.45 s
+        # every 10 minutes, and the Max 4's X/Y motors slipped.
+        printer = Rs485Printer(self)
+        modules = new_home(self, "vo-box485-extras-")
+        for name in ("box485.py", "box485_multicolor.so", "box_protocol.so"):
+            (modules / name).write_bytes(name.encode() * 1000)
+        hashed = []
+        sha256 = printer.module._sha256
+        printer.module._sha256 = lambda path: hashed.append(os.path.basename(path)) or sha256(path)
+        printer.monitor.extras_dir = str(modules)
+        printer.plug_adapter()
+        printer.ready()
+        printer.advance(10.)
+
+        def in_main_loop(seconds):
+            runs, hashes = printer.dmesg.runs, len(hashed)
+            printer.advance(seconds)
+            self.assertEqual((printer.dmesg.runs, len(hashed)), (runs, hashes))
+            self.assertEqual(len(printer.worker.waiting()), 1)
+            printer.worker.finish()
+
+        in_main_loop(0.)
+        self.assertEqual(printer.dmesg.runs, 1)
+        self.assertEqual(sorted(hashed), ["box485.py", "box485_multicolor.so", "box_protocol.so"])
+        report = printer.report()
+        self.assertEqual(report["vendor_files_sha256"]["box485.py"],
+                         hashlib.sha256(b"box485.py" * 1000).hexdigest())
+        self.assertIsNone(report["vendor_files_sha256"]["box2base.so"])
+
+        # Nothing changed: the next reports reuse both.
+        for _ in range(3):
+            in_main_loop(600.)
+        self.assertEqual((printer.dmesg.runs, len(hashed)), (1, 3))
+
+        # A module file replaced, and a USB serial device plugged in: only what they change is read again.
+        (modules / "box_protocol.so").write_bytes(b"new firmware")
+        printer.dev.plug("ttyUSB3")
+        in_main_loop(600.)
+        self.assertEqual(printer.dmesg.runs, 2)
+        self.assertEqual(hashed[3:], ["box_protocol.so"])
+        self.assertEqual(printer.report()["vendor_files_sha256"]["box_protocol.so"],
+                         hashlib.sha256(b"new firmware").hexdigest())
+
+        # VO_RS_BOX_REPORT and shutdown read the kernel log again and write the report before they return.
+        printer.run("VO_RS_BOX_REPORT")
+        self.assertEqual(printer.dmesg.runs, 3)
+        self.assertEqual(printer.worker.waiting(), [])
+        printer.send_event("klippy:shutdown")
+        self.assertEqual(printer.dmesg.runs, 4)
+
+    def test_a_report_still_being_written_is_written_out_before_klippers_own_and_never_twice_at_once(self) -> None:
+        printer = Rs485Printer(self)
+        printer.plug_adapter()
+        printer.ready()
+        printer.advance(600.)
+        # The worker is slower than the main loop: the next sample starts no second one.
+        self.assertEqual(len(printer.worker.waiting()), 1)
+        printer.advance(600.)
+        self.assertEqual(len(printer.worker.waiting()), 1)
+
+        printer.run("VO_RS_BOX_REPORT")
+
+        self.assertEqual(printer.worker.waiting(), [])
+        self.assertEqual(len(printer.worker.jobs), 1)
+        self.assertTrue(printer.report()["detected"])
+
+    def test_the_report_is_written_by_a_worker_thread(self) -> None:
+        printer = Rs485Printer(self, real_threads=True)
+        printer.plug_adapter()
+        printer.ready()
+        printer.advance(600.)
+
+        thread = printer.monitor._report_thread
+        self.assertIsInstance(thread, threading.Thread)
+        self.assertNotEqual(thread, threading.current_thread())
+        thread.join(5.)
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(printer.report()["detected"])
+
     def test_each_sign_of_rs485_hardware_starts_the_recording_and_asks_the_operator_once(self) -> None:
         signs = {
             "box485 opened its adapter": lambda printer: printer.plug_adapter(),
             "a device registered with box485": lambda printer: printer.manager.addr_to_dev.update({1: "multicolor"}),
-            "a saved RS-485 Box id": lambda printer: printer.variables.update(box0_mcu_id=SAVED_RS485_CHIP),
-            "saved RS-485 address leases": lambda printer: printer.variables.update(
-                box485_leases={SAVED_RS485_CHIP: 1}),
             "a USB serial adapter that is no Klipper MCU": lambda printer: printer.dev.plug("ttyUSB0", FTDI_ADAPTER),
             "a USB serial port with no by-id name": lambda printer: printer.dev.plug("ttyACM5"),
         }
@@ -656,8 +796,10 @@ class Box485MonitorTest(unittest.TestCase):
             return printer.manager.attempts - attempts, printer.dev.scans - scans
 
         qidi_idle, monitor_idle = looks_in_ten_minutes(Rs485Printer(self))
-        # An RS-485 Box has been on this printer; its adapter is unplugged for now.
-        qidi_seen, monitor_seen = looks_in_ten_minutes(Rs485Printer(self, variables={"box0_mcu_id": SAVED_RS485_CHIP}))
+        # An RS-485 Box is registered with box485; its adapter is unplugged for now.
+        seen = Rs485Printer(self)
+        seen.manager.addr_to_dev[1] = "multicolor"
+        qidi_seen, monitor_seen = looks_in_ten_minutes(seen)
 
         self.assertEqual(qidi_seen, 600. / QIDI_RETRY)
         self.assertLess(qidi_idle, qidi_seen / 5)

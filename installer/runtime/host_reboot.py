@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable
 
-from . import boot_path, messages, safety
+from . import boot_path, messages, printer_disruption, safety
 from .errors import ActivePrintError, InstallerError, KlipperBusyError, KlipperNotReadyError, PrinterStateError
 from .fs_atomic import atomic_delete, atomic_write_text
 from .interaction import prompt_yes
@@ -473,11 +473,18 @@ def perform_scheduled_host_reboot(
             input_stream=None,
         )
         run_sudo_or_raise(
-            ["systemctl", "reboot"],
+            printer_disruption.reboot(paths),
             messages.HOST_REBOOT_SCHEDULE_FAILED,
             run=run,
             password=password,
         )
+    except ActivePrintError:
+        # A print started after the check above; the reboot waits for a later run.
+        reporter.line(messages.HOST_REBOOT_DEFERRED_ACTIVE_PRINT)
+        return False
+    except PrinterStateError:
+        reporter.line(messages.HOST_REBOOT_DEFERRED_UNKNOWN_STATE)
+        return False
     except SudoError:
         reporter.line(messages.HOST_REBOOT_SCHEDULE_FAILED)
         return False
