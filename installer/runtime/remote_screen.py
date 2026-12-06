@@ -63,11 +63,11 @@ NGINX_START = "    # vo:remote-screen\n"
 NGINX_END = "    # /vo:remote-screen\n"
 # The package's routes in the Fluidd site: the Printer screen card, the Add-ons settings, and the Valve Oil status
 # service (status_service). Moonraker authorizes each connection: trusted client addresses, or the card's one-shot
-# token.
+# token. Each earlier form of the block sits between the same markers, or their earlier names, and is replaced whole.
 NGINX_BLOCK = NGINX_START + """\
-    location /vo-screen/ {
-        set $vo_screen_token $arg_token;
-        auth_request /vo-screen-auth;
+    location /vo-remote-screen/ {
+        set $vo_remote_screen_token $arg_token;
+        auth_request /vo-remote-screen-auth;
         proxy_pass http://127.0.0.1:7130/;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
@@ -78,9 +78,9 @@ NGINX_BLOCK = NGINX_START + """\
         access_log off;
     }
 
-    location = /vo-screen-auth {
+    location = /vo-remote-screen-auth {
         internal;
-        proxy_pass http://apiserver/access/user?token=$vo_screen_token;
+        proxy_pass http://apiserver/access/user?token=$vo_remote_screen_token;
         proxy_pass_request_body off;
         proxy_set_header Content-Length "";
         proxy_set_header Upgrade "";
@@ -135,9 +135,15 @@ NGINX_BLOCK = NGINX_START + """\
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     }
 
+    # The Printer screen route's name before 26.12.03.2, which earlier Fluidd builds, QIDI's Fluidd with an earlier
+    # card, and Valve Oil UI pages loaded before an update still use.
+    location /vo-screen/ {
+        rewrite ^/vo-screen/(.*)$ /vo-remote-screen/$1 last;
+    }
+
     # The same routes under the names releases before 26.11.22.3 used, for pages loaded before an update.
     location /tltg-screen/ {
-        rewrite ^/tltg-screen/(.*)$ /vo-screen/$1 last;
+        rewrite ^/tltg-screen/(.*)$ /vo-remote-screen/$1 last;
     }
 
     location /tltg-addons/ {
@@ -149,6 +155,9 @@ NGINX_BLOCK = NGINX_START + """\
     }
 """ + NGINX_END
 NGINX_ANCHOR = "\n    location /webcam/ {\n"
+# The Printer screen route under each name it has had. A site without the block that already routes one of them isn't
+# QIDI's.
+SCREEN_ROUTES = ("/vo-remote-screen", "/vo-screen", "/tltg-screen")
 NGINX_PREVIOUS = re.compile(
     "|".join(
         re.escape(start.rstrip("\n")) + r"\r?\n.*?" + re.escape(end.rstrip("\n")) + r"\r?\n"
@@ -266,7 +275,7 @@ def _patch_fluidd_and_screen(text: str, newline: str) -> str:
     if (
         not previous
         and text.count(anchor) == 1
-        and "/vo-screen" not in text
+        and not any(route in text for route in SCREEN_ROUTES)
         and "proxy_pass http://apiserver/websocket;" in text
         and "$connection_upgrade" in text
     ):

@@ -2,7 +2,7 @@
 // fluidd_box_filaments.py inserts this file verbatim into the bundle's module scope just before the Dashboard view
 // registers its cards, so it may use that bundle's minified names: Xe CollapsableCard, R AppBtn, x VIcon,
 // rt Moonraker HTTP actions. Do not declare local names that shadow them. The card talks only to the package's
-// screen service through nginx at /vo-screen/ws, and only while it is expanded in a visible tab.
+// screen service through nginx at /vo-remote-screen/ws, and only while it is expanded in a visible tab.
 const VoScreenCard = (() => {
   const RETRY_DELAYS = [1000, 2000, 5000, 10000];
   const MOVE_INTERVAL = 30;
@@ -11,7 +11,7 @@ const VoScreenCard = (() => {
     "Turn control on?";
 
   const View = {
-    name: "VoScreenView",
+    name: "VoRemoteScreenView",
     props: { control: Boolean },
     data: () => ({
       state: "connecting",
@@ -62,7 +62,7 @@ const VoScreenCard = (() => {
     methods: {
       // The service only accepts same-origin connections, so connect through the nginx serving this page.
       socketUrl(token) {
-        const url = new URL("vo-screen/ws", window.location.origin + "/");
+        const url = new URL("vo-remote-screen/ws", window.location.origin + "/");
         url.protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
         if (token) url.search = "?token=" + encodeURIComponent(token);
         return url.toString();
@@ -362,6 +362,7 @@ const VoScreenCard = (() => {
             icon: "$screenshot",
             lazy: false,
             draggable: true,
+            // Saved dashboards keep the card's place under this ID, so it stays as it is.
             "layout-path": "dashboard.vo-screen-card"
           },
           on: { collapsed: this.onCollapsed },
