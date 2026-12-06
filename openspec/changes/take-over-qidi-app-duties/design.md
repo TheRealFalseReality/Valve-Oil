@@ -113,6 +113,8 @@ Uninstall restores QIDI's app bytes, removes Valve Oil's services, the block, th
 
 ## Open Questions
 
-- Who calls `/api/qidiclient/*` and `get_all_error_list` on the LAN in practice; both are answered either way. Nothing called either on the Plus 5 from 2026-11-29 to 2026-12-06, by `moonraker.log`.
-- When the app zeroes `box_count` for a Box that needs firmware.
-- Whether the stock app's record also keeps the layer of the cut through a resumed print. After QIDI's power-loss resume on the Plus 5 `01.01.02.02`, `print_stats.info.current_layer` stayed empty for the rest of the print, so `print_state.current_layer` kept the cut's layer while `file_position` moved on, and the touchscreen showed layer 0.
+None open.
+
+- Who calls `/api/qidiclient/*` and `get_all_error_list` on the LAN: nothing on the Plus 5 from 2026-11-29 to 2026-12-06, by `moonraker.log`. Both are answered either way.
+- When the app zeroes `box_count` for a Box that needs firmware: not seen, as no Box needing firmware was at hand. Valve Oil saves the count of USB Boxes connected.
+- Whether the stock app's record keeps the cut's layer through a resumed print: it does. After a power-loss resume on the Plus 5 `01.01.02.02` with the stock app, `print_state.current_layer` stayed at the cut's layer and the touchscreen showed layer 0, as with Valve Oil.

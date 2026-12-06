@@ -450,8 +450,10 @@ class PrintStateRecorder:
     print is printing, except the bed target and the absolute-coordinate flags, which fill in any state. Each status
     update carrying virtual_sdcard.file_position, once the file position has moved more than 1024 bytes past the
     record last written, writes every field that differs from it, one config update each, in PRINT_STATE_FIELDS
-    order. Both records go back to the defaults when the print ends, is cancelled, fails, or goes to standby, so a
-    field equal to its default is never written. QIDI's Moonraker clears the rows itself when a job starts or ends
+    order. Moonraker sends only the fields that changed, so when the print starts printing, or prints again after a
+    pause, the current record is filled from all of Klipper's status, which carries the fields a print may never change,
+    such as the flow, the speed factor, and the plate. Both records go back to the defaults when the print ends, is
+    cancelled, fails, or goes to standby, so a field equal to its default is never written. QIDI's Moonraker clears the rows itself when a job starts or ends
     other than by an error.
     """
 
@@ -487,10 +489,12 @@ class PrintStateRecorder:
 
     def update(self, changes):
         stats = changes.get("print_stats") or {}
+        started = False
         if "state" in stats and stats["state"] != self.state:
             self.state = stats["state"]
             if self.state in self.RESET_STATES:
                 self._reset()
+            started = self.state == "printing"
         printing = self.state == "printing"
         move = changes.get("gcode_move") or {}
         if "absolute_coordinates" in move:
@@ -501,7 +505,7 @@ class PrintStateRecorder:
         if "target" in bed:
             self.current["heater_bed_target"] = _round_half_away(bed["target"])
         if printing:
-            self._fill(changes, move, stats)
+            self._fill(self.context.status if started else changes, changes)
         sdcard = changes.get("virtual_sdcard") or {}
         if "file_position" not in sdcard:
             return
@@ -513,8 +517,11 @@ class PrintStateRecorder:
                     self.written[key] = self.current[key]
                     self._queue.put_nowait((key, print_state_value(key, self.current[key])))
 
-    def _fill(self, changes, move, stats):
+    def _fill(self, changes, update):
+        """Fill the current record from changes: the status update, or all of Klipper's status as a print starts."""
         current = self.current
+        move = changes.get("gcode_move") or {}
+        stats = changes.get("print_stats") or {}
         if "extrude_factor" in move:
             current["extrude_factor"] = float(move["extrude_factor"])
         if "speed_2" in move:
@@ -546,7 +553,7 @@ class PrintStateRecorder:
         if "objects" in objects:
             if len(objects["objects"]) <= ALL_OBJECTS_LIMIT:
                 current["all_objects"] = _dump(objects["objects"])
-            else:
+            elif "objects" in (update.get("exclude_object") or {}):
                 LOG.info("Too many objects (%d), skipping all_objects", len(objects["objects"]))
 
     async def _config_update(self, key, value):

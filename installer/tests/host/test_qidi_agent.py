@@ -165,7 +165,7 @@ class PrintStateTests(unittest.TestCase):
         async def scenario():
             recorder, written = self.recorder()
             writer = asyncio.ensure_future(recorder._writer())
-            recorder.update(printing(
+            recorder.context._status_update(printing(
                 gcode_move={"extrude_factor": 1.0, "speed_2": 250.7, "speed_factor_2": 1 / 60,
                             "absolute_coordinates": True, "absolute_extrude": False,
                             "gcode_position": [10.0, 20.5, 0.6, 1234.5], "homing_position": [0.0, 0.0, -0.02, 0.0],
@@ -180,14 +180,14 @@ class PrintStateTests(unittest.TestCase):
             # Past 1024 bytes the record is written: each field that differs from the last record, in the app's
             # order and string forms; fields at the app's defaults (absolute positioning, a 0 chamber target, idle fans)
             # aren't written.
-            recorder.update({"virtual_sdcard": {"file_position": 2000}})
+            recorder.context._status_update({"virtual_sdcard": {"file_position": 2000}})
             await settle()
             second = list(written[len(first):])
             # Only what changed is written again, and only once the file moved another 1024 bytes.
-            recorder.update({"gcode_move": {"gcode_position": [11.0, 20.5, 0.6, 1300.0]},
+            recorder.context._status_update({"gcode_move": {"gcode_position": [11.0, 20.5, 0.6, 1300.0]},
                              "virtual_sdcard": {"file_position": 2500}})
             await settle()
-            recorder.update({"virtual_sdcard": {"file_position": 3100}})
+            recorder.context._status_update({"virtual_sdcard": {"file_position": 3100}})
             await settle()
             third = list(written[len(first) + len(second):])
             writer.cancel()
@@ -209,11 +209,11 @@ class PrintStateTests(unittest.TestCase):
         async def scenario():
             recorder, written = self.recorder()
             writer = asyncio.ensure_future(recorder._writer())
-            recorder.update(printing(gcode_move={"extrude_factor": 1.0}, virtual_sdcard={"file_position": 5000}))
-            recorder.update({"print_stats": {"state": "complete"}})
+            recorder.context._status_update(printing(gcode_move={"extrude_factor": 1.0}, virtual_sdcard={"file_position": 5000}))
+            recorder.context._status_update({"print_stats": {"state": "complete"}})
             await settle()
             written.clear()
-            recorder.update(printing(gcode_move={"extrude_factor": 1.0}, virtual_sdcard={"file_position": 1500}))
+            recorder.context._status_update(printing(gcode_move={"extrude_factor": 1.0}, virtual_sdcard={"file_position": 1500}))
             await settle()
             writer.cancel()
             return written
@@ -221,6 +221,27 @@ class PrintStateTests(unittest.TestCase):
         self.assertEqual(run(scenario()), [("extrude_factor", "1.000000"), ("current_layer", "3"),
                                            ("file_position", "1500")])
 
+
+    def test_a_print_records_the_fields_it_never_changes(self):
+        # Moonraker sends only changes: flow, speed factor, plate, and no excluded objects come with the status read
+        # before the print starts, and never again during it. QIDI's app records them, and a power-loss resume reads
+        # the plate from them.
+        async def scenario():
+            recorder, written = self.recorder()
+            writer = asyncio.ensure_future(recorder._writer())
+            recorder.context._status_update({
+                "print_stats": {"state": "standby"},
+                "gcode_move": {"extrude_factor": 0.95, "speed_factor_2": 1 / 60},
+                "virtual_sdcard": {"file_position": 0, "plate_index": 2},
+                "exclude_object": {"excluded_objects": [], "objects": []}})
+            recorder.context._status_update(printing(virtual_sdcard={"file_position": 1500}))
+            await settle()
+            writer.cancel()
+            return dict(written)
+
+        written = run(scenario())
+        self.assertEqual((written["extrude_factor"], written["speed_factor"], written["plate_index"],
+                          written["exclude_objects"]), ("0.950000", "0.016667", "2", "[]"))
 
 class KlipperErrorResumeTests(unittest.TestCase):
     def scenario(self, *, layer, message, first_restart="ready"):
