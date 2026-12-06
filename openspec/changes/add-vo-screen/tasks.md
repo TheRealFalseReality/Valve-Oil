@@ -23,7 +23,7 @@ Each screen is drawn at 800×480 in VO UI's dark theme, shown at each printer's 
 
 ## 3. Build
 
-- [ ] 3.1 The Rust program's source, its cross-build for `aarch64-unknown-linux-musl` into the installer bundle, and its tests and lints in `scripts/check_changed.py`.
+- [ ] 3.1 The `screen` subcommand in `vo-services`, on the workspace, build, checks, and install from `vo-services-in-rust` group 1.
 - [ ] 3.2 Moonraker connection, status, the printer model from what Klipper reports, and drawing only where a frame changed; verify the budget on Home and Printing on a printer before building the other screens.
 - [ ] 3.3 Each approved screen, with VO UI's commands, guards, and confirmations; verify with tests that each command matches what VO UI sends.
 

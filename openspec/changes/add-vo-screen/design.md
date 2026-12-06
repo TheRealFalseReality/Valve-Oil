@@ -36,6 +36,8 @@ The VO screen is the touchscreen app (`vo-screen.service`, "VO screen" in docs).
 
 The VO screen is one statically linked Rust program for `aarch64-unknown-linux-musl`, built in the release pipeline and carried in the installer bundle, with no runtime beyond the kernel. It talks to Moonraker over its Unix socket, to the status service over loopback HTTP, and to the framebuffer, backlight, and touch device directly. It starts no other process. The Python prototype is not shipped or kept as a reference.
 
+The VO screen is the `screen` subcommand of `vo-services`, the program `vo-services-in-rust` builds from the `rust/` workspace for Valve Oil's background services. That change sets where the source lives, how it is built and checked, and how the installer puts the program on the printer.
+
 The spike that measured the numbers above used `serde_json` and `flate2` and plain threads, with no async runtime. The program records each frame as drawing steps and draws and writes to the panel only where the steps changed, which the Python prototype showed cuts the work most frames need to nothing.
 
 ### Looks like VO UI
@@ -85,4 +87,3 @@ The USB installer runs from QIDI's Offline Update page. With the VO screen on, a
 ## Open Questions
 
 - Each printer's visible screen size, for touch-target sizes.
-- How the release pipeline builds and checks the Rust program, and where its source lives.
