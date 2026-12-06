@@ -7,11 +7,11 @@ UI's guards, and draws with the USB installer's drawing code (installer/runtime/
     session.py     Klipper's model, status, and the data the screens fetch, kept current over that connection
     printer.py     what the printer has, from the objects and settings Klipper reports
     status.py      Klipper's status, merged as Valve Oil UI merges it
-    job.py         the print and its start's stages
+    job.py         the print, its start's stages, and a Box runout pause
     box.py         QIDI Box slots and their commands
     gcode.py       the G-code Valve Oil UI builds
     controls.py    the actions, with Valve Oil UI's guards
-    hooks.py       features drawn disabled until their backend exists
+    print_choice.py  the bed mesh and polar cooler chosen for one print
     ui.py          drawing helpers and the screen frame
     app.py         the screen stack, touches, and redraws
     screens/       one module per screen

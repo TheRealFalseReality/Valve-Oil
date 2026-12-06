@@ -124,6 +124,29 @@ def resuming(status: Mapping[str, Mapping]) -> Optional[Resuming]:
 
 
 @dataclass(frozen=True)
+class RunoutStatus:
+    slot: int  # the tool's slot that ran out
+    tool: int
+    continuing: Optional[int]  # the slot VO_RUNOUT_CONTINUE is loading
+    error: str  # why the last continue didn't load
+
+
+def read_runout(status: Mapping[str, Mapping]) -> Optional[RunoutStatus]:
+    """useRunout (ui/src/state/runout.ts): a print paused because a QIDI Box slot ran out, as Valve Oil's
+    vo_box_runout_continue reports it."""
+    report = status.get("vo_box_runout_continue", {})
+    if status.get("print_stats", {}).get("state") != "paused" or report.get("runout") is not True:
+        return None
+    slot = report.get("runout_slot")
+    if not isinstance(slot, int) or slot < 0:
+        return None
+    continuing = report.get("continuing")
+    return RunoutStatus(slot, int(report.get("tool", -1)),
+                        continuing if isinstance(continuing, int) and continuing >= 0 else None,
+                        str(report.get("error") or ""))
+
+
+@dataclass(frozen=True)
 class Stage:
     key: str
     label: str

@@ -3,6 +3,7 @@ Valve Oil UI sends, refuses what Valve Oil UI refuses, offers only what Klipper 
 alone when an operator chooses something for one print."""
 from __future__ import annotations
 
+import dataclasses
 import json
 import socket
 import threading
@@ -12,11 +13,13 @@ from unittest import mock
 
 from installer.system.vo_screen import box as qidi_box
 from installer.system.vo_screen import moonraker
+from installer.system.vo_screen import print_choice
 from installer.system.vo_screen.app import App, Confirm
 from installer.system.vo_screen.controls import Controls, Refused
-from installer.system.vo_screen.job import read_job, stage_of, stages_for
+from installer.system.vo_screen.job import read_job, read_runout, stage_of, stages_for
 from installer.system.vo_screen.printer import build_model, subscription
 from installer.system.vo_screen.screens import tabs
+from installer.system.vo_screen.screens.paused import Paused
 from installer.system.vo_screen.screens.print_setup import PrintSetup
 from installer.system.vo_screen.screens.printing import ask_cancel
 from installer.system.vo_screen.screens.temperatures import ask_cool_down
@@ -547,6 +550,104 @@ class PrintChoicesTest(unittest.TestCase):
         self.assertEqual(session.gcodes, ["SAVE_VARIABLE VARIABLE=value_t0 VALUE=\"'slot0'\"\n"
                                           "SAVE_VARIABLE VARIABLE=value_t1 VALUE=\"'slot1'\""])
         self.assertEqual(session.calls, [("printer.print.start", {"filename": "part.gcode"})])
+
+
+    def test_a_mesh_chosen_for_one_print_goes_to_klipper_just_before_the_start(self):
+        idle = state()
+        session = FakeSession(idle, {"meta": self.META})
+        app = App(session, tabs, clock_now=lambda: 0.0, monotonic=lambda: 0.0)
+        setup = PrintSetup("part.gcode")
+        app.push(setup)
+        app.compose(idle)
+        setup.changes["mesh"] = "textured"
+        ctx = app.context(idle)
+        start = setup._defaults(ctx, self.META)
+        choice = print_choice.command("part.gcode", setup._chosen(start), start)
+        self.assertEqual(choice, 'VO_PRINT_CHOICE FILE="part.gcode" MESH_PROFILE="textured"')
+        tools, named = setup.tools(ctx)
+        ctx.controls.start_print(idle, "part.gcode", tools, named, setup.mapping, ctx.box, choice)
+        self.assertEqual(session.gcodes[-1], choice)
+        self.assertEqual(session.calls, [("printer.print.start", {"filename": "part.gcode"})])
+
+    def test_a_choice_whose_print_does_not_start_is_dropped(self):
+        class Refusing(Sent):
+            def rpc(self, method, params=None, done=None):
+                self.calls.append((method, params))
+                done(None, RuntimeError("Klipper is busy"))
+
+        sent, reports = Refusing(), []
+        idle = state()
+        controls = Controls(sent, reports.append)
+        controls.start_print(idle, "part.gcode", (), True, {}, _box(idle),
+                             'VO_PRINT_CHOICE FILE="part.gcode" MESH_PROFILE=""')
+        self.assertEqual(sent.gcodes[-1], print_choice.CLEAR_COMMAND)
+        self.assertEqual(reports, ["Klipper is busy"])
+
+    def test_a_setup_left_as_it_opened_sends_no_choice(self):
+        variables = {"vo_start_bed_mesh_profile": "textured", "enable_polar_cooler": 1,
+                     "vo_polar_cooler_attached": 1}
+        start = print_choice.defaults(variables, True, "QIDIStudio")
+        self.assertEqual(start, print_choice.PrintChoice("textured", True))
+        self.assertIsNone(print_choice.command("part.gcode", start, start))
+        self.assertEqual(print_choice.command("a b.gcode", print_choice.PrintChoice("textured", False), start),
+                         'VO_PRINT_CHOICE FILE="a b.gcode" POLAR_COOLER=0')
+
+    def test_the_polar_cooler_is_offered_only_when_one_is_known_to_be_attached(self):
+        objects = MAX4_OBJECTS + ["output_pin polar_cooler"]
+        self.assertFalse(print_choice.polar_cooler_offered(objects, {}))
+        self.assertFalse(print_choice.polar_cooler_offered(MAX4_OBJECTS, {"vo_polar_cooler_attached": 1}))
+        self.assertTrue(print_choice.polar_cooler_offered(objects, {"vo_polar_cooler_attached": "yes"}))
+        self.assertIsNone(print_choice.defaults({}, False, "OrcaSlicer").polar_cooler)
+        self.assertTrue(print_choice.defaults({}, True, "OrcaSlicer 2.3").polar_cooler)
+
+
+def _box(current: State) -> qidi_box.BoxState:
+    """The Box as the screens read it from `current`."""
+    return App(FakeSession(current), tabs, clock_now=lambda: 0.0, monotonic=lambda: 0.0).context(current).box
+
+
+class RunoutContinueTest(unittest.TestCase):
+    RUNOUT = {"runout": True, "tool": 0, "runout_slot": 1, "continuing": -1, "error": ""}
+
+    def paused(self, **report) -> State:
+        return state(job="paused", vo_box_runout_continue={**self.RUNOUT, **report},
+                     **{"box_stepper slot1": {"runout_button": 1}})
+
+    def test_each_loaded_slot_continues_the_print_through_klipper(self):
+        paused = self.paused()
+        session = FakeSession(paused)
+        app = App(session, tabs, clock_now=lambda: 0.0, monotonic=lambda: 0.0)
+        app.push(Paused())
+        count = len(app.compose(paused).targets)
+        sent = []
+        for index in range(count):
+            session = FakeSession(paused)
+            app = App(session, tabs, clock_now=lambda: 0.0, monotonic=lambda: 0.0)
+            app.push(Paused())
+            app.frame = app.compose(paused)
+            app.tapped(index)
+            sent += [line for line in session.gcodes if line.startswith("VO_RUNOUT_CONTINUE")]
+        self.assertEqual(sorted(sent), ["VO_RUNOUT_CONTINUE SLOT=0", "VO_RUNOUT_CONTINUE SLOT=2"])
+
+    def test_nothing_is_offered_while_a_continue_runs_and_it_is_refused_outside_a_runout(self):
+        loading = self.paused(continuing=2)
+        runout = read_runout(loading.status)
+        self.assertEqual(runout.continuing, 2)
+        controls = Controls(Sent(), lambda _: None)
+        with self.assertRaises(Refused):
+            controls.runout_continue(loading, runout, 0)
+        printing = state(job="printing")
+        self.assertIsNone(read_runout(printing.status))
+        with self.assertRaises(Refused):
+            controls.runout_continue(printing, None, 0)
+
+    def test_the_suggestion_is_the_slot_with_the_same_filament(self):
+        box = _box(self.paused())
+        ran_out = box.slots[1]
+        twin = dataclasses.replace(box.slots[0], index=3, label="1D", name=ran_out.name, vendor=ran_out.vendor,
+                                   color=ran_out.color, present=True)
+        choices = qidi_box.runout_choices([*box.slots[:3], twin], 1)
+        self.assertIs(choices.suggested, twin)
 
 
 # ---- the print's state ----------------------------------------------------------------------------------------------

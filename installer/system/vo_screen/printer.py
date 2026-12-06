@@ -163,6 +163,7 @@ FIELDS: Dict[str, List[str]] = {
     "save_variables": ["variables"],
     "bed_mesh": ["profile_name", "profiles"],
     "vo_pause_timeout": ["resuming"],
+    "vo_box_runout_continue": ["runout", "tool", "runout_slot", "continuing", "error"],
     "vo_box_flow_recovery": ["wiping"],
     TOOLHEAD_SENSOR: ["filament_detected"],
     "box_extras": ["boxes", "b_endstop_state", "box_button_state"],

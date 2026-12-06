@@ -11,9 +11,10 @@ import time
 from typing import Any, Callable, Dict, Mapping, Optional, Protocol, Sequence
 
 from . import box as qidi_box
+from . import print_choice
 from .gcode import (clamp_jog, fan_speed_gcode, gcode_number, heater_gcode, js_round, move_gcode, preset_gcode,
                     target_error, target_steps, tune_fan_gcode, z_ends)
-from .job import read_job
+from .job import RunoutStatus, read_job, resuming
 from .moonraker import Reply
 from .printer import Fan, TuneFan
 from .session import State
@@ -153,9 +154,11 @@ class Controls:
         self._gcode(qidi_box.use_box_command(on))
 
     def start_print(self, state: State, filename: str, tools: Sequence[qidi_box.FileTool], named: bool,
-                    mapping: Mapping[int, Optional[int]], box: qidi_box.BoxState) -> None:
-        """PrintDialog's start: each tool's slot saved first when the print uses the Box, then the print. A print
-        from the external spool with no filament at the toolhead isn't started."""
+                    mapping: Mapping[int, Optional[int]], box: qidi_box.BoxState,
+                    choice: Optional[str] = None) -> None:
+        """PrintDialog's start: each tool's slot saved first when the print uses the Box, then the one-print choice
+        (print_choice.command), then the print. A choice whose print doesn't start is dropped. A print from the
+        external spool with no filament at the toolhead isn't started."""
         self._idle(state, "A print is running. Start this one after it finishes.")
         uses_box = box.box_count > 0 and box.enabled
         lines = []
@@ -169,13 +172,35 @@ class Controls:
         elif box.toolhead_filament is False:
             raise Refused("No filament is detected at the toolhead. Load the external spool before printing.")
 
+        def started(_: Any, error: Optional[Exception]) -> None:
+            if error is not None:
+                if choice:
+                    self._sender.gcode(print_choice.CLEAR_COMMAND)
+                self._report(str(error))
+
         def start(_: Any = None) -> None:
-            self._rpc("printer.print.start", {"filename": filename})
+            self._sender.rpc("printer.print.start", {"filename": filename}, started)
+
+        def chosen(_: Any = None) -> None:
+            if choice:
+                self._gcode(choice, start)
+            else:
+                start()
 
         if lines:
-            self._gcode("\n".join(lines), start)
+            self._gcode("\n".join(lines), chosen)
         else:
-            start()
+            chosen()
+
+    def runout_continue(self, state: State, runout: Optional[RunoutStatus], slot: int) -> None:
+        """RunoutContinue.tsx: continue a print paused by a Box slot runout from `slot`, which Klipper's
+        VO_RUNOUT_CONTINUE saves for the running tool before it resumes. One continue at a time."""
+        self._ready(state)
+        if runout is None:
+            raise Refused("The print isn't paused for a Box slot that ran out.")
+        if runout.continuing is not None or resuming(state.status) is not None:
+            raise Refused("The print is already resuming.")
+        self._gcode(f"VO_RUNOUT_CONTINUE SLOT={int(slot)}")
 
     def delete_file(self, state: State, filename: str) -> None:
         """PrintDialog's delete, after the screen's confirmation; not the file a print is running."""

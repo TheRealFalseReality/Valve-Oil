@@ -619,3 +619,26 @@ def dry_left(run: Optional[Mapping], climate: Optional[Climate], now: float) -> 
 def heater_off_command(box_number: int) -> str:
     """boxCommands.heater with 0: turns a Box's heater off."""
     return f"SET_HEATER_TEMPERATURE HEATER=heater_box{box_number} TARGET=0"
+
+
+@dataclass(frozen=True)
+class RunoutChoices:
+    ran_out: Optional[Slot]
+    suggested: Optional[Slot]  # a loaded slot with the same filament
+    others: Tuple[Slot, ...]  # every other loaded slot, including the one that ran out once refilled
+
+
+def _same_filament(a: Slot, b: Slot) -> bool:
+    """box-model.ts sameFilament: the same color, name, and vendor."""
+    return bool(a.color) and bool(a.name) and a.color == b.color and a.name == b.name and a.vendor == b.vendor
+
+
+def runout_choices(slots: Sequence[Slot], runout_slot: int) -> RunoutChoices:
+    """box-model.ts runoutChoices: the slot that ran out and the slots a print can continue from."""
+    ran_out = next((slot for slot in slots if slot.index == runout_slot), None)
+    loaded = [slot for slot in slots if slot.index != EXTERNAL_SLOT and slot.present]
+    suggested = None
+    if ran_out is not None:
+        suggested = next((slot for slot in loaded if slot.index != runout_slot and _same_filament(ran_out, slot)), None)
+    return RunoutChoices(ran_out, suggested, tuple(slot for slot in loaded if slot is not suggested))
+

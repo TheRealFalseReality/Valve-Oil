@@ -1,14 +1,16 @@
 """A paused print: why it paused, Resume (with the RESUME's progress once it runs), Tune, and Cancel. When a Box slot
-ran out, it names the slot and the loaded slots holding the same filament; continuing from one of them waits on the
-continue-from-another-slot-after-runout change."""
+ran out, it names the slot and offers every loaded slot to continue from, the one with the same filament first, through
+Klipper's VO_RUNOUT_CONTINUE (ui/src/components/printing/RunoutContinue.tsx). A new spool in the slot that ran out
+shows up as a choice too."""
 from __future__ import annotations
 
-from installer.runtime.touch_canvas import AMBER, BG, INK, INK_2, INK_3, LINE, SURFACE, mix
+from typing import Optional
+
+from installer.runtime.touch_canvas import AMBER, BG, INK, INK_2, INK_3, LINE, PINK, SURFACE, mix
 
 from .. import box as qidi_box
 from ..app import Context, Screen
-from ..hooks import CONTINUE_FROM_ANOTHER_SLOT
-from ..job import resuming
+from ..job import RunoutStatus, read_runout, resuming
 from ..ui import LEFT, RIGHT, Painter
 from . import common
 from .printing import ask_cancel
@@ -17,9 +19,9 @@ from .tune import Tune
 
 class Paused(Screen):
     def title(self, ctx: Context) -> str:
-        slot = _ran_out(ctx)
-        if slot is not None:
-            return f"Paused: slot {slot.label} ran out"
+        runout = read_runout(ctx.state.status)
+        if runout is not None:
+            return f"Paused: slot {_label(ctx, runout.slot)} ran out"
         if ctx.job.ran_out:
             return "Paused: the external spool ran out"
         return "Paused"
@@ -42,46 +44,48 @@ class Paused(Screen):
             p.card(LEFT, top, RIGHT - LEFT, 48, fill=fill, border=AMBER, radius=12)
             p.line(LEFT + 16, top, 48, job.message, "body", INK, fill, width=RIGHT - LEFT - 32)
             top += 62
-        slot = _ran_out(ctx)
-        if slot is not None:
-            _continue_from(p, ctx, slot, top)
+        runout = read_runout(ctx.state.status)
+        if runout is not None and ctx.box is not None:
+            _continue_from(p, ctx, runout, running is not None, top)
         resume = None if running is not None else ctx.do(ctx.controls.resume)
         common.bottom_row(p, [("Cancel print", lambda: ask_cancel(ctx), "danger", "stop"),
                               ("Tune", lambda: ctx.app.push(Tune()), "normal", "tune"),
                               ("Resuming…" if running else "Resume", resume, "primary", "play")])
 
 
-def _ran_out(ctx: Context):
-    """The Box slot that ran out: the one feeding when the print paused."""
-    if not ctx.job.ran_out or ctx.box is None or ctx.job.sub_status != "box_filament_exhausted":
-        return None
-    slot = ctx.box.slot(ctx.box.loaded_slot)
-    return slot if slot is not None and slot.index != qidi_box.EXTERNAL_SLOT else None
+def _label(ctx: Context, index: int) -> str:
+    slot = ctx.box.slot(index) if ctx.box is not None else None
+    return slot.label if slot is not None else str(index)
 
 
-def _same(empty: qidi_box.Slot, slot: qidi_box.Slot) -> bool:
-    """The same filament as the slot that ran out: its type and color."""
-    return slot.type == empty.type and slot.color == empty.color
-
-
-def _continue_from(p: Painter, ctx: Context, empty: qidi_box.Slot, top: float) -> None:
-    """Every loaded slot, the ones with the same filament first and marked, drawn disabled until the hook's change
-    lands."""
-    p.overline(LEFT, top, "Continue from")
-    loaded = [slot for slot in ctx.box.slots
-              if slot.index not in (empty.index, qidi_box.EXTERNAL_SLOT) and slot.present]
-    loaded.sort(key=lambda slot: (not _same(empty, slot), slot.index))
-    if not loaded:
-        p.line(LEFT, top + 24, 30, "No other slot has filament loaded.", "chip", INK_2, BG)
+def _continue_from(p: Painter, ctx: Context, runout: RunoutStatus, resuming_now: bool, top: float) -> None:
+    """The slot that ran out, a loaded slot with the same filament, and every other loaded slot, each continuing the
+    print from that slot. Nothing is offered while a continue or a resume runs."""
+    choices = qidi_box.runout_choices(ctx.box.slots, runout.slot)
+    loading: Optional[int] = runout.continuing
+    busy = loading is not None or resuming_now
+    if loading is not None:
+        p.line(LEFT, top, 28, f"Loading slot {_label(ctx, loading)} to continue the print.", "body_semibold", AMBER,
+               BG)
+    else:
+        p.overline(LEFT, top, "Continue from")
+    if runout.error and loading is None:
+        p.line(LEFT, top + 22, 26, runout.error, "footer", PINK, BG, width=RIGHT - LEFT)
+        top += 26
+    slots = ([choices.suggested] if choices.suggested else []) + list(choices.others)
+    if not slots:
+        p.line(LEFT, top + 24, 30, "No slot has filament loaded. Load a spool to continue.", "chip", INK_2, BG)
+        return
     width = (RIGHT - LEFT - 3 * 8) / 4
-    for position, slot in enumerate(loaded[:8]):
+    for position, slot in enumerate(slots[:8]):
         row, column = divmod(position, 4)
         x, y = LEFT + column * (width + 8), top + 24 + row * 64
-        same = _same(empty, slot)
-        p.card(x, y, width, 56, border=AMBER if same else LINE)
+        suggested = slot is choices.suggested
+        p.card(x, y, width, 56, border=AMBER if suggested else LINE)
         p.swatch(qidi_box.rgb(slot.color), 26, x + 10, y + 15, SURFACE)
-        p.line(x + 46, y + 6, 24, f"{slot.label} · {slot.type or ''}", "chip", INK_2, SURFACE, width=width - 54)
-        p.line(x + 46, y + 28, 22, "same filament" if same else common.slot_name(slot), "footer",
-               AMBER if same else INK_3, SURFACE, width=width - 54)
-    rows = (min(8, len(loaded)) + 3) // 4
-    p.line(LEFT, top + 24 + rows * 64, 26, CONTINUE_FROM_ANOTHER_SLOT.note, "footer", INK_3, BG, width=RIGHT - LEFT)
+        p.line(x + 46, y + 6, 24, f"{slot.label} · {slot.type or ''}", "chip", INK if not busy else INK_3, SURFACE,
+               width=width - 54)
+        note = ("refilled" if slot.index == runout.slot else "same filament" if suggested
+                else common.slot_name(slot))
+        p.line(x + 46, y + 28, 22, note, "footer", AMBER if suggested else INK_3, SURFACE, width=width - 54)
+        p.tap(x, y, width, 56, None if busy else ctx.do(ctx.controls.runout_continue, runout, slot.index))

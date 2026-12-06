@@ -35,7 +35,7 @@ MAX4_OBJECTS = [
     "heater_generic chamber", "fan_generic cooling_fan", "fan_generic auxiliary_cooling_fan",
     "fan_generic auxiliary_cooling_fan2", "fan_generic chamber_circulation_fan", "output_pin polar_cooler",
     "filament_switch_sensor filament_switch_sensor", "multi_color_controller", "box_extras", "box485",
-    "gcode_macro M106", "gcode_macro _CLIENT_LINEAR_MOVE", "vo_pause_timeout", "vo_box_flow_recovery",
+    "gcode_macro M106", "gcode_macro _CLIENT_LINEAR_MOVE", "vo_pause_timeout", "vo_box_flow_recovery", "vo_box_runout_continue",
     "heater_generic heater_box1", "aht20_f heater_box1", "heater_generic heater_box2", "aht20_f heater_box2",
     *[f"box_stepper slot{index}" for index in range(8)],
 ]
@@ -181,7 +181,8 @@ def scenarios() -> Dict[str, Callable[[], App]]:
                 "virtual_sdcard": {"progress": 0.0}, "heater_generic__chamber": {"temperature": 38.0, "target": 45}}
     paused = {**PRINTING, "print_stats": {**PRINTING["print_stats"], "state": "paused"},
               "print_stats_manager": {"main_status": "printing", "sub_status": "box_filament_exhausted"},
-              "save_variables": {"variables": {**_status()["save_variables"]["variables"], "slot_sync": "slot0"}}}
+              "save_variables": {"variables": {**_status()["save_variables"]["variables"], "slot_sync": "slot0"}},
+              "vo_box_runout_continue": {"runout": True, "tool": 0, "runout_slot": 0, "continuing": -1, "error": ""}}
     finished = {"print_stats": {"state": "complete", "filename": "headphone_stand.gcode", "print_duration": 17280,
                                 "filament_used": 71230}}
     dry_box = {"box_extras": {**_status()["box_extras"], "boxes": [{"filament_info": [], "dry_state": 1}, {}]},
@@ -196,6 +197,9 @@ def scenarios() -> Dict[str, Callable[[], App]]:
         "01b-home-smart5": lambda: _app(_state(SMART5_OBJECTS)),
         "03-files": lambda: _app(_state(), _tab("files")),
         "04-print-setup": lambda: _app(_state(), _push(PrintSetup("headphone_stand.gcode"))),
+        "04b-print-setup-cooler": lambda: _app(_state(save_variables={"variables": {
+            **_status()["save_variables"]["variables"], "vo_polar_cooler_attached": 1}}),
+            _push(PrintSetup("headphone_stand.gcode"))),
         "05-starting": lambda: _app(_state(**starting), starting_seen),
         "06-printing": lambda: _app(_state(**PRINTING)),
         "07-tune": lambda: _app(_state(**PRINTING), _push(Tune())),

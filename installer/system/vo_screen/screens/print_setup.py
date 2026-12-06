@@ -1,19 +1,17 @@
 """Before a print (ui/src/components/PrintDialog.tsx): the file's print time and filaments, each filament matched to a
-loaded Box slot of its type (nearest color first, then the operator's picks), Use QIDI Box, the bed mesh, and Start
-print. Choosing the mesh for this print waits on the choose-mesh-and-polar-cooler-per-print change; until then the
-saved choice is shown and nothing is written. Valve Oil UI's print dialog offers no timelapse or polar cooler choice,
-so neither does this screen.
+loaded Box slot of its type (nearest color first, then the operator's picks), Use QIDI Box, the bed mesh and, where a
+polar cooler is known to be attached, the polar cooler for this print only (print_choice), and Start print.
 """
 from __future__ import annotations
 
-from typing import Dict, List, Mapping, Optional, Tuple
+from typing import Dict, List, Mapping, Optional, Tuple, Union
 
 from installer.runtime.touch_canvas import AMBER, BG, GREEN, INK, INK_2, INK_3, LINE, SURFACE
 
 from .. import box as qidi_box
+from .. import print_choice
 from ..app import Context, Screen
 from ..fmt import display_name, duration, grams
-from ..hooks import CHOOSE_MESH_PER_PRINT
 from ..ui import LEFT, RIGHT, Painter
 from . import common
 from .slot_choice import SlotChoice
@@ -28,6 +26,8 @@ class PrintSetup(Screen):
     def __init__(self, filename: str):
         self.filename = filename
         self.mapping: Optional[Dict[int, Optional[int]]] = None  # tool -> slot, once matched
+        # The operator's changes; anything not changed follows the printer's settings as they are at the start.
+        self.changes: Dict[str, Union[str, bool]] = {}
 
     def title(self, ctx: Context) -> str:
         return display_name(self.filename)
@@ -58,22 +58,58 @@ class PrintSetup(Screen):
         y = 104
         box = ctx.box
         uses_box = box is not None and box.box_count > 0 and box.enabled
+        start_choice = self._defaults(ctx, meta)
+        chosen = self._chosen(start_choice)
+        toggles = x
         if box is not None and box.box_count > 0:
-            p.chip(x, y, "Use QIDI Box", ctx.do(ctx.controls.use_box, not box.enabled), on=box.enabled,
-                   icon="check" if box.enabled else None)
+            toggles += p.chip(x, y, "Use QIDI Box", ctx.do(ctx.controls.use_box, not box.enabled), on=box.enabled,
+                              icon="check" if box.enabled else None) + 8
+        if chosen.polar_cooler is not None:
+            toggles += p.chip(toggles, y, "Polar cooler", lambda: self._choose("polar_cooler", not chosen.polar_cooler),
+                              on=chosen.polar_cooler, icon="check" if chosen.polar_cooler else None) + 8
+        if toggles > x:
             y += 54
         if meta:
             self._match(ctx, uses_box)
             y = self._filaments(p, ctx, x, y, uses_box)
-        _mesh(p, ctx, LEFT, max(y + 10, 222))
+        self._mesh(p, ctx, LEFT, max(y + 10, 222), chosen)
         problem = self._problem(ctx, uses_box)
         if problem:
             p.line(LEFT, common.BOTTOM_Y - 34, 30, problem, "chip", AMBER, BG, width=RIGHT - LEFT)
         tools, named = self.tools(ctx)
+        choice = print_choice.command(self.filename, chosen, start_choice)
         start = None if problem or not meta else ctx.do(ctx.controls.start_print, self.filename, tools, named,
-                                                        dict(self.mapping or {}), box)
+                                                        dict(self.mapping or {}), box, choice)
         common.bottom_row(p, [("Delete", lambda: _ask_delete(ctx, self.filename), "small", None),
                               ("Start print", start, "primary", "play")])
+
+    def _defaults(self, ctx: Context, meta: Mapping) -> print_choice.PrintChoice:
+        variables = ctx.state.status.get("save_variables", {}).get("variables") or {}
+        offered = print_choice.polar_cooler_offered(ctx.state.model.objects, variables)
+        return print_choice.defaults(variables, offered, meta.get("slicer") if meta else None)
+
+    def _chosen(self, start: print_choice.PrintChoice) -> print_choice.PrintChoice:
+        mesh = self.changes.get("mesh", start.mesh)
+        cooler = self.changes.get("polar_cooler", start.polar_cooler) if start.polar_cooler is not None else None
+        return print_choice.PrintChoice(str(mesh), None if cooler is None else bool(cooler))
+
+    def _choose(self, key: str, value: Union[str, bool]) -> None:
+        self.changes[key] = value  # a tap redraws the screen
+
+    def _mesh(self, p: Painter, ctx: Context, x: float, y: float, chosen: print_choice.PrintChoice) -> None:
+        """The bed mesh for this print: a fresh mesh of the print's area, or a saved mesh loaded."""
+        profiles = sorted(name for name in (ctx.state.status.get("bed_mesh", {}).get("profiles") or {})
+                          if name != "kamp")
+        p.overline(x, y, "Bed mesh")
+        items: List[Tuple[str, Optional[object], bool]] = [
+            ("Measure the print's area", lambda: self._choose("mesh", ""), not chosen.mesh)]
+        items += [(f"Load {name}", (lambda name=name: self._choose("mesh", name)), name == chosen.mesh)
+                  for name in profiles]
+        if chosen.mesh and chosen.mesh not in profiles:
+            items.append((f"Load {chosen.mesh} (not saved)", None, True))
+        p.chips(x, y + 24, items)
+        p.line(x, y + 70, 24, "For this print only. Later prints, and prints started from a slicer, use the "
+               "printer's settings.", "footer", INK_3, BG, width=RIGHT - x)
 
     def _match(self, ctx: Context, uses_box: bool) -> None:
         """Match once per file, when the slots can be read; the operator's picks win after that."""
@@ -134,20 +170,3 @@ def _ask_delete(ctx: Context, filename: str) -> None:
         ctx.app.back()
 
     ctx.app.confirm("Delete this file?", f"{display_name(filename)} is removed from the printer.", "Delete", delete)
-
-
-def _mesh(p: Painter, ctx: Context, x: float, y: float) -> None:
-    """The bed mesh this print uses: Valve Oil's print-start setting, shown; choosing for one print waits on its
-    hook."""
-    variables = ctx.state.status.get("save_variables", {}).get("variables") or {}
-    saved = str(variables.get("vo_start_bed_mesh_profile") or "")
-    profiles = sorted(name for name in (ctx.state.status.get("bed_mesh", {}).get("profiles") or {})
-                      if name != "kamp")
-    p.overline(x, y, "Bed mesh")
-    items: List[Tuple[str, Optional[object], bool]] = [("Adaptive", None, not saved)]
-    items += [(f"Saved: {name}", None, name == saved) for name in profiles]
-    if saved and saved not in profiles:
-        items.append((f"Saved: {saved}", None, True))
-    p.chips(x, y + 24, items)
-    if not CHOOSE_MESH_PER_PRINT.available:
-        p.line(x, y + 70, 24, CHOOSE_MESH_PER_PRINT.note, "footer", INK_3, BG, width=RIGHT - x)
