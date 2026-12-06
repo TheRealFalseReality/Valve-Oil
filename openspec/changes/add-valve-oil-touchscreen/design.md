@@ -1,94 +1,76 @@
 ## Context
 
-`qidiclient` runs as root, pinned to CPU 0, holds `/dev/fb0` and `/dev/input/event0`, and draws with LVGL. It talks to Moonraker at `127.0.0.1:7125` as agent `QD_MAX4`. It is more than a screen. Observations so far show it also:
+`qidiclient` runs as root, pinned to CPU 0, holds `/dev/fb0` and `/dev/input/event0`, and draws with LVGL. Besides drawing it writes Box configuration, keeps power-loss resume, mounts USB drives, installs QIDI firmware, and sets the clock. `take-over-qidi-app-duties` (PR #433) moves that work into Valve Oil services, so after it lands `qidiclient` only draws and stopping it loses nothing.
 
-- writes `[mcu mcu_boxN]` and `[box_config boxN]` into `box.cfg`, and rewrites `MCU_ID.cfg`, when Boxes are connected or removed, then restarts Klipper;
-- serves as the Moonraker extension agent that decrypts the QIDI cloud account for QIDI's `mqtt` component;
-- downloads and installs QIDI firmware, online and from USB, and flashes the boards;
-- raises firmware notices and `QDC_…` error popups;
-- sets the clock with `ntpdate`;
-- holds the Spaghetti Detection and Foreign Object Detection toggles as its own state;
-- turns heaters off before it restarts Klipper.
+The screen is 800×480 landscape on the Max 4 and Plus 5; the Plus 5's framebuffer is 480×800 with the picture turned 90° counterclockwise. The host has four cores and 486 MB of memory, and Klipper's main thread already uses about a quarter of a core while printing. `qidiclient` holds 38 to 72 MB.
 
-Its network setup, USB drive handling, log export, and cloud slicing pages are known only from strings.
+Valve Oil already draws to the framebuffer without third-party modules: `installer/runtime/touch_canvas.py` and `touch_ui.py` (the USB installer's front end) with images rendered at build time, and `update_screen.py` for the update screens.
 
-The screen is 800×480 landscape on both printers; the Plus 5's framebuffer is 480×800 with the picture turned 90° counterclockwise. The host has four cores and 486 MB of memory, and Klipper's main thread already uses about a quarter of a core while printing. `qidiclient` holds 38 to 72 MB. A full framebuffer copy costs about 28 ms of CPU.
-
-Valve Oil already draws to the framebuffer without third-party modules (`update_screen.py`, with images rendered at build time), and the USB installer change extends that into an interactive front end that reads the touch device.
+PR #497 holds a contributor's prototype, `installer/system/vo_touchscreen.py`, wired in as `vo-touchscreen.service`. A review on 2026-12-05 kept about 40% of its 9,360 lines and found defects in the rest: moves and motors-off allowed during a print, heaters left on by an abandoned heated mesh, fan objects no printer has, root shell commands in the UI, a service running as root from files the `qidi` user can write, and switch paths that leave the screen blank. It is a source of reviewed logic, not the base.
 
 ## Goals / Non-Goals
 
-**Goals:** an operator can run a print, manage Box filament, and recover from an error without QIDI's app; the app shows what Valve Oil adds; uninstalling returns the screen to QIDI's app; it never costs a print CPU or memory it needs.
+**Goals:** an operator can run a print, manage Box filament, and recover from an error without QIDI's app; the operator chooses which app owns the screen; exactly one app runs and the screen is never blank; the VO screen never costs a print CPU or memory it needs; the VO screen holds no ownership VO UI doesn't.
 
-**Non-Goals:** a switch between the two apps; deleting or modifying `qidiclient`; cloud slicing; AI detection; replacing Fluidd or Valve Oil UI on the network.
+**Non-Goals:** a switch in Fluidd or QIDI's app; per-printer feature lists in the screen; cloud slicing; AI detection; replacing VO UI; installing from a USB drive while the VO screen is on.
 
 ## Decisions
 
-### Replace, with uninstall as the way back
+### Names
 
-Where the Valve Oil touchscreen is installed, it owns the screen and QIDI's app does not draw. Operators get no control that swaps them. QIDI's app stays on disk, unmodified, and uninstall puts it back on the screen. Whether an operator who can't reach the web interface or SSH can uninstall from the touchscreen itself is open; the USB installer doesn't uninstall.
+The VO screen is the touchscreen app: `vo-screen.service`, `installer/system/vo_screen/`, "VO screen" in docs. VO UI is the web UI at `/valve-oil/`. The VO remote screen is the stream of the physical screen (`vo-remote-screen.service`, `/vo-remote-screen/` after its rename release). Nothing else uses these names.
 
-A QIDI firmware update that replaces `/home/qidi/QIDI_Client` or re-enables its service must not leave two apps fighting for the screen, and a Valve Oil app that can't start must not leave a dead screen. What the printer shows in that second case is open (below).
+### One choice, two apps
 
-### Decide per duty: take over, leave to a screenless QIDI app, or drop
+The operator's choice lives in `~/printer_data/.vo_screen.json` (`{"use": "valve_oil" | "qidi", "changed_at", "source"}`), written whole and flushed like `.vo_klipper.json`. A missing or unreadable file means the VO screen. The install prompt and `--keep-stock-screen` write it, and every installer run reads it; the installer ledger keeps no copy of the choice.
 
-With no way to switch back, each thing `qidiclient` does besides drawing must be taken over, kept by `qidiclient` running without the screen, or dropped and documented. Likely split, to be confirmed by the inventory:
+While Valve Oil is installed both services stay installed and enabled, and each checks the choice before it starts. The VO screen's unit, and a Valve Oil drop-in on `qidi-client.service`, run a small check that exits non-zero for the app that isn't chosen, so systemd skips its start. `Conflicts=` is not used, because with it any start or restart of `qidi-client` (Fluidd's service control, a QIDI firmware update, Valve Oil's own restarts) stops the VO screen and then skips `qidi-client`, leaving the screen blank. With the conditions alone, a start of the app that isn't chosen is skipped and the running app is untouched.
 
-- **Take over:** the clock, heaters off before a Klipper restart, and what the app does for the QIDI Box:
-  - When a Box connects or disconnects, it writes `box.cfg` and restarts Klipper. Valve Oil's Box monitor already does this.
-  - It saves `box_count`. The patched app still does this after each Moonraker subscription and Klippy state change, so nothing would do it once the app is gone, and the stock macros read it.
-  - It publishes each Box's serial and firmware version. Valve Oil already reads Boxes and flashes them itself.
-  - It never writes `enable_box` when a Box connects. Its filament-matching page writes `enable_box` and the `value_t` tool-to-slot mappings when a print starts from the touchscreen: 1 for Box slots, 0 when a filament is mapped to the external spool, and a warning and no print when the external spool has no filament (`openspec/observations/qidi-box/state-and-commands.md`). The Valve Oil app's print-start screen does the same.
-  - It updates `MCU_ID.cfg` when the mainboard reconnects.
-- **Needs an answer:** QIDI firmware updates and the QIDI cloud account and app pairing. Without a switch, these either work under the Valve Oil touchscreen or need an uninstall first.
-- **Drop:** cloud slicing, AI detection toggles.
+Every place the package stops or starts "the touchscreen" goes through one helper that acts on the chosen app: the installer's screen hold and hand-back, the restart after Moonraker, uninstall, QIDI firmware updates (including the resume at boot), board flashing, and the boot animation's end, which today waits for a `qidiclient` process. A path stops the app only if it was running and starts it again only then.
 
-Whether `qidiclient` can keep running without the screen, so it keeps its duties while the Valve Oil app draws, is the first thing to test: it would shrink the take-over list to nothing and answer the firmware and cloud questions.
+Alternatives: keeping the choice in the installer ledger (the prototype's `policy["touchscreen"]`) splits it from what systemd sees and lets the screen's own switch be undone by the next update; conditioning `qidi-client` on the VO unit file existing (the prototype's drop-in) makes uninstalling the VO screen the only way back.
 
-### One Moonraker client, no private state
+### The switch
 
-The app reads and controls the printer only through Moonraker and the package's own G-code commands, the same ones Fluidd uses. It keeps no state that Fluidd can't see, so the web and the touchscreen never disagree the way QIDI's AI toggles do.
+The switch is an installer operation, like update-now: VO UI and the VO screen ask the status service, which starts it with sudo. It refuses while a print is running, paused, or starting, while an installer run holds the lock, or while a QIDI firmware update is pending, and reports why as `blocked_by`. It stops the running app, writes the choice, and starts the chosen app. A power cut at any point leaves the old choice or the new one, and the next boot starts whichever is recorded.
 
-### Screens
+### Never blank
 
-Five destinations on a left rail: Home, Files, Box, Control, Settings. Printing replaces Home while a print runs. The print start shows the stages of the start-print contract by name. A Klipper stop takes over the screen with Klipper's own message. No status dots: the screen's title and content say the printer's state.
+The VO screen's unit restarts on failure with a start limit. When the limit is hit, an `OnFailure=` unit records the fallback under `/run` and starts `qidi-client`, whose check allows it while that record exists. The choice stays on the VO screen, VO UI shows that the VO screen failed and the last error from its log, and the next boot tries the VO screen again because `/run` is cleared. A panel whose size or rotation the VO screen doesn't know fails the same way, so a community-supported printer falls back to QIDI's app instead of drawing wrongly.
 
-From the owner's review of the concept screens:
+### Runs without root
 
-- **Before a print:** the bed mesh is adaptive, full bed, or any mesh saved in Klipper, picked by name; timelapse and the polar cooler, on printers that have one, are set per print and carry over to the next.
-- **Tune:** heater targets come first (nozzle, bed, and chamber on printers that have one), then speed, flow, and Z offset, then the part, aux, and exhaust fans.
-- **Runout:** the paused screen suggests the slot with the same filament and lets the operator continue from any other slot, or load a new spool into the empty one.
-- **Move:** X, Y, and Z home on their own as well as together; Home Z homes X and Y first when they aren't homed. On the screen, Z up means the bed moves toward the nozzle and Z down away from it, the opposite of Klipper's Z coordinate on these printers. Two buttons send Z all the way up and all the way down, 10 mm short of max Z.
-- **Slots:** materials are base materials (PLA, PETG, ABS, ASA, TPU, PA, PC, More), colors at least three rows; the material and brand lists are edited in Valve Oil UI, not on the touchscreen.
-- **Asleep:** the logo bounces around the screen, changing color at each bounce, while the clock and one status line stay put.
+The VO screen runs as `qidi` with the `video` and `input` groups, like the remote screen service, from a checked copy under `/usr/local/lib/vo-screen/` with `python3 -I`, like the status service. A udev rule gives the `video` group the backlight's brightness file. The installer replaces the copy and restarts the service only after the bundle settles, and a rolled-back update restarts it on the restored copy, so it never runs code from a bundle that was swapped out under it.
+
+### Same ownership as VO UI
+
+The VO screen calls the same Moonraker methods, Klipper commands, and status-service actions as VO UI, with the same guards. Toolhead moves, homing, motors off, and SAVE_CONFIG are refused while printing, and cancel and cool-down ask first. It builds heater, fan, and tool controls from the objects and configuration Klipper reports, not from printer models. Per-print choices (bed mesh, timelapse, polar cooler) apply to that print and leave the saved defaults alone. Presets are VO UI's presets, with its stored shape and G-code. Print-start and runout stages come from Klipper's `print_stats_manager.sub_status`, and calibration results from Klipper's structured status, not from console text. Display settings (brightness, sleep) are kept in Moonraker's database beside VO UI's identity settings. The VO screen starts no subprocess.
+
+Workflows that must survive the screen restarting, such as heating and soaking before a mesh, run in Klipper; the VO screen starts and watches them.
 
 ### Drawing
 
-Start from the USB installer's front end, redrawing only the regions that changed. The sleep screen's moving logo redraws only the rectangles it leaves and enters, a few times a second. Measure it against a print before committing: if it can't hold a responsive screen within its CPU limit, the alternative is a native LVGL program, which is what `qidiclient` and the comparable community screens use.
+Each screen is its own module in `installer/system/vo_screen/`, drawn with `touch_canvas` and `touch_ui` widgets, with icons and the wordmark rendered at build time into the existing image bundle. Touch handling registers an action with each button instead of parsing button ids. Only changed regions are redrawn; the sleep screen is a static frame that moves at most once a minute. Moonraker is reached over one connection with request ids that are safe across threads, subscribing only to the fields the screens use.
 
-### Resource limits
+### USB installs
 
-The service runs off Klipper's CPUs with a CPU quota and a memory ceiling, like the Printer screen service, and at lower priority than the print-critical services.
+The USB installer runs from QIDI's Offline Update page. With the VO screen on, an operator who needs it switches the touchscreen to QIDI's app, or uninstalls Valve Oil. The docs say so; the VO screen offers no USB install.
 
 ## Risks / Trade-offs
 
-- [A `qidiclient` duty is missed and something stops working days later, such as a new Box not appearing] → complete the inventory for every supported firmware first, and test each duty with the Valve Oil app on the screen before release.
-- [Two programs holding the framebuffer and touch device] → only the Valve Oil app draws; `qidiclient` runs only if it is proven to work without the screen.
-- [The app takes CPU or memory from a print] → hard limits on the service, and a measured print with it running before release.
-- [QIDI firmware updates change what `qidiclient` does] → the inventory is redone for each supported firmware, as source patches are today.
-- [Owners lose QIDI's cloud app and QIDI firmware updates, and the only way back is uninstalling] → say so before install, in the docs and the installer's summary.
-- [Scope: this is a second UI to maintain beside Fluidd's fork and Valve Oil UI] → share state and wording with `ui/` where it exists, and keep the first release to the print path.
+- [A `qidiclient` duty is missed and something stops working days later] → this change ships only after PR #433, and each duty is tested with the VO screen on before release.
+- [Two programs on the framebuffer] → the start conditions allow one app; every package path acts on the chosen app; the boot animation hands over to either.
+- [The VO screen takes CPU or memory from a print] → the unit's CPU quota, memory ceiling, CPUs, and priority, and a measured print with it running before release.
+- [QIDI firmware updates change `qidi-client.service`] → the drop-in lives in its own directory, and the installer and the hourly update check put it back like the other guarded host patches.
+- [A second UI to maintain beside VO UI] → features exist in VO UI and its services first; the VO screen only presents them.
+
+## Migration Plan
+
+The prototype's `vo-touchscreen.service`, its drop-in, and `scripts/deploy_touchscreen.sh` never shipped in a release. A test printer that ran the deploy script is cleaned up by hand before installing this change.
 
 ## Open Questions
 
-- Can `qidiclient` run without the screen and keep its duties?
-- Whether the touchscreen comes with every Valve Oil install or is a choice during install, and whether uninstalling it means uninstalling Valve Oil or only the touchscreen.
-- How QIDI firmware updates and QIDI's cloud app work with the Valve Oil touchscreen installed, if at all.
-- What the screen shows when the Valve Oil app can't start: QIDI's app as a safety net, or an error with instructions.
-- Whether uninstall is offered on the touchscreen itself.
-- The USB installer's front end or LVGL, after measuring.
-- Which screens make the first release; the print path (Home, Files, Printing, Box, error) is the proposed minimum.
-- How "continue from another slot" after a runout works with QIDI's Box macros, and whether the finished screen's bed-release time is something the package can provide.
-- What "Z all the way up" stops at (the mockup says Z 10 mm), and which printers have a polar cooler. QIDI's Max 4 app saves its preview page's polar cooler checkbox as `enable_polar_cooler`; the Valve Oil app uses the same variable, which carries over between prints.
+- What QIDI's SOC package does to `qidi-client.service` during a firmware update, and so what the screen shows partway through one.
+- The Smart 5 panel's size and rotation.
+- Which printers have a polar cooler, and what "Z all the way up" stops at.
 - The wording of every screen. The font is Montserrat, as in the USB installer.
-- Whether the Plus 5 ships with the first release or after it.

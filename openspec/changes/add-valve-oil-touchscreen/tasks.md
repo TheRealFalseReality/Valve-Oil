@@ -1,36 +1,49 @@
-## 1. Find out what QIDI's app does
+## 0. Dependencies
 
-- [ ] 1.1 Inventory what `qidiclient` does besides drawing, for each supported firmware, and record it in `openspec/observations/qidi-platform.md`.
-- [ ] 1.2 Test whether `qidiclient` keeps its duties while it doesn't own the screen.
-- [ ] 1.3 Decide each duty: take over, leave to a screenless `qidiclient`, or drop and document. Decide the open questions in `design.md`.
+- [ ] 0.1 `take-over-qidi-app-duties` (PR #433) is merged to `dev`, so stopping `qidi-client` loses no duty; verify with `git log origin/dev` and its archived change.
+- [ ] 0.2 The release that renames the remote screen's route to `/vo-remote-screen/` is published; verify the release notes and that `installer/runtime/remote_screen.py` serves the new route.
+- [ ] 0.3 The VO UI change that adds the update check, Wi-Fi setup, and the other features the prototype added to VO UI and its status service is merged; record the status-service endpoints and Klipper commands the VO screen calls in this file's group 4 tasks.
+
+## 1. Remove the prototype
+
+- [ ] 1.1 Delete `installer/system/vo_touchscreen.py`, `installer/system/touchscreen/vo-touchscreen.service`, and `scripts/deploy_touchscreen.sh`, and revert the "earlier package version" ledger fixture change in `installer/tests/host/test_system_optimization_flow.py`; verify `git grep -n vo-touchscreen` finds nothing outside this change and `python3 scripts/check_changed.py` passes.
 
 ## 2. Measure the drawing
 
-- [ ] 2.1 Build Home and Printing on the USB installer's front end, and measure CPU, memory, and touch response during a print on a Max 4 and a Plus 5.
-- [ ] 2.2 Choose that front end or LVGL from the measurements.
+- [ ] 2.1 Build Home and Printing in `installer/system/vo_screen/` on `touch_canvas`/`touch_ui`, and measure CPU, memory, and touch response during a print on a Max 4, a Plus 5, and a Smart 5; record the numbers in `design.md`.
+- [ ] 2.2 Record the Smart 5 panel's size and rotation in `openspec/observations/qidi-platform.md`, and close the open question in `design.md`.
 
-## 3. Shell
+## 3. Screen choice and lifecycle
 
-- [ ] 3.1 Add the app's service with its CPU and memory limits, and what the screen shows when it can't start.
-- [ ] 3.2 Put the Valve Oil app on the screen in place of QIDI's on install, keep it there across reboots, updates, and QIDI firmware updates, and return the screen to QIDI's app on uninstall.
-- [ ] 3.3 Take over the duties decided in 1.3, starting with saving `box_count` when the Boxes change.
+- [ ] 3.1 Add the choice file (`~/printer_data/.vo_screen.json`), the start check both apps run, the `vo-screen.service` unit (as `qidi`, `video`/`input` groups, checked copy under `/usr/local/lib/vo-screen/`, CPU and memory limits), the `qidi-client` drop-in, and the backlight udev rule as guarded host patches with ledger and uninstall restore; verify with installer host tests that install leaves exactly one app enabled to start and uninstall leaves only QIDI's app.
+- [ ] 3.2 Route every stop and start of the touchscreen through one helper that acts on the chosen app (screen hold and hand-back, the restart after Moonraker, uninstall, QIDI firmware updates and their boot resume, board flashing, the boot animation's end); verify with tests for each path with each app chosen, and that `scripts/check_print_disruption.py` passes.
+- [ ] 3.3 Add the switch as an installer operation and a status-service endpoint with `blocked_by` (print running, paused, or starting; installer lock; pending QIDI firmware update); verify with status-service and installer tests, including a power cut between stopping one app and starting the other.
+- [ ] 3.4 Add the switch to VO UI with en, es, and ru strings; verify with `ui` tests and the fake status service.
+- [ ] 3.5 Add the fallback (`OnFailure=` unit, record under `/run`, `qidi-client` allowed while it exists) and the VO UI warning with the VO screen's last error; verify with tests for a crash loop and an unsupported panel.
+- [ ] 3.6 Have the installer read the choice instead of the ledger's `policy["touchscreen"]`, write it from the install prompt and `--keep-stock-screen`, reject both flags on uninstall, and restart the VO screen after the bundle settles and after an update rollback; verify with tests for a new install, an update, an automatic update, a change of settings, a USB install, and a failed update.
+- [ ] 3.7 Document the choice, the switch, the fallback, and USB installs (switch to QIDI's app or uninstall first) in a new `docs/vo-screen.md` that defines VO screen, VO UI, and VO remote screen, and in `docs/under-the-hood.md` and `docs/settings.md`; verify with the docs check in `scripts/check_changed.py`.
 
 ## 4. Screens
 
-- [ ] 4.1 Home, Files, the pre-print screen with bed mesh, timelapse, and polar cooler choices, the print start stages, Printing, Tune, paused with continue from another slot, and finished.
-- [ ] 4.2 Box slots, slot setup, load, unload, and drying; the material and brand lists in Valve Oil UI.
-- [ ] 4.3 Move with per-axis homing and the Z travel buttons, temperatures, and fans.
-- [ ] 4.4 The Klipper-stopped screen and Settings, including the calibration tools.
-- [ ] 4.5 Sleep with the bouncing logo, and waking on touch.
+- [ ] 4.1 Moonraker connection and printer model: one connection with thread-safe request ids, subscribing to the fields the screens use, heaters, fans, and tools built from the objects Klipper reports; verify with unit tests against a fake Moonraker for a Max 4, Plus 5, and Smart 5 configuration.
+- [ ] 4.2 Home, Files, the pre-print screen (mesh, timelapse, polar cooler for that print only), the print start stages from `print_stats_manager.sub_status`, Printing, Tune, paused with continue from another slot, and finished; verify with tests that each command matches what VO UI sends and that per-print choices leave the saved defaults unchanged.
+- [ ] 4.3 Box slots, slot setup, load, unload, and drying, using VO UI's filament lists and slot logic; verify a slot set on the screen reads the same in VO UI.
+- [ ] 4.4 Move, homing, temperatures, fans, and presets with VO UI's guards (moves, motors off, and SAVE_CONFIG refused while printing; cancel and cool-down confirmed) and VO UI's preset shape; verify with tests for each guard and for a VO UI preset with an aux fan.
+- [ ] 4.5 The Klipper-stopped screen and Settings: calibration tools offered only when Klipper has them, with results from Klipper's status; updates, update check, uninstall, the switch, the time zone, and Wi-Fi through the status service; display settings in Moonraker's database; verify with tests that the VO screen starts no subprocess.
+- [ ] 4.6 Sleep as a static frame that moves at most once a minute, and waking on touch; verify CPU while asleep during a print.
+- [ ] 4.7 Document each screen in `docs/vo-screen.md`; verify with the docs check.
 
-## 5. Validation
+## 5. Hardware validation
 
-- [ ] 5.1 Print from the touchscreen on both printers, including pause, runout, cancel, and a Klipper stop.
-- [ ] 5.2 Connect and remove a Box with the Valve Oil app on the screen.
-- [ ] 5.3 Reboot, update Valve Oil, and apply a QIDI firmware update with the Valve Oil app installed; uninstall and confirm QIDI's app returns.
+- [ ] 5.1 Print from the VO screen on a Max 4, a Plus 5, and a Smart 5, including pause, runout, cancel, and a Klipper stop.
+- [ ] 5.2 Connect and remove a Box with the VO screen on the touchscreen.
+- [ ] 5.3 Switch both ways from the VO screen and from VO UI; reboot, update Valve Oil, let an automatic update run, and apply a QIDI firmware update with each app chosen; confirm the chosen app returns each time and never both run.
+- [ ] 5.4 Make the VO screen fail to start and confirm QIDI's app takes the screen and VO UI shows why; uninstall and confirm QIDI's app returns.
 
 ## 6. Release
 
-- [ ] 6.1 Add the touchscreen docs page; update `docs/settings.md` and `docs/under-the-hood.md`.
-- [ ] 6.2 Bump the package version and add the `CHANGELOG.md` section.
-- [ ] 6.3 Run `openspec validate --all --strict`, the installer core tests, and the bundle smoke test.
+- [ ] 6.1 Bump the package version if needed and add the `CHANGELOG.md` section; run `python3 scripts/check_changed.py` and `openspec validate --all --strict`.
+
+## Workflow follow-up
+
+- Archive this change after release.
