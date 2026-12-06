@@ -19,5 +19,8 @@
 
 ## 4. On a printer
 
-- [ ] 4.1 Max 4, Plus 5, and Smart 5: **Settings → Network** lists the networks QIDI's Wi-Fi page lists, and **Check now** with automatic updates on and off.
-- [ ] 4.2 Joining: settle the open questions in design.md on a printer before building it.
+Each: **Settings → Network** lists the networks QIDI's Wi-Fi page lists and shows the right connection, and **Check now** works with automatic updates on and off.
+
+- [x] 4.1 Smart 5.
+- [ ] 4.2 Max 4.
+- [ ] 4.3 Plus 5.
