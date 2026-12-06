@@ -1,8 +1,12 @@
-"""The VO screen's loop: which screen shows, the frame around it, touches, and redraws.
+"""The VO screen's loop: which screen shows, the frame around it, touches, redraws, and sleep.
 
 Each redraw composes the whole frame from one snapshot of the printer's state, then writes only the rectangles that
 differ from the frame on the panel (touch_ui.changed_rectangles), with no lock held. Redraws that the printer's status
 asks for come at most twice a second; a tap redraws at once.
+
+Without a touch for the minutes the operator chose, the screen sleeps: the backlight dims and a still clock is drawn,
+moved each minute so it doesn't mark the panel, and nothing else is drawn until then. A touch wakes it and does nothing
+else. A paused print or a stopped Klipper keeps it awake, as both wait for the operator.
 """
 from __future__ import annotations
 
@@ -17,8 +21,11 @@ from installer.runtime import touch_ui
 from installer.runtime.touch_canvas import AMBER, BG, CRIMSON, INK, INK_2, INK_3, LINE, Canvas, load_assets, mix, wrap
 
 from . import box as qidi_box
+from . import display_settings
 from .controls import Controls, Refused
+from .display_settings import SLEEP_BRIGHTNESS, Backlight, DisplaySettings
 from .fmt import clock
+from .gcode import js_round
 from .job import Job, read_job
 from .session import State
 from .ui import AMBER_TINT, HEIGHT, LEFT, RAIL, RIGHT, WIDTH, Action, Painter, Target
@@ -55,6 +62,7 @@ class Screen:
 
     nav = "home"
     temps = True  # the top bar shows the heaters' temperatures
+    needs_klipper = True  # while Klipper isn't ready, the Klipper screen shows instead
 
     def title(self, ctx: Context) -> str:
         return ""
@@ -89,13 +97,14 @@ UNSUPPORTED_PANEL = 78
 
 
 class App:
-    """`session` is the printer (session.Session); `tabs` makes each rail item's first screen. `wake` asks the loop
-    to redraw, from any thread."""
+    """`session` is the printer (session.Session) and `system` Valve Oil's status service (system.StatusService).
+    `tabs` makes each rail item's first screen, and "klipper", shown instead of a screen that needs Klipper while it
+    isn't ready. `backlight` is the panel's, or None. `wake` asks the loop to redraw, from any thread."""
 
-    def __init__(self, session, tabs: Callable[["App"], Dict[str, Screen]], *,
-                 clock_now: Callable[[], float] = time.time, monotonic: Callable[[], float] = time.monotonic,
-                 wake: Callable[[], None] = lambda: None):
-        self.session = session
+    def __init__(self, session, system, tabs: Callable[["App"], Dict[str, Screen]], *,
+                 backlight: Optional[Backlight] = None, clock_now: Callable[[], float] = time.time,
+                 monotonic: Callable[[], float] = time.monotonic, wake: Callable[[], None] = lambda: None):
+        self.session, self.system, self.backlight = session, system, backlight
         self.controls = Controls(session, self.toast)
         self.now, self.monotonic, self.wake = clock_now, monotonic, wake
         self._toasts_lock = threading.Lock()  # Moonraker's failures arrive on its connection's thread
@@ -105,6 +114,10 @@ class App:
         self.toasts: List[Toast] = []
         self.frame: Optional[Frame] = None
         self._lists: tuple = (None, None, qidi_box.Lists())  # the texts read, and what they parse to
+        self._display: Optional[DisplaySettings] = None  # what this screen last saved, until a save fails
+        self.asleep = False
+        self.last_touch = monotonic()
+        self._awake_brightness: Optional[int] = None  # the backlight's own level before a sleep, when none is chosen
 
     # ---- navigation ----
 
@@ -139,6 +152,68 @@ class App:
         """Ask first, as Valve Oil UI's confirm dialogs do; `action` runs only on the confirming tap."""
         self.push(Confirm(title, body, label, action, keep))
 
+    # ---- the display's own settings ----
+
+    def display_settings(self) -> DisplaySettings:
+        """The brightness and sleep chosen: as last saved here, or as Moonraker's database holds them."""
+        if self._display is not None:
+            return self._display
+        return display_settings.read(self.session.fetch(
+            display_settings.FETCH_KEY, "server.database.get_item",
+            {"namespace": display_settings.NAMESPACE, "key": display_settings.KEY}))
+
+    def set_display(self, settings: DisplaySettings) -> None:
+        """Use `settings` now and save them; a failed save says so and goes back to what is saved."""
+        self._display = settings
+
+        def saved(_: object, error: Optional[Exception]) -> None:
+            if error is not None:
+                self._display = None
+                self.toast(f"The screen settings weren't saved: {error}")
+
+        display_settings.save(self.session, settings, saved)
+
+    def apply_display(self) -> None:
+        """Set the backlight: dim while asleep, else the chosen brightness or what it was before the sleep."""
+        if self.backlight is None:
+            return
+        brightness = self.display_settings().brightness
+        if self.asleep:
+            if self._awake_brightness is None:
+                self._awake_brightness = brightness if brightness is not None else self.backlight.percent()
+            self.backlight.set_percent(SLEEP_BRIGHTNESS)
+            return
+        level = brightness if brightness is not None else self._awake_brightness
+        self._awake_brightness = None
+        if level is not None:
+            self.backlight.set_percent(level)
+
+    # ---- sleep ----
+
+    def update_sleep(self, state: State) -> bool:
+        """Sleep once the chosen minutes pass without a touch, and wake while the printer waits for the operator;
+        whether that changed."""
+        was = self.asleep
+        if needs_operator(state):
+            self.asleep, self.last_touch = False, self.monotonic()
+        elif not self.asleep:
+            until = self.sleep_in()
+            self.asleep = until is not None and until <= 0
+        return self.asleep != was
+
+    def sleep_in(self) -> Optional[float]:
+        """Seconds until the screen sleeps, or None when it is asleep or never sleeps."""
+        minutes = self.display_settings().sleep_minutes
+        if self.asleep or minutes <= 0:
+            return None
+        return self.last_touch + minutes * 60 - self.monotonic()
+
+    def touched(self) -> bool:
+        """A touch: it wakes a sleeping screen and then does nothing else; whether it woke it."""
+        self.last_touch = self.monotonic()
+        woke, self.asleep = self.asleep, False
+        return woke
+
     # ---- composing ----
 
     def context(self, state: State) -> Context:
@@ -164,12 +239,15 @@ class App:
         return self._lists[2]
 
     def compose(self, state: State) -> Frame:
-        ctx = self.context(state)
         canvas = Canvas(WIDTH, HEIGHT, BG, load_assets())
         p = Painter(canvas)
+        if self.asleep:
+            _sleeping(p, state, self.now())
+            return Frame(canvas, [])
+        ctx = self.context(state)
         screen = self.screen
-        if not state.ready and not isinstance(screen, Confirm):
-            screen = Waiting()
+        if not state.ready and screen.needs_klipper:
+            screen = self.tabs["klipper"]
         _rail(p, self, ctx)
         _top_bar(p, self, screen, ctx)
         screen.draw(p, ctx)
@@ -209,6 +287,7 @@ class Confirm(Screen):
     """A question before an action that can't be undone, such as cancelling a print."""
 
     temps = False
+    needs_klipper = False  # an answer asked for stays, whatever Klipper does meanwhile
 
     def __init__(self, title: str, body: str, label: str, action: Action, keep: str):
         self._title, self.body, self.label, self.action, self.keep = title, body, label, action, keep
@@ -231,24 +310,10 @@ class Confirm(Screen):
         p.button(RIGHT - 300, y, 300, 58, self.label, lambda: ctx.app.act(confirmed), kind="danger")
 
 
-class Waiting(Screen):
-    """Until Moonraker answers and Klipper is ready."""
-
-    temps = False
-
-    def title(self, ctx: Context) -> str:
-        if not ctx.state.connected:
-            return "Connecting to Moonraker…"
-        return "Klipper is starting…" if ctx.state.klippy in ("startup", "ready") else "Klipper isn't ready"
-
-    def draw(self, p: Painter, ctx: Context) -> None:
-        if ctx.state.message:
-            p.line(LEFT, 80, 30, ctx.state.message.splitlines()[0], "body", INK_2, BG, width=RIGHT - LEFT)
-
-
 # ---- the frame ----------------------------------------------------------------------------------------------------
 
-NAV = (("home", "Home", "home"), ("files", "Files", "files"), ("box", "Box", "box"), ("control", "Control", "move"))
+NAV = (("home", "Home", "home"), ("files", "Files", "files"), ("box", "Box", "box"), ("control", "Control", "move"),
+       ("settings", "Settings", "settings"))
 
 
 def _rail(p: Painter, app: App, ctx: Context) -> None:
@@ -292,6 +357,27 @@ def _temps(p: Painter, ctx: Context, right: float) -> float:
     return right
 
 
+# Moonraker's klippy_state values for a Klipper that stopped and waits for a restart.
+KLIPPER_STOPPED = frozenset({"shutdown", "error"})
+
+
+def needs_operator(state: State) -> bool:
+    """A paused print or a stopped Klipper, which keep the screen awake."""
+    stopped = state.connected and state.klippy in KLIPPER_STOPPED
+    return stopped or read_job(state.status).state == "paused"
+
+
+def _sleeping(p: Painter, state: State, now: float) -> None:
+    """The clock, with a running print's progress, at a place that changes each minute."""
+    minute = int(now // 60)
+    x, y = 120 + minute * 67 % 420, 90 + minute * 41 % 220
+    p.c.sprite("mark", x, y + 22)
+    p.line(x + 36, y, 84, clock(now), "vo_big", INK_3, BG)
+    job = read_job(state.status)
+    if job.state == "printing":
+        p.line(x + 38, y + 84, 24, f"Printing · {js_round(job.progress * 100)}%", "chip", INK_3, BG)
+
+
 # ---- the panel ----------------------------------------------------------------------------------------------------
 
 class Display:
@@ -332,17 +418,24 @@ def run(app: App, display: Display, wake_fd: int) -> None:
     dirty, last_draw, minute = True, 0.0, -1
     while True:
         now = app.monotonic()
+        state = app.session.state()
+        if app.update_sleep(state):
+            dirty, last_draw = True, 0.0
         due = last_draw + STATUS_REDRAW
         if dirty and now >= due:
-            frame = app.compose(app.session.state())
+            frame = app.compose(state)
             display.show(frame, app.frame)
             app.frame, dirty, last_draw, minute = frame, False, now, int(app.now() // 60)
+            app.apply_display()
         ready, _, _ = select.select([display.touch.fd, wake_fd], [], [], _timeout(app, now, due if dirty else None))
         if wake_fd in ready:
             os.read(wake_fd, 4096)
-            dirty = True
+            dirty = dirty or not app.asleep  # asleep, only the minute redraws
         if display.touch.fd in ready:
             for action, x, y in display.touch.events():
+                if action == "press" and app.touched():
+                    pressed, dirty, last_draw = None, True, 0.0
+                    continue
                 target = app.target_at(x, y)
                 if action == "press":
                     pressed = target
@@ -358,11 +451,14 @@ def run(app: App, display: Display, wake_fd: int) -> None:
 
 
 def _timeout(app: App, now: float, due: Optional[float]) -> float:
-    """Until the next redraw that is due, the next toast to leave, or the clock's next minute."""
+    """Until the next redraw that is due, the next toast to leave, the clock's next minute, or sleep."""
     wall = app.now()
     deadlines = [60 - wall % 60]
     if due is not None:
         deadlines.append(max(0.0, due - now))
+    sleep = app.sleep_in()
+    if sleep is not None:
+        deadlines.append(max(0.0, sleep))
     toast = app.next_toast_change()
     if toast is not None:
         deadlines.append(max(0.0, toast - now))

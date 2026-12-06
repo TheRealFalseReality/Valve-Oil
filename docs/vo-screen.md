@@ -20,9 +20,21 @@ While an install, a [QIDI firmware update](install.md#qidi-firmware-updates), or
 
 ## Switching
 
-Switch in Valve Oil UI's **Settings → Touchscreen**, or on the VO screen. Fluidd and QIDI's app don't have the switch. The touchscreen goes dark for a few seconds while one app stops and the other starts, and the app you chose stays through restarts and updates.
+Switch in Valve Oil UI's **Settings → Touchscreen**, or in the VO screen's **Settings → Screen**. Fluidd and QIDI's app don't have the switch, so to come back from QIDI's app, use Valve Oil UI. The touchscreen goes dark for a few seconds while one app stops and the other starts, and the app you chose stays through restarts and updates.
 
 Switching isn't possible while a print is running, paused, or starting, while Valve Oil is installing, updating, or checking for updates, or while a QIDI firmware update hasn't finished. **Settings → Touchscreen** says which one is stopping it.
+
+## Settings on the VO screen
+
+The VO screen's **Settings → Updates** has **Check now**, **Update now**, and **Uninstall**, which refuse for the same reasons as on Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen. Automatic updates, the update window, and the support bundle are only in Valve Oil UI. **Settings → Network** lists the Wi-Fi networks the printer can see, but it can't join one yet, so switch to QIDI's app to join a network. Settings stays open while Klipper is stopped.
+
+## Sleep
+
+After the minutes chosen in **Settings → Screen** without a touch (5 by default), the touchscreen dims and shows only the clock, with the print's progress during a print. The clock moves a little each minute so it doesn't mark the screen. A touch wakes it and does nothing else, so the touch that wakes it can't press a button. A paused print and a stopped Klipper keep the screen awake.
+
+## When Klipper stops
+
+When Klipper stops, the VO screen shows Klipper's reason and offers **Restart Klipper** and **Firmware restart**, as Valve Oil UI does. While Valve Oil is updating, it shows the update's progress instead, because the update restarts Klipper itself.
 
 ## If the VO screen keeps stopping
 

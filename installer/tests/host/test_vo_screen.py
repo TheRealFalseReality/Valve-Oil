@@ -25,6 +25,7 @@ from installer.system.vo_screen.screens.printing import ask_cancel
 from installer.system.vo_screen.screens.temperatures import ask_cool_down
 from installer.system.vo_screen.session import Session, State
 from installer.system.vo_screen.status import StatusStore
+from installer.system.vo_screen.system import ServiceError
 from installer.tests.gcode_flow.printer import FlowPrinter
 from installer.tests.gcode_flow.qidi import BoxSetup
 
@@ -204,6 +205,28 @@ class FakeSession(Sent):
         pass
 
 
+class FakeSystem:
+    """What App needs of the status service: its readings, and each action posted, answered from `answers`."""
+
+    def __init__(self, readings: Optional[Dict[str, Any]] = None, answers: Optional[Dict[str, Any]] = None):
+        self.readings, self.answers = readings or {}, answers or {}
+        self.posted: List[tuple] = []
+
+    def status(self) -> Any:
+        return self.readings.get("status")
+
+    def wifi(self) -> Any:
+        return self.readings.get("wifi")
+
+    def post(self, action: str, body: dict, done) -> None:
+        self.posted.append((action, body))
+        answer = self.answers.get(action, {})
+        if isinstance(answer, ServiceError):
+            done(None, answer)
+        else:
+            done(answer, None)
+
+
 # ---- the connection -------------------------------------------------------------------------------------------------
 
 class ConnectionTest(unittest.TestCase):
@@ -334,7 +357,7 @@ class PrinterModelTest(unittest.TestCase):
 
     def test_a_printer_without_a_chamber_or_aux_fan_is_offered_neither_anywhere(self):
         smart5 = state(SMART5_OBJECTS)
-        app = App(FakeSession(smart5, {"presets": {"value": []}}), tabs, clock_now=lambda: 0.0,
+        app = App(FakeSession(smart5, {"presets": {"value": []}}), FakeSystem(), tabs, clock_now=lambda: 0.0,
                   monotonic=lambda: 0.0)
         for name in ("home", "control"):
             app.switch(name)
@@ -377,7 +400,7 @@ class GuardTest(unittest.TestCase):
     def test_cancel_and_cool_down_ask_first_during_a_print(self):
         printing = state(job="printing")
         session = FakeSession(printing)
-        app = App(session, tabs, clock_now=lambda: 0.0, monotonic=lambda: 0.0)
+        app = App(session, FakeSystem(), tabs, clock_now=lambda: 0.0, monotonic=lambda: 0.0)
         ctx = app.context(printing)
         ask_cancel(ctx)
         ask_cool_down(ctx)
@@ -392,7 +415,7 @@ class GuardTest(unittest.TestCase):
     def test_cool_down_between_prints_does_not_ask(self):
         idle = state()
         session = FakeSession(idle)
-        app = App(session, tabs, clock_now=lambda: 0.0, monotonic=lambda: 0.0)
+        app = App(session, FakeSystem(), tabs, clock_now=lambda: 0.0, monotonic=lambda: 0.0)
         ask_cool_down(app.context(idle))
         self.assertEqual((app.stack, session.gcodes), ([], ["TURN_OFF_HEATERS"]))
 
@@ -519,13 +542,13 @@ class PrintChoicesTest(unittest.TestCase):
     def test_no_tap_before_a_print_changes_a_saved_default(self):
         # A choice for one print never writes vo_start_bed_mesh_profile or enable_polar_cooler (the prototype did).
         idle = state()
-        probe = App(FakeSession(idle, {"meta": self.META}), tabs, clock_now=lambda: 0.0, monotonic=lambda: 0.0)
+        probe = App(FakeSession(idle, {"meta": self.META}), FakeSystem(), tabs, clock_now=lambda: 0.0, monotonic=lambda: 0.0)
         probe.push(PrintSetup("part.gcode"))
         count = len(probe.compose(idle).targets)
         sent: List[str] = []
         for index in range(count):
             session = FakeSession(idle, {"meta": self.META})
-            app = App(session, tabs, clock_now=lambda: 0.0, monotonic=lambda: 0.0)
+            app = App(session, FakeSystem(), tabs, clock_now=lambda: 0.0, monotonic=lambda: 0.0)
             app.push(PrintSetup("part.gcode"))
             app.frame = app.compose(idle)
             app.tapped(index)
@@ -539,7 +562,7 @@ class PrintChoicesTest(unittest.TestCase):
     def test_starting_saves_each_tools_slot_before_the_print(self):
         idle = state()
         session = FakeSession(idle, {"meta": self.META})
-        app = App(session, tabs, clock_now=lambda: 0.0, monotonic=lambda: 0.0)
+        app = App(session, FakeSystem(), tabs, clock_now=lambda: 0.0, monotonic=lambda: 0.0)
         setup = PrintSetup("part.gcode")
         app.push(setup)
         app.compose(idle)
@@ -555,7 +578,7 @@ class PrintChoicesTest(unittest.TestCase):
     def test_a_mesh_chosen_for_one_print_goes_to_klipper_just_before_the_start(self):
         idle = state()
         session = FakeSession(idle, {"meta": self.META})
-        app = App(session, tabs, clock_now=lambda: 0.0, monotonic=lambda: 0.0)
+        app = App(session, FakeSystem(), tabs, clock_now=lambda: 0.0, monotonic=lambda: 0.0)
         setup = PrintSetup("part.gcode")
         app.push(setup)
         app.compose(idle)
@@ -603,7 +626,7 @@ class PrintChoicesTest(unittest.TestCase):
 
 def _box(current: State) -> qidi_box.BoxState:
     """The Box as the screens read it from `current`."""
-    return App(FakeSession(current), tabs, clock_now=lambda: 0.0, monotonic=lambda: 0.0).context(current).box
+    return App(FakeSession(current), FakeSystem(), tabs, clock_now=lambda: 0.0, monotonic=lambda: 0.0).context(current).box
 
 
 class RunoutContinueTest(unittest.TestCase):
@@ -616,13 +639,13 @@ class RunoutContinueTest(unittest.TestCase):
     def test_each_loaded_slot_continues_the_print_through_klipper(self):
         paused = self.paused()
         session = FakeSession(paused)
-        app = App(session, tabs, clock_now=lambda: 0.0, monotonic=lambda: 0.0)
+        app = App(session, FakeSystem(), tabs, clock_now=lambda: 0.0, monotonic=lambda: 0.0)
         app.push(Paused())
         count = len(app.compose(paused).targets)
         sent = []
         for index in range(count):
             session = FakeSession(paused)
-            app = App(session, tabs, clock_now=lambda: 0.0, monotonic=lambda: 0.0)
+            app = App(session, FakeSystem(), tabs, clock_now=lambda: 0.0, monotonic=lambda: 0.0)
             app.push(Paused())
             app.frame = app.compose(paused)
             app.tapped(index)

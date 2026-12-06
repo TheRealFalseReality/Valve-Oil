@@ -70,6 +70,14 @@ class Controls:
         if read_job(state.status).active:
             raise Refused(reason)
 
+    # ---- Klipper stopped (App.tsx KlippyStrip) ----
+
+    def restart_klipper(self, state: State) -> None:
+        self._rpc("printer.restart")
+
+    def firmware_restart(self, state: State) -> None:
+        self._rpc("printer.firmware_restart")
+
     # ---- moving (Move.tsx ToolheadCard, common.tsx jog, home-deck/ToolheadCard.tsx) ----
 
     def jog(self, state: State, axis: str, distance: float) -> None:

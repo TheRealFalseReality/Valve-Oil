@@ -11,8 +11,10 @@ import os
 import sys
 
 from .app import UNSUPPORTED_PANEL, App, Display, UnsupportedPanel, run
+from .display_settings import Backlight
 from .screens import tabs
 from .session import Session
+from .system import StatusService
 
 LOG = logging.getLogger("vo_screen")
 
@@ -37,11 +39,14 @@ def main() -> int:
             pass  # already woken
 
     session = Session(on_change=changed)
-    app = App(session, tabs, wake=changed)
+    system = StatusService(on_change=changed)
+    app = App(session, system, tabs, backlight=Backlight(), wake=changed)
     session.start()
+    system.start()
     try:
         run(app, display, wake_read)
     finally:
+        system.close()
         session.close()
         display.close()
     return 0

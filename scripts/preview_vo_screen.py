@@ -9,6 +9,7 @@ holds it. Development only; not part of the installed package.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import sys
 import time
 from pathlib import Path
@@ -26,6 +27,7 @@ from installer.system.vo_screen.screens.dry import Dry  # noqa: E402
 from installer.system.vo_screen.screens.print_setup import PrintSetup  # noqa: E402
 from installer.system.vo_screen.screens.slot_setup import SlotSetup  # noqa: E402
 from installer.system.vo_screen.screens.tune import Tune  # noqa: E402
+from installer.system.vo_screen.screens.updates import Uninstall  # noqa: E402
 from installer.system.vo_screen.session import State  # noqa: E402
 
 NOW = time.mktime((2026, 12, 6, 14, 32, 0, 0, 0, -1))
@@ -146,12 +148,67 @@ class FakeSession:
         pass
 
 
+SYSTEM = {
+    "status": {
+        "release": {"installed": "26.12.06.1", "channel": "release", "commit": None},
+        "check": {"at": "2026-12-06T13:40:00Z", "result": "ok", "running": False},
+        "check_now": {"allowed": True, "blocked_by": [], "last": None},
+        "pending": [{"kind": "release", "version": "26.12.12.1", "current": "26.12.06.1"}],
+        "boards": [], "run": None, "job": None, "busy": False,
+        "update_now": {"allowed": True, "blocked_by": []}, "uninstall": {"allowed": True, "blocked_by": []},
+        "screen": {"selected": "valve_oil", "installed": True, "running": "valve_oil", "fallback": None,
+                   "switch": {"to": "qidi", "allowed": True, "blocked_by": []}},
+    },
+    "wifi": {
+        "adapter": True, "wifi": {"present": True, "up": True, "address": "192.168.1.146"},
+        "ethernet": {"present": True, "up": False, "address": None},
+        "scan": {"state": "done", "current": {"ssid": "Workshop", "frequency": 5180, "signal": -52, "security": "wpa"},
+                 "networks": [{"ssid": "Workshop", "frequency": 5180, "signal": -52, "security": "wpa", "current": True},
+                              {"ssid": "Workshop 2.4", "frequency": 2437, "signal": -61, "security": "wpa"},
+                              {"ssid": "Neighbours", "frequency": 2412, "signal": -83, "security": "wpa"},
+                              {"ssid": "Guest", "frequency": 5240, "signal": -70, "security": "open"}]},
+        "scan_allowed": True, "blocked_by": [],
+    },
+}
+UPDATING = {"status": {**SYSTEM["status"], "busy": True, "pending": [], "check_now": {"allowed": False, "blocked_by": [
+    {"code": "run_in_progress", "message": "an update is running"}], "last": None}, "update_now": {"allowed": False, "blocked_by": [
+    {"code": "run_in_progress", "message": "another update is still running"}]},
+    "run": {"id": "r1", "kind": "update_now", "state": "running", "step": "install",
+            "step_label": "Installing Valve Oil 26.12.12.1", "started_at": "2026-12-06T14:30:00Z"}}}
+PRINTING_SYSTEM = {**SYSTEM, "status": {**SYSTEM["status"], "screen": {**SYSTEM["status"]["screen"], "switch": {
+    "to": "qidi", "allowed": False, "blocked_by": [{"code": "printing", "message": "a print is running"}]}}}}
+
+
+class FakeSystem:
+    """The status service's readings, made up; nothing is posted."""
+
+    def __init__(self, readings: Dict[str, Any]):
+        self.readings = readings
+
+    def status(self) -> Any:
+        return self.readings.get("status")
+
+    def wifi(self) -> Any:
+        return self.readings.get("wifi")
+
+    def post(self, action: str, body: dict, done) -> None:
+        pass
+
+
+class FakeBacklight:
+    path = "brightness"
+
+    def percent(self) -> int:
+        return 80
+
+
 def _state(objects=MAX4_OBJECTS, **changes) -> State:
     return State(True, "ready", "", build_model(objects, SETTINGS, COMMANDS), _status(**changes), frozenset())
 
 
-def _app(state: State, setup: Callable[[App], None] = lambda app: None) -> App:
-    app = App(FakeSession(state), tabs, clock_now=lambda: NOW, monotonic=lambda: 0.0)
+def _app(state: State, setup: Callable[[App], None] = lambda app: None, system: Dict[str, Any] = SYSTEM) -> App:
+    app = App(FakeSession(state), FakeSystem(system), tabs, backlight=FakeBacklight(), clock_now=lambda: NOW,
+              monotonic=lambda: 0.0)
     setup(app)
     return app
 
@@ -217,6 +274,20 @@ def scenarios() -> Dict[str, Callable[[], App]]:
         "13-move": lambda: _app(_state(), _tab("control")),
         "13b-move-printing": lambda: _app(_state(**PRINTING), _tab("control")),
         "13c-fans": lambda: _app(_state(), _tab("control", "fans")),
+        "14-settings": lambda: _app(_state(), _tab("settings")),
+        "14b-settings-printing": lambda: _app(_state(**PRINTING), _tab("settings"), PRINTING_SYSTEM),
+        "15-updates": lambda: _app(_state(), _tab("settings", "updates")),
+        "15b-updating": lambda: _app(_state(), _tab("settings", "updates"), UPDATING),
+        "15c-uninstall": lambda: _app(_state(), lambda app: (app.switch("settings"), app.push(Uninstall()))),
+        "16-network": lambda: _app(_state(), _tab("settings", "network")),
+        "17-klipper-shutdown": lambda: _app(dataclasses.replace(_state(), klippy="shutdown", message=(
+            "MCU 'mcu' shutdown: Timer too close\nThis often indicates the host computer is overloaded. Check for "
+            "other processes consuming excessive CPU time, high swap usage, disk errors, overheating, unstable "
+            "voltage, or similar system problems on the host computer.\nOnce the underlying issue is corrected, use "
+            "the \"FIRMWARE_RESTART\" command to reset the firmware, reload the config, and restart the host "
+            "software.\nPrinter is shutdown"))),
+        "18-sleep": lambda: _app(_state(**PRINTING), lambda app: setattr(app, "asleep", True)),
+        "17b-klipper-updating": lambda: _app(dataclasses.replace(_state(), klippy="startup"), system=UPDATING),
     }
 
 
