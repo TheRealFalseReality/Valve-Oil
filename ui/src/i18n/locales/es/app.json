@@ -152,7 +152,13 @@
     "none_matching": "No hay filamento compatible cargado en el Box.",
     "map_all": "Elige una ranura del Box para cada filamento, o desactiva el QIDI Box para imprimir desde la bobina externa.",
     "no_toolhead_filament": "No se detecta filamento en el cabezal. Carga la bobina externa antes de imprimir.",
-    "no_slots": "Ninguna ranura del Box tiene filamento cargado."
+    "no_slots": "Ninguna ranura del Box tiene filamento cargado.",
+    "options_sub": "Solo para esta impresión. Las siguientes, y las que se inician desde un laminador, usan los ajustes de la impresora.",
+    "mesh": "Malla de la cama",
+    "mesh_fresh": "Medir el área de la impresión",
+    "mesh_load": "Cargar {{name}}",
+    "mesh_missing": "Cargar {{name}} (no guardada)",
+    "polar_cooler": "Enfriador polar"
   },
   "upload": {
     "progress": "Subiendo {{pct}}%",

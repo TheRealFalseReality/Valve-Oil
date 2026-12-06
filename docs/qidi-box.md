@@ -347,6 +347,16 @@ When the external spool was fed by hand after a Box load, QIDI's unload did noth
 
 Pausing turns the nozzle off. With the Box, **Resume** now moves the toolhead to the waste chute and heats the nozzle back up before QIDI's resume reloads the filament. QIDI's resume cut first, so after a long pause it stopped with `Extrude below minimum temp`.
 
+## When a slot runs out during a print
+
+When a slot runs out and QIDI's automatic reload doesn't take over, the print pauses. The print card on Valve Oil UI's Home then says which slot ran out and lists every Box slot that holds filament, each with its material. A slot holding the same filament, matched on color, filament, and vendor as automatic reload matches them, comes first. Pick a slot to continue the print from it. The printer heats the nozzle at the waste chute, loads that slot, purges, and carries on. The tool uses that slot for the rest of the print, so later tool changes load it too.
+
+To carry on from the slot that ran out, put a new spool in it. It then shows on the card, and **Resume** also loads it. A slot of a different material is listed too, so check the material before picking it.
+
+If the slot doesn't load, the print stays paused, the tool keeps the slot it had, and the card shows QIDI's reason, such as `QDE_004_006`. See [Failed Box loads and unloads](#failed-box-loads-and-unloads), then pick a slot again.
+
+From the console, `VO_RUNOUT_CONTINUE SLOT=<n>` does the same, with slots counted from 0 (1A is 0, 1D is 3, 2A is 4). It's refused unless the print is paused because a Box slot ran out and the slot has filament at its inlet.
+
 ## Runouts during Box loads and unloads
 
 A runout during a Box unload inside a resume or the print-start load used to be handled minutes later, once new filament was loaded. The print paused for nothing, or an idle printer homed and reported `Auto reload failed`. The runout is now handled only if the toolhead sensor still reports no filament and the print is still running.

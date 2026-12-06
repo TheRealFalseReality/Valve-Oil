@@ -758,11 +758,14 @@ def probe_points(printer, points, speed, move_z):
 
 class BedMesh:
     """bed_mesh. BED_MESH_CALIBRATE probes a zigzag grid from mesh_min to mesh_max, or from the MESH_MIN, MESH_MAX,
-    and PROBE_COUNT QIDI's BED_MESH_CALIBRATE macro passes for the printed area, as QIDI's bed_mesh.py does."""
+    and PROBE_COUNT QIDI's BED_MESH_CALIBRATE macro passes for the printed area, as QIDI's bed_mesh.py does. The
+    saved meshes it reports are the [bed_mesh <name>] sections SAVE_CONFIG wrote and the ones calibrated since."""
 
     def __init__(self, printer, config):
         self.printer = printer
         self.profile_name = ""
+        self.profiles = {section.get_name().split(None, 1)[1]: {}
+                         for section in config.get_prefix_sections("bed_mesh ")}
         self.speed = config.getfloat("speed", 50.)
         self.horizontal_move_z = config.getfloat("horizontal_move_z", 5.)
         self.mesh_min = config.getfloatlist("mesh_min", count=2)
@@ -804,10 +807,11 @@ class BedMesh:
         probe_points(self.printer, self.grid(mesh_min, mesh_max, count), self.speed,
                      gcmd.get_float("HORIZONTAL_MOVE_Z", self.horizontal_move_z))
         self.profile_name = gcmd.get("PROFILE", "default")
+        self.profiles[self.profile_name] = {}
 
     def get_status(self, eventtime):
         return {"profile_name": self.profile_name, "mesh_min": (0., 0.), "mesh_max": (0., 0.),
-                "probed_matrix": [[]], "mesh_matrix": [[]], "profiles": {}}
+                "probed_matrix": [[]], "mesh_matrix": [[]], "profiles": dict(self.profiles)}
 
 
 def register_bed_commands(printer, heater):
