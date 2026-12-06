@@ -15,9 +15,6 @@ from installer.runtime.touch_canvas import (AMBER, AMBER_2, BG, BUTTON_LINE, CRI
 WIDTH, HEIGHT = 800, 480
 RAIL = 80  # the navigation rail's width
 LEFT, RIGHT = RAIL + 20, WIDTH - 20  # the main area's edges
-TOP = 62  # below the top bar
-BOTTOM = HEIGHT - 16  # the bottom row's lower edge
-ROW = 58  # a bottom row's height
 AMBER_TINT = mix(AMBER, BG, 0.14)
 INNER_DISC = {40: 36, 26: 22, 22: 18, 18: 16, 16: 12}  # a dark swatch's disc inside its lighter edge
 BLUE = (0x6F, 0xB3, 0xF2)

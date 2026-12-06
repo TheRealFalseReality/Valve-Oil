@@ -35,7 +35,6 @@ class Slot:
     type: Optional[str]
     vendor: Optional[str]
     color: Optional[str]
-    box_max_temp: Optional[float]
     reading: bool
     from_tag: bool
 
@@ -160,7 +159,6 @@ def _legacy(variables: Mapping, legacy: Optional[Mapping], index: int) -> Mappin
         "filament_type": filament.get("type"),
         "vendor_str": legacy.get("vendor_list", {}).get(str(variables.get(f"vendor_slot{index}"))),
         "color_rgb_str": colors.get(str(color_id)) if numeric else color_id,
-        "box_max_temp": filament.get("box_max_temp"),
     }
 
 
@@ -183,7 +181,6 @@ def read_slots(status: Mapping, lists: Lists) -> List[Slot]:
             type=_text(info.get("filament_type")),
             vendor=_text(info.get("vendor_str")),
             color=normalize_color(info.get("color_rgb_str")),
-            box_max_temp=_number(info.get("box_max_temp")),
             reading=stepper.get("rfid_state") == 1,
             from_tag=resolved is not None and _number(resolved.get("info_from_rfid")) == 1,
         ))
@@ -193,20 +190,6 @@ def read_slots(status: Mapping, lists: Lists) -> List[Slot]:
 def box_count_of(status: Mapping) -> int:
     variables = (status.get("save_variables") or {}).get("variables") or {}
     return int(max(0, min(4, _number(variables.get("box_count")) or 0)))
-
-
-def reload_groups(slots: Sequence[Slot]) -> Dict[int, Tuple[int, ...]]:
-    """qidiBoxReloadGroups: loaded slots with the same color, filament, and vendor reload into each other."""
-    by_key: Dict[tuple, List[int]] = {}
-    for slot in slots:
-        if slot.index != EXTERNAL_SLOT and slot.present:
-            by_key.setdefault((slot.color, slot.name, slot.vendor), []).append(slot.index)
-    groups: Dict[int, Tuple[int, ...]] = {}
-    for members in by_key.values():
-        if len(members) > 1:
-            for member in members:
-                groups[member] = tuple(members)
-    return groups
 
 
 @dataclass(frozen=True)
@@ -369,12 +352,8 @@ class Climate:
 class BoxState:
     box_count: int
     has_controller: bool
-    rfid_via_controller: bool
     enabled: bool
-    auto_reload: bool
     slots: Tuple[Slot, ...]
-    reload_groups: Mapping[int, Tuple[int, ...]]
-    tool_map: Mapping[int, int]
     loaded_slot: Optional[int]
     last_load_slot: Optional[int]
     hub_sensor: Optional[int]
@@ -437,22 +416,12 @@ def derive(status: Mapping, model: PrinterModel, lists: Lists, *, klippy_ready: 
         at_hub = loaded if loaded is not None and loaded != EXTERNAL_SLOT else hub_pick
     recovery = (klippy_ready and has_controller and box_count > 0 and not buttons_busy
                 and (task is None or task.paused) and stranded(status))
-    tool_map = {}
-    for tool in range(16):
-        slot = slot_number(variables.get(f"value_t{tool}"))
-        if slot is not None:
-            tool_map[tool] = slot
-    auto_reload = _number(variables.get("auto_reload_detect")) == 1
     can_edit = bool(lists.database) if has_controller else lists.legacy is not None
     return BoxState(
         box_count=box_count,
         has_controller=has_controller,
-        rfid_via_controller=has_controller and model.can("SET_ENABLE_RFID_READ") and model.has("box485"),
         enabled=_number(variables.get("enable_box")) == 1,
-        auto_reload=auto_reload,
         slots=tuple(slots),
-        reload_groups=reload_groups(slots) if auto_reload else {},
-        tool_map=tool_map,
         loaded_slot=loaded,
         last_load_slot=slot_number(variables.get("last_load_slot")),
         hub_sensor=hub,

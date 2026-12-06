@@ -40,10 +40,6 @@ class StatusStore:
                 if isinstance(fields, Mapping):
                     self._status[obj] = merge_fields(obj, self._status.get(obj), fields)
 
-    def clear(self) -> None:
-        with self._lock:
-            self._status = {}
-
     def snapshot(self) -> Status:
         """A copy the caller can read without the lock: each object's fields are replaced, never changed, on update."""
         with self._lock:
