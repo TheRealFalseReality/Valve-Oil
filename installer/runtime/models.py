@@ -253,6 +253,9 @@ class PrinterSpec:
     # "official" or "community": releases may ship without being tested on a community printer; the installer
     # says so and the README lists it apart (docs/community-printers.md).
     support: str = "official"
+    # Whether the printer has an Ethernet port an operator can reach. The Smart 5's board has one inside the case,
+    # with no socket on the outside, so Valve Oil UI doesn't show Ethernet there.
+    ethernet_port: bool = True
 
     @property
     def community_supported(self) -> bool:

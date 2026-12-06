@@ -30,15 +30,11 @@ The check runs in its own session at the lowest priority, as the Diagnostics che
 
 `installer/runtime/wifi_scan.py` is a stdlib-only script run from the installed bundle as `sudo -k -S python3 -I -S …` (the control socket is root's). `-k` makes sudo read the password line every time, so the script never receives it. The script sends only `STATUS`, `ATTACH`, `SCAN`, `SCAN_RESULTS`, and `DETACH`, waits for the scan's event, and prints JSON. `SCAN_RESULTS` puts the SSID last and printf-encodes it, so splitting on tabs and decoding keeps names with colons, quotes, tabs, or UTF-8 intact. Access points' hardware addresses are left out of what it prints. The service keeps the last scan in memory, allows one at a time, and refuses during a print (or when the print state can't be read) and without a Wi-Fi adapter. Link state and addresses come from `/sys/class/net` and `SIOCGIFADDR`, without privilege.
 
-### Joining is left out
+### Joining is its own change
 
-Joining was designed (add the new network beside the old, select it, wait a bounded time for association and an address, and only then remove the old one and `SAVE_CONFIG`; otherwise remove it and re-enable the old one, so a crash part way leaves the saved config untouched) but not built, because without a printer to test on these can't be settled:
-
-- `qidiclient` holds its own control connection and reacts to `CTRL-EVENT-DISCONNECTED`, `CTRL-EVENT-SSID-TEMP-DISABLED`, and `CTRL-EVENT-ASSOC-REJECT` (it has `wifi_auth_failed_password` and `wifi_connection_failed` handlers). What it does then isn't known. If it runs its own `REMOVE_NETWORK all` or `SAVE_CONFIG` during a join, the previous network can't be put back and the printer is off the network.
-- QIDI's page and its Wi-Fi switch assume the network is id 0 (`ENABLE_NETWORK 0`). A network added beside the old one gets another id until `wpa_supplicant` restarts.
-- Whether `wpa_supplicant.conf` has `update_config=1` on the Plus 5 and Smart 5 images (`SAVE_CONFIG` fails without it), and whether `dhcpcd` takes a new lease on a network change, are only known for the Max 4 from `qidiclient`'s strings.
+Joining a network is planned in `join-wifi-network`, with what blocks building it without a printer to test on.
 
 ### Risks
 
 - Scanning needs sudo with QIDI's default password; a printer with another password gets a clear failure, as updates do.
-- The control socket path is read from the Max 4's `qidiclient`; the Plus 5 and Smart 5 run the same Makerbase image family but weren't checked. A missing socket is reported as Wi-Fi being off.
+- The control socket path is read from the Max 4's `qidiclient` and confirmed on a Smart 5; the Plus 5 runs the same Makerbase image family but hasn't been checked. A missing socket is reported as Wi-Fi being off.
