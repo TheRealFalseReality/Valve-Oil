@@ -49,25 +49,16 @@ export function OutputsDeck() {
         <PhoneFoldTitle fold={fold}>
           <Fan size={14} /> {t('control.screen.tab_outputs')}
         </PhoneFoldTitle>
-        {fold.open && (
-          <span className="aside flex items-center gap-1.5">
-            {tab === 'fans' && running.length > 0 && (
-              <button type="button" className="btn btn-sm px-2! py-0.5! text-[11.5px]" onClick={fansOff}>
-                {t('home.outputs.fans_off')}
-              </button>
-            )}
-            {hasLights && (
-              <Segmented
-                label={t('control.screen.tab_outputs')}
-                value={tab}
-                onChange={setTab}
-                options={[
-                  { value: 'fans', label: t('home.outputs.tab_fans') },
-                  { value: 'lights', label: t('home.outputs.tab_lights') },
-                ]}
-              />
-            )}
-          </span>
+        {/* Kept on the Light control tab too, hidden, so the title row keeps its height when the tab changes. */}
+        {fold.open && settable.length > 0 && (
+          <button
+            type="button"
+            className={`btn btn-sm aside px-2! py-0.5! text-[11.5px] ${tab === 'fans' ? '' : 'invisible'}`}
+            disabled={running.length === 0}
+            onClick={fansOff}
+          >
+            {t('home.outputs.fans_off')}
+          </button>
         )}
       </h3>
       {fold.open && (
@@ -78,6 +69,19 @@ export function OutputsDeck() {
                 <SwitchPill key={o} obj={o} />
               ))}
               {leds.map((o) => (o === effectLight ? <EffectPowerPill key={o} obj={o} /> : <LedPowerPill key={o} obj={o} />))}
+            </div>
+          )}
+          {hasLights && (
+            <div className="oc-tabs mb-3 flex justify-end">
+              <Segmented
+                label={t('control.screen.tab_outputs')}
+                value={tab}
+                onChange={setTab}
+                options={[
+                  { value: 'fans', label: t('home.outputs.tab_fans') },
+                  { value: 'lights', label: t('home.outputs.tab_lights') },
+                ]}
+              />
             </div>
           )}
           <div className="oc-panes">

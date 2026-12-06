@@ -7,7 +7,7 @@ package:
   # moves to this id (earlier_names).
   id: valve-oil
   display_name: Valve Oil
-  version: "26.12.03.1"
+  version: "26.12.03.2"
 # Each firmware version belongs to exactly one printer; patch variants are keyed by firmware version.
 # target_firmware is the QIDI firmware this release brings the printer to: its newest listed firmware, downloaded only
 # from this project's mirror release and checked against the archive's size and SHA-256. Every other listed firmware
@@ -924,10 +924,10 @@ system_optimizations:
     service_worker: /home/qidi/fluidd/sw.js
   # The project's Fluidd fork release; the bundle builder downloads and verifies it.
   fluidd_build:
-    version: v1.37.7-vo-2fe69e9
-    url: https://github.com/thelegendtubaguy/fluidd/releases/download/v1.37.7-vo-2fe69e9/fluidd.zip
+    version: v1.37.7-vo-bc3da53
+    url: https://github.com/thelegendtubaguy/fluidd/releases/download/v1.37.7-vo-bc3da53/fluidd.zip
     archive: system/fluidd.zip
-    sha256: ac09cae9e5cbbd367b1ba3cd004094d2bbe3d095d510725e50dcab4d6ce19200
+    sha256: 066f04e1c344098d91292a683625b4d0dda87931f8bca42db214cee876ca5c0f
   # Valve Oil UI; the bundle builder builds it from source and adds the archive's sha256 to the bundled manifest.
   valve_oil_ui:
     source: ui

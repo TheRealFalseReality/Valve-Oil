@@ -269,8 +269,8 @@ Fix the code. Don't change the property; if it looks wrong, stop and ask the own
 ### Gates after steering
 
 - **CODEOWNERS** gets `openspec/contracts/safety/**`, `installer/tests/safety/**`, `scripts/check_safety.py`, and `installer/release/*.sh`. The ruleset already requires code-owner review.
-- **`scripts/run_installer_core_tests.py`** runs the PR-depth checks, so the existing `check-installer-bundle` job covers them.
-- **The owner** marks `check-installer-bundle` as a required status check in the `protect main` ruleset, which covers `dev` and `main`.
+- **`scripts/run_installer_core_tests.py`** runs the PR-depth checks, so the `core-tests` job of the check-changed workflow covers them whenever the installer changes.
+- **The owner** marks the `check-changed` and `core-tests` jobs as required status checks in the `protect main` ruleset, which covers `dev` and `main`.
 - **`publish-release-installer.yml`** runs `scripts/check_safety.py --deep` before it builds and stops on failure. `workflow_dispatch` lets the deep run be started by hand on `dev`.
 
 ## Risks / Trade-offs

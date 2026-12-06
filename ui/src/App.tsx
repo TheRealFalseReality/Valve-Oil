@@ -27,6 +27,7 @@ import { UploadsPanel } from './components/Upload'
 import { BedScrewsDialog, ManualProbeDialog } from './components/tune/HelperDialogs'
 import { AskHost, Loading, confirm, useModalFocus } from './components/ui'
 import { LogoMark } from './components/Logo'
+import { PrinterLogo } from './components/PrinterLogo'
 import { NotificationsButton } from './components/Notifications'
 import { HealthButton } from './components/Panels'
 import { useUiSetting } from './components/settings/fluidd'
@@ -39,6 +40,7 @@ import { useStore } from './lib/store'
 import { installStepText, installTitle } from './components/updates/Install'
 import { fluiddUrl } from './lib/links'
 import { useTheme } from './lib/theme'
+import { useApplyIdentity } from './state/identity'
 import { t, type MessageKey } from './i18n'
 import { confirmAndSaveConfig } from './components/save-config'
 
@@ -94,6 +96,7 @@ export function App() {
   const shown: Route = route === 'filaments' && !boxPresent && klippy === 'ready' ? 'home' : route
   // Uninstalling removes Valve Oil UI itself, so nothing else on the page is used until it ends.
   const uninstalling = useUninstallShown()
+  useApplyIdentity()
 
   let body: ReactNode
   // Updates talks to Valve Oil's status service, not Moonraker, so it stays up while an update restarts Moonraker.
@@ -112,7 +115,7 @@ export function App() {
     <div className="flex h-full">
       <aside className="rail hidden md:flex">
         <a href={href('home')} className="mb-2 grid place-items-center pt-1 pb-1" title="Valve Oil" aria-label={t('app.nav.home')}>
-          <LogoMark height={40} />
+          <PrinterLogo height={40} />
         </a>
         {NAV.map((n) => (
           <RailItem key={n.route} item={n} on={shown === n.route} />
@@ -341,20 +344,33 @@ function TopBar() {
   const [theme, toggleTheme] = useTheme()
   const [confirmEstop] = useUiSetting('general.confirmOnEstop')
   const conn = usePrinter((s) => s.conn)
-  // The model the installer detected (QIDI Max 4, Plus 5, or Smart 5), from Valve Oil's status service.
-  const name = useStore(valveOil, (s) => s.status?.printer.name ?? null)
+  // The operator's name for this printer, set in Settings, or else the model the installer detected (QIDI Max 4,
+  // Plus 5, or Smart 5) from Valve Oil's status service.
+  const [own] = useUiSetting('general.instanceName')
+  const model = useStore(valveOil, (s) => s.status?.printer.name ?? null)
+  const name = own.trim()
   return (
     <div className="topbar relative flex flex-wrap items-center gap-x-2 border-b border-line px-3.5 py-2.5 pt-[max(10px,env(safe-area-inset-top))] lg:gap-x-3 md:px-[18px]" style={{ background: 'var(--page)' }}>
       <a href={href('home')} className="flex flex-none items-center gap-2.5 md:hidden" aria-label={t('app.nav.home')}>
-        <LogoMark height={30} />
+        <PrinterLogo height={30} />
       </a>
       {/* i18n-ignore: the product's wordmark */}
       <span className="wordmark hidden md:inline">VALVE OIL</span>
-      {name && (
+      {name ? (
         <>
-          <span className="hidden text-ink-3 xl:inline">|</span>
-          <span className="hidden min-w-0 truncate font-semibold text-ink-2 xl:inline">{name}</span>
+          <span className="hidden text-ink-3 md:inline">|</span>
+          {/* Takes what room the row has, up to its full width, and never wraps the controls onto another row. */}
+          <span className="max-w-max min-w-0 flex-[1000_1_0%] truncate font-semibold text-ink-2" title={name}>
+            {name}
+          </span>
         </>
+      ) : (
+        model && (
+          <>
+            <span className="hidden text-ink-3 xl:inline">|</span>
+            <span className="hidden min-w-0 truncate font-semibold text-ink-2 xl:inline">{model}</span>
+          </>
+        )
       )}
       {/* Status text must not displace the controls: on a phone it wraps onto its own row below them. */}
       <div className="topbar-state order-last flex w-full min-w-0 flex-wrap items-center gap-2 empty:hidden max-md:[&:not(:empty)]:mt-2 md:order-none md:w-auto md:flex-initial [&_.pill]:max-w-full [&_.pill]:whitespace-normal [&_.pill]:[overflow-wrap:anywhere]">

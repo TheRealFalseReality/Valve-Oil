@@ -510,6 +510,7 @@ const fake = {
   voStatus: (fn) => voStatusHooks.push(fn),
   /** Stops Klipper and has it ready again after `seconds`, as a service restart does. */
   restartKlipper: (seconds) => klipperRestart(seconds),
+  closeMoonrakerSockets: () => { for (const ws of clients) ws.close(1012) },
   /** G-code commands with their help text, for gcode.commands and printer.gcode.help. */
   commands: (map) => Object.assign(extraCommands, map),
   /** configfile.settings sections. */

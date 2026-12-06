@@ -4,6 +4,7 @@ import { confirm, Spinner, Notice } from '../ui'
 import { voAddonActions, type VoAddon, type VoAddonAction, type VoAddonJob } from '../../qidi/vo-addons'
 import { actionsDisabled, dismissJob, hasStatusPanel, installBlocked, jobFor, runAddonAction, useAddons, watchAddons } from '../../state/addons'
 import { ObicoPanel, OctoEverywherePanel, TailscalePanel, ZerotierPanel } from './AddonPanels'
+import { SpoolmanSettings } from './SpoolmanSettings'
 import { WaitingCard } from './common'
 import { t, type MessageKey } from '../../i18n'
 
@@ -27,18 +28,14 @@ export function AddonsSettings() {
   const s = useAddons()
   const addons = s.list?.addons ?? []
 
-  if (!s.list || addons.length === 0)
-    return (
-      <WaitingCard title={t('settings.addons.title')} icon={<Puzzle size={14} />} waiting={!s.list && !s.unavailable}>
-        {!s.list ? (s.unavailable ? t('settings.addons.unavailable') : t('settings.addons.loading')) : t('settings.addons.none')}
-      </WaitingCard>
-    )
-
   return (
     <>
-      {addons.map((addon) => (
-        <AddonCard key={addon.id} addon={addon} />
-      ))}
+      <SpoolmanSettings addonBusy={s.list?.busy === true || s.pendingAction !== null} />
+      {addons.length > 0 ? addons.map((addon) => <AddonCard key={addon.id} addon={addon} />) : (
+        <WaitingCard title={t('settings.addons.title')} icon={<Puzzle size={14} />} waiting={!s.list && !s.unavailable}>
+          {!s.list ? (s.unavailable ? t('settings.addons.unavailable') : t('settings.addons.loading')) : t('settings.addons.none')}
+        </WaitingCard>
+      )}
     </>
   )
 }

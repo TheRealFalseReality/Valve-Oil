@@ -9,13 +9,18 @@ this service restarts. nginx authorizes every request through Moonraker before i
 from __future__ import annotations
 
 import configparser
+import fcntl
+import http.client
 import json
 import os
 import re
+import socket
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from http import HTTPStatus
@@ -35,6 +40,9 @@ JOB_FILE = STATE_DIR / "job.json"
 JOB_LOG = STATE_DIR / "job.log"
 JOB_RC = STATE_DIR / "job.rc"
 MOONRAKER_PRINT_STATS = "http://127.0.0.1:7125/printer/objects/query?print_stats=state&idle_timeout=state"
+MOONRAKER_URL = "http://127.0.0.1:7125"
+MOONRAKER_CONF = HOME / "printer_data/config/moonraker.conf"
+INSTALLER_LOCK = HOME / "printer_data/.vo_installer.lock"
 LIST_TIMEOUT = 120.0
 LOG_LINES = 200
 ACTIONS = ("install", "update", "remove", "relink")
@@ -171,6 +179,25 @@ class Jobs:
             threading.Thread(target=self._wait, args=(job_id, process), daemon=True).start()
             log(f"Started {action} {addon}")
             return self.current()
+
+    def configure_spoolman(self, body: dict) -> dict:
+        # The probe runs before the locks, which keep prints from starting, so a slow Spoolman doesn't hold them.
+        server, previous = check_spoolman_request(body)
+        if not self._lock.acquire(blocking=False):
+            raise Conflict("Another add-on change is still running.")
+        try:
+            if self.busy():
+                raise Conflict("Another add-on change is still running.")
+            try:
+                with INSTALLER_LOCK.open("a") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    return apply_spoolman(server, previous)
+            except BlockingIOError as exc:
+                raise Conflict("Valve Oil is busy. Wait until it finishes before configuring Spoolman.") from exc
+            except OSError as exc:
+                raise RequestError(HTTPStatus.SERVICE_UNAVAILABLE, "Couldn't lock Valve Oil's configuration.") from exc
+        finally:
+            self._lock.release()
 
     def _wait(self, job_id: str, process: subprocess.Popen) -> None:
         process.wait()
@@ -563,6 +590,279 @@ def busy_state(status) -> bool:
     return print_stats.get("state") in {"printing", "paused"} or idle_timeout.get("state") == "Printing"
 
 
+SPOOLMAN_LOOKUP_SECONDS = 3.0
+SPOOLMAN_PROBE_SECONDS = 3.0
+SPOOLMAN_RESTART_SECONDS = 30.0
+# Valve Oil UI waits SPOOLMAN_SAVE_SECONDS (90 s) for a save. The probe (at most about 15 s), the Moonraker reads
+# (2 s each), and the restart wait stay well under it, so a save the page gave up on doesn't go through afterwards.
+MOONRAKER_ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, http.client.HTTPException)
+
+
+def _moonraker(path: str) -> dict:
+    return _get_json(MOONRAKER_URL + path, timeout=2.0)["result"]
+
+
+def _spoolman_address(value, *, saved: bool = False) -> str:
+    if saved and isinstance(value, str) and "://" not in value:
+        value = "http://" + value.strip()
+    if not isinstance(value, str) or len(value) > MAX_SERVER_URL or not re.fullmatch(
+        r"https?://(?:[A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]+)?(?:/[A-Za-z0-9._~/-]*)?", value.strip(), re.I
+    ):
+        raise RequestError(HTTPStatus.BAD_REQUEST, "Enter an HTTP or HTTPS address without credentials, a query, or a fragment.")
+    try:
+        url = urllib.parse.urlsplit(value.strip())
+        if url.hostname and url.port != 0 and not {".", ".."}.intersection(url.path.split("/")):
+            return url.geturl().rstrip("/")
+    except ValueError:
+        pass
+    raise RequestError(HTTPStatus.BAD_REQUEST, "Invalid Spoolman address.")
+
+
+def _saved_address(value) -> str:
+    """A saved `server` value as shown and compared. One set up by hand that a new address couldn't be, such as one
+    with credentials, is kept as written, so the page still loads and can replace it."""
+    if not isinstance(value, str):
+        return ""
+    try:
+        return _spoolman_address(value, saved=True)
+    except RequestError:
+        return value.strip()
+
+
+def _lookup(host: str, port: int) -> list:
+    # The resolver can wait 5 s for each nameserver in resolv.conf, and a socket timeout doesn't cover it.
+    found: dict = {}
+
+    def run() -> None:
+        try:
+            found["addresses"] = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except (OSError, UnicodeError) as exc:
+            found["error"] = exc
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(SPOOLMAN_LOOKUP_SECONDS)
+    addresses = found.get("addresses")
+    if not addresses:
+        raise OSError(f"Couldn't resolve {host}")
+    return addresses[:2]
+
+
+def _connect(addresses: list, timeout: float) -> socket.socket:
+    error = OSError("No address")
+    for family, kind, proto, _name, address in addresses:
+        sock = socket.socket(family, kind, proto)
+        try:
+            sock.settimeout(timeout)
+            sock.connect(address)
+            return sock
+        except OSError as exc:
+            sock.close()
+            error = exc
+    raise error
+
+
+def _check_spoolman(server: str) -> None:
+    url = urllib.parse.urlsplit(server)
+    assert url.hostname is not None  # The address is validated before probing.
+    https = url.scheme == "https"
+    connection = (http.client.HTTPSConnection if https else http.client.HTTPConnection)(
+        url.hostname, url.port, timeout=SPOOLMAN_PROBE_SECONDS
+    )
+    try:
+        addresses = _lookup(url.hostname, url.port or (443 if https else 80))
+        # Connect to the address looked up above. HTTPS still checks the certificate against the hostname.
+        connection._create_connection = lambda _address, timeout, *_args: _connect(addresses, timeout)  # type: ignore[attr-defined]
+        # A fixed, read-only Spoolman endpoint. Never forward credentials, redirects or its response to the client.
+        connection.request("GET", url.path + "/api/v1/info", headers={"Accept": "application/json"})
+        with connection.getresponse() as response:
+            if response.status == 200:
+                info = json.loads(response.read(4096))
+                if isinstance(info, dict) and isinstance(info.get("version"), str) and isinstance(info.get("db_type"), str):
+                    return
+    except (OSError, ValueError, http.client.HTTPException):
+        pass
+    finally:
+        connection.close()
+    raise RequestError(HTTPStatus.BAD_GATEWAY, "The printer couldn't reach Spoolman at that address.")
+
+
+def _spoolman_config() -> dict:
+    try:
+        config = _moonraker("/server/config")
+        if (
+            isinstance(config, dict) and isinstance(config.get("orig"), dict) and isinstance(config.get("files"), list)
+            and config["files"] and isinstance(config["orig"].get("spoolman", {}), dict)
+            and all(
+                isinstance(entry, dict) and isinstance(entry.get("filename"), str) and isinstance(entry.get("sections"), list)
+                for entry in config["files"]
+            )
+        ):
+            return config
+    except MOONRAKER_ERRORS:
+        pass
+    raise RequestError(HTTPStatus.SERVICE_UNAVAILABLE, "Couldn't read Moonraker's configuration.")
+
+
+def _saved_spoolman(config: dict) -> str | None:
+    section = config["orig"].get("spoolman")
+    return None if section is None else _saved_address(section.get("server"))
+
+
+def _spoolman_busy() -> bool:
+    try:
+        status = _get_json(MOONRAKER_PRINT_STATS, timeout=2.0)["result"]["status"]
+        if isinstance(status["print_stats"]["state"], str) and isinstance(status["idle_timeout"]["state"], str):
+            return busy_state(status)
+    except MOONRAKER_ERRORS:
+        pass
+    return True  # Never restart if the printer's state is unknown.
+
+
+def spoolman_status(config: dict | None = None) -> dict:
+    server = _saved_spoolman(config if config is not None else _spoolman_config())
+    connected = False
+    if server:
+        try:
+            connected = _moonraker("/server/spoolman/status").get("spoolman_connected") is True
+        except MOONRAKER_ERRORS:
+            pass
+    return {"server": server, "connected": connected, "printer_busy": _spoolman_busy()}
+
+
+def _spoolman_file(config: dict) -> Path:
+    files = [entry["filename"] for entry in config["files"] if "spoolman" in entry["sections"]]
+    if len(files) <= 1 and config["files"][0]["filename"] == MOONRAKER_CONF.name:
+        path = MOONRAKER_CONF.parent / files[0] if files else MOONRAKER_CONF
+        # Folders above the config folder may be links. The file itself must not be one, and must stay inside it.
+        try:
+            inside = MOONRAKER_CONF.parent.resolve() in path.resolve().parents
+        except (OSError, RuntimeError):
+            inside = False
+        if inside and path.is_file() and not path.is_symlink():
+            return path
+    raise Conflict("Couldn't identify a single Spoolman configuration file to change safely.")
+
+
+def _spoolman_edit(text: str, server: str, previous: str | None) -> str:
+    sections = list(re.finditer(r"(?m)^[ \t]*\[([^\]\r\n]+)\][^\r\n]*", text))
+    spools = [i for i, match in enumerate(sections) if match[1] == "spoolman"]
+    if previous is None and not spools:
+        newline = "\r\n" if "\r\n" in text else "\n"
+        sep = newline if text.endswith(newline) else newline * 2
+        return text + sep + f"[spoolman]{newline}server: {server}{newline}"
+    if previous is not None and len(spools) == 1:
+        i = spools[0]
+        start = sections[i].end()
+        end = sections[i + 1].start() if i + 1 < len(sections) else len(text)
+        option = list(re.finditer(r"(?im)^[ \t]*server[ \t]*[:=][ \t]*([^\s;#]+)[ \t]*(?:[;#][^\r\n]*)?\r?$", text[start:end]))
+        if len(option) == 1 and _saved_address(option[0][1]) == previous:
+            low, high = option[0].span(1)
+            return text[:start + low] + server + text[start + high:]
+    raise Conflict("Spoolman's configuration changed on disk. Reload Moonraker's configuration before trying again.")
+
+
+def _replace_config(path: Path, text: str) -> None:
+    mode = path.stat().st_mode & 0o777
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
+        staged = Path(handle.name)
+        try:
+            handle.write(text)
+            handle.flush()
+            os.fchmod(handle.fileno(), mode)
+            os.fsync(handle.fileno())
+            staged.replace(path)
+        finally:
+            staged.unlink(missing_ok=True)
+
+
+def _restore_config(path: Path, original: str, updated: str) -> None:
+    # Only the change made here is undone. A file someone else changed since stays as they left it.
+    try:
+        if path.read_bytes() == updated.encode("utf-8"):
+            _replace_config(path, original)
+    except OSError as exc:
+        raise RequestError(HTTPStatus.INTERNAL_SERVER_ERROR, "Couldn't restore Moonraker's configuration. Check it before restarting Moonraker.") from exc
+
+
+def _restart_moonraker() -> None:
+    request = urllib.request.Request(MOONRAKER_URL + "/server/restart", data=b"", method="POST")
+    with urllib.request.urlopen(request, timeout=3.0) as response:
+        if json.load(response).get("result") != "ok":
+            raise OSError("Moonraker did not accept the restart")
+
+
+def check_spoolman_request(body: dict) -> tuple[str, str | None]:
+    """Checks a save that can be checked without the locks: the address, the printer, and Spoolman itself."""
+    server = _spoolman_address(body.get("server"))
+    previous = body.get("previous")
+    if "previous" not in body or not (previous is None or isinstance(previous, str)):
+        raise RequestError(HTTPStatus.BAD_REQUEST, "Missing saved Spoolman address.")
+    if _spoolman_busy():
+        raise Conflict("Spoolman can be configured only while the printer is idle.")
+    _check_spoolman(server)
+    return server, previous
+
+
+def apply_spoolman(server: str, previous: str | None) -> dict:
+    """Writes the address and restarts Moonraker. Called with the add-on and installer locks held."""
+    config = _spoolman_config()
+    if _saved_spoolman(config) != previous:
+        raise Conflict("Spoolman's address changed. Reload this page before trying again.")
+    if server == previous:
+        return spoolman_status(config)
+    try:
+        path = _spoolman_file(config)
+        original = path.read_bytes().decode("utf-8")
+        updated = _spoolman_edit(original, server, previous)
+        if _spoolman_busy():
+            raise Conflict("Spoolman can be configured only while the printer is idle.")
+        if path.read_bytes() != original.encode("utf-8"):
+            raise Conflict("Moonraker's configuration changed. Reload this page before trying again.")
+        _replace_config(path, updated)
+    except (OSError, UnicodeError) as exc:
+        raise RequestError(HTTPStatus.INTERNAL_SERVER_ERROR, "Couldn't save Moonraker's configuration.") from exc
+    try:
+        _restart_moonraker()
+    except urllib.error.HTTPError as exc:
+        # Moonraker answered and refused, so it still runs on the old file.
+        log(f"Spoolman: Moonraker refused the restart ({exc.code})")
+        _restore_config(path, original, updated)
+        raise RequestError(HTTPStatus.SERVICE_UNAVAILABLE, "Moonraker refused to restart, so the previous address was put back.") from exc
+    except (OSError, ValueError, http.client.HTTPException) as exc:
+        # The request may have reached Moonraker even if it closed the connection before acknowledging it.
+        log(f"Spoolman: restart acknowledgement not received ({type(exc).__name__})")
+    # Moonraker restarts in its own process, so only its answers tell whether it restarted. Once it stops answering,
+    # it may have read the new file already, and putting the old one back would leave the two disagreeing.
+    answered_throughout = True
+    deadline = time.monotonic() + SPOOLMAN_RESTART_SECONDS
+    while True:
+        try:
+            config = _spoolman_config()
+        except RequestError:
+            answered_throughout = False
+        else:
+            if _saved_spoolman(config) == server:
+                return spoolman_status(config)
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.5)
+    if answered_throughout:
+        # Moonraker kept answering with the old address, so it never restarted and still runs on the old file.
+        _restore_config(path, original, updated)
+        raise RequestError(HTTPStatus.SERVICE_UNAVAILABLE, "Moonraker didn't restart, so the previous address was put back. Check Moonraker and try again.")
+    log("Spoolman: Moonraker restarted but hasn't reported the new address yet")
+    raise RequestError(
+        HTTPStatus.SERVICE_UNAVAILABLE,
+        "The new address is saved, but Moonraker hasn't come back with it yet. Check Moonraker if Spoolman stays disconnected.",
+    )
+
+
+def save_spoolman(body: dict) -> dict:
+    server, previous = check_spoolman_request(body)
+    return apply_spoolman(server, previous)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "vo-addons"
     catalog: Catalog
@@ -578,6 +878,15 @@ class Handler(BaseHTTPRequestHandler):
             pass  # The page closed or reloaded before the response was written.
 
     def do_GET(self) -> None:
+        if self._route() == ("addons", "spoolman"):
+            try:
+                self._send(HTTPStatus.OK, spoolman_status())
+            except RequestError as exc:
+                self._send(exc.status, {"error": str(exc)})
+            except Exception as exc:  # noqa: BLE001 - the page must get an answer
+                log(f"Spoolman: status failed ({type(exc).__name__}: {exc})")
+                self._send(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Couldn't read Spoolman settings."})
+            return
         if self._route() != ("addons",):
             self._send(HTTPStatus.NOT_FOUND, {"error": "Not found."})
             return
@@ -603,6 +912,9 @@ class Handler(BaseHTTPRequestHandler):
             if len(route) != 3 or route[0] != "addons" or not ADDON_ID.match(route[1]):
                 raise RequestError(HTTPStatus.NOT_FOUND, "Not found.")
             addon, action = route[1], route[2]
+            if (addon, action) == ("spoolman", "configure"):
+                self._configure_spoolman(body)
+                return
             extra = EXTRA_ACTIONS.get((addon, action))
             if extra is not None:
                 self._send(HTTPStatus.OK, extra(body))
@@ -618,6 +930,15 @@ class Handler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.CONFLICT, {"error": str(exc)})
         except RequestError as exc:
             self._send(exc.status, {"error": str(exc)})
+
+    def _configure_spoolman(self, body: dict) -> None:
+        try:
+            self._send(HTTPStatus.OK, self.jobs.configure_spoolman(body))
+        except (Conflict, RequestError):
+            raise
+        except Exception as exc:  # noqa: BLE001 - the page must get an answer
+            log(f"Spoolman: save failed ({type(exc).__name__}: {exc})")
+            self._send(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Saving Spoolman's address failed. Check Moonraker's configuration."})
 
     def _check_post(self) -> dict:
         name, value = ACTION_HEADER

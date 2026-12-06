@@ -5,30 +5,38 @@ import { attempt } from '../toast'
 import { uuid } from '../../lib/browser'
 import { prettyName } from '../../lib/format'
 import { usePrinter } from '../../state/printer'
-import { usePresets, type PresetValue, type TemperaturePreset } from '../../state/presets'
+import { AUX_FAN, usePresets, type PresetValue, type TemperaturePreset } from '../../state/presets'
 import { SettingsCard } from './common'
 import { t } from '../../i18n'
 
 type Target = { key: string; label: string; type: PresetValue['type'] }
 
-/** A heater's or temperature fan's name as people know it: Nozzle, Bed, Chamber, Box 1 heater. */
+/** A heater's or fan's name as people know it: Nozzle, Bed, Chamber, Box 1 heater, Auxiliary fan. */
 function targetLabel(key: string) {
   if (key === 'extruder') return t('settings.presets.nozzle')
   if (key === 'heater_bed') return t('settings.presets.bed')
+  if (key === AUX_FAN) return t('settings.presets.aux_fan')
   const box = /^heater_box(\d+)$/.exec(key)
   return box ? t('settings.presets.box_heater', { n: box[1] }) : prettyName(key)
 }
 
+/** A preset value's unit: a fan speed is in percent, every other target in °C. */
+const unit = (type: PresetValue['type']) => (type === 'fan_speed' ? '%' : '°C')
+
+/** Whether a ticked target's value can be sent: a fan speed from 0 to 100%, any other target above 0. */
+const validValue = (v: PresetValue) => (v.type === 'fan_speed' ? v.value >= 0 && v.value <= 100 : v.value > 0)
+
 /**
- * What a preset can set: the printer's heaters, then its temperature fans. Keyed by the short name, as Fluidd keys
- * preset values ("extruder", "chamber", "heater_box1").
+ * What a preset can set: the printer's heaters, then its temperature fans, then the auxiliary fan's speed. Keyed by
+ * the short name, as Fluidd keys preset values ("extruder", "chamber", "heater_box1").
  */
 function useTargets(): Target[] {
   // A joined string, so status updates that don't change the list don't re-render.
   const keys = usePrinter((s) => {
     // Klipper's heaters object lists them in config order; without it, the heater objects the printer reports.
     const heaters: string[] = s.status.heaters?.available_heaters ?? Object.keys(s.status).filter((k) => k === 'extruder' || k === 'heater_bed' || k.startsWith('heater_generic '))
-    return [...heaters, ...Object.keys(s.status).filter((k) => k.startsWith('temperature_fan '))].join('|')
+    const aux = `fan_generic ${AUX_FAN}` in s.status ? [`fan_generic ${AUX_FAN}`] : []
+    return [...heaters, ...Object.keys(s.status).filter((k) => k.startsWith('temperature_fan ')), ...aux].join('|')
   })
   return useMemo(
     () =>
@@ -37,7 +45,8 @@ function useTargets(): Target[] {
         .filter(Boolean)
         .map((k) => {
           const key = k.split(' ').pop()!
-          return { key, label: targetLabel(key), type: k.startsWith('temperature_fan ') ? ('fan' as const) : ('heater' as const) }
+          const type: PresetValue['type'] = k.startsWith('temperature_fan ') ? 'fan' : k.startsWith('fan_generic ') ? 'fan_speed' : 'heater'
+          return { key, label: targetLabel(key), type }
         }),
     [keys],
   )
@@ -52,7 +61,8 @@ export function PresetSettings() {
 
   const add = () => {
     const values: TemperaturePreset['values'] = {}
-    for (const t of targets) values[t.key] = { value: 0, type: t.type, active: true }
+    // A fan speed starts unticked, so a new preset doesn't turn the fan off unless it's asked to.
+    for (const t of targets) values[t.key] = { value: 0, type: t.type, active: t.type !== 'fan_speed' }
     setEditing({ id: -1, name: '', values })
   }
   const move = (i: number, by: number) => {
@@ -89,7 +99,7 @@ export function PresetSettings() {
                   {active.length === 0 && !p.gcode && <span className="text-[12.5px] text-ink-3">{t('settings.presets.sets_nothing')}</span>}
                   {active.map(([k, v]) => (
                     <span key={k} className="chip num">
-                      {label(k)} <b className="text-ink">{v.value}°</b>
+                      {label(k)} <b className="text-ink">{v.value}{v.type === 'fan_speed' ? '%' : '°'}</b>
                     </span>
                   ))}
                   {p.gcode?.trim() && <span className="chip code">G-code</span>}
@@ -139,7 +149,7 @@ function PresetDialog({ preset, targets, onClose, onSave }: { preset: Temperatur
   })
   const setValue = (key: string, v: Partial<PresetValue>) => setP((x) => ({ ...x, values: { ...x.values, [key]: { ...x.values[key], ...v } } }))
   const shown = [...targets.map((t) => t.key), ...Object.keys(p.values).filter((k) => !targets.some((t) => t.key === k))]
-  const invalid = !p.name.trim() || shown.some((k) => p.values[k].active && !(p.values[k].value > 0))
+  const invalid = !p.name.trim() || shown.some((k) => p.values[k].active && !validValue(p.values[k]))
 
   return (
     <Dialog
@@ -177,13 +187,13 @@ function PresetDialog({ preset, targets, onClose, onSave }: { preset: Temperatur
                     <input
                       className="field num pr-9 text-right"
                       inputMode="decimal"
-                      aria-label={t('settings.presets.target_named', { name: target?.label ?? key })}
+                      aria-label={t(v.type === 'fan_speed' ? 'settings.presets.speed_named' : 'settings.presets.target_named', { name: target?.label ?? targetLabel(key) })}
                       disabled={!v.active}
                       value={v.value || ''}
                       placeholder="0"
                       onChange={(e) => setValue(key, { value: Number(e.target.value) || 0 })}
                     />
-                    <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-[12px] font-semibold text-ink-3">°C</span>
+                    <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-[12px] font-semibold text-ink-3">{unit(v.type)}</span>
                   </div>
                 </div>
               )

@@ -7,9 +7,9 @@ import { t } from '../../i18n'
 import { tr } from '../../i18n/rich'
 
 // Ported from the Fluidd fork's QidiScreenCard and QidiScreenView: a live view of the printer's touchscreen from Valve
-// Oil's vo-remote-screen service, which the printer's nginx serves at /vo-screen/ws on the same origin as Moonraker.
-// It connects only while this tab is shown in a visible browser tab, and the service reads the screen only while a
-// viewer is connected.
+// Oil's vo-remote-screen service, which the printer's nginx serves at /vo-remote-screen/ws on the same origin as
+// Moonraker. It connects only while this tab is shown in a visible browser tab, and the service reads the screen only
+// while a viewer is connected.
 
 const RETRY_DELAYS = [1000, 2000, 5000, 10000]
 const MOVE_INTERVAL = 30
@@ -61,7 +61,7 @@ type Point = { x: number; y: number }
 
 /** The service accepts only same-origin connections; Moonraker's origin is the page's own on the printer. */
 function socketUrl(token: string) {
-  const url = new URL('/vo-screen/ws', client.httpBase)
+  const url = new URL('/vo-remote-screen/ws', client.httpBase)
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
   if (token) url.search = `?token=${encodeURIComponent(token)}`
   return url.toString()
@@ -241,13 +241,13 @@ function ScreenView({ control, onTouch, ref }: { control: boolean; onTouch: (v: 
         if (typeof ref === 'function') ref(el)
         else if (ref) (ref as React.RefObject<HTMLDivElement | null>).current = el
       }}
-      className={`vo-screen ${fullscreen ? 'vo-screen--full' : ''}`}
+      className={`vo-remote-screen ${fullscreen ? 'vo-remote-screen--full' : ''}`}
     >
       <canvas
         ref={canvas}
         width={size.width}
         height={size.height}
-        className={`vo-screen__canvas ${canControl ? 'vo-screen__canvas--control' : ''} ${!hasFrame || state !== 'live' ? 'vo-screen__canvas--dim' : ''}`}
+        className={`vo-remote-screen__canvas ${canControl ? 'vo-remote-screen__canvas--control' : ''} ${!hasFrame || state !== 'live' ? 'vo-remote-screen__canvas--dim' : ''}`}
         onPointerDown={(e) => {
           if (!canControl || pointer.current != null || e.button !== 0) return
           e.preventDefault()
@@ -275,7 +275,7 @@ function ScreenView({ control, onTouch, ref }: { control: boolean; onTouch: (v: 
         onLostPointerCapture={(e) => e.pointerId === pointer.current && release()}
         onContextMenu={(e) => canControl && e.preventDefault()}
       />
-      {status ? <div className="vo-screen__status">{status}</div> : state === 'live' && message ? <div className="vo-screen__notice">{t('system.screen.view_only_notice', { message })}</div> : null}
+      {status ? <div className="vo-remote-screen__status">{status}</div> : state === 'live' && message ? <div className="vo-remote-screen__notice">{t('system.screen.view_only_notice', { message })}</div> : null}
     </div>
   )
 }

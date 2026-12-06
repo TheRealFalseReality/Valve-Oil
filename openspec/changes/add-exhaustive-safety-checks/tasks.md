@@ -66,5 +66,5 @@
 ## 5. Gates
 
 - [ ] 5.1 Run `scripts/check_safety.py --deep` in `publish-release-installer.yml` before the build, and add `workflow_dispatch` for a manual deep run on `dev`. Verify with a dispatch run on the branch.
-- [ ] 5.2 Ask the owner to make `check-installer-bundle` a required status check in the `protect main` ruleset. Verify with `gh api repos/thelegendtubaguy/valve-oil/rulesets/15430010`.
+- [ ] 5.2 Ask the owner to make the `check-changed` and `core-tests` jobs required status checks in the `protect main` ruleset. Verify with `gh api repos/thelegendtubaguy/valve-oil/rulesets/15430010`.
 - [ ] 5.3 Integration check. Have a fresh agent session, given only the repo, plan a change that adds an installer write and a Klipper timer. Confirm that it registers both and runs the checks without being told. Confirm that the checks block the same change when the registration is left out.

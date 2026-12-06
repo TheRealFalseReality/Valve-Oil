@@ -2,7 +2,7 @@
 """Serve the QIDI touchscreen to Fluidd's Printer screen card.
 
 Installed by Valve Oil as /usr/local/lib/vo_remote_screen.py and run by
-vo-remote-screen.service. nginx routes Fluidd's /vo-screen/ here only after Moonraker
+vo-remote-screen.service. nginx routes /vo-remote-screen/ here only after Moonraker
 authorizes the client. The framebuffer is read only while a viewer is connected, and a
 JPEG is sent only when the screen changes. Touches are written to the touchscreen's
 evdev node, which qidiclient reads as real presses.

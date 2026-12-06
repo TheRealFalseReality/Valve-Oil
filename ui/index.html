@@ -16,6 +16,20 @@
       document.documentElement.classList.toggle('dark', dark)
       document.querySelector('meta[name="theme-color"]').setAttribute('content', dark ? '#0b0f15' : '#ffffff')
     </script>
+    <script>
+      // This printer's name, accent color, and tab icon as last shown (src/state/identity.ts), before the first paint.
+      try {
+        const look = JSON.parse(localStorage.getItem('vo-identity'))
+        if (typeof look.title === 'string') document.title = look.title
+        if (typeof look.css === 'string') {
+          const style = document.createElement('style')
+          style.id = 'vo-accent'
+          style.textContent = look.css
+          document.head.appendChild(style)
+        }
+        if (typeof look.icon === 'string' && /^(data:image\/svg\+xml,|\.\/favicon\.svg$)/.test(look.icon)) document.querySelector('link[rel="icon"]').setAttribute('href', look.icon)
+      } catch {}
+    </script>
   </head>
   <body>
     <div id="root"></div>
