@@ -5,22 +5,19 @@ How Valve Oil does work that needs root without the `qidi` password, so operator
 ## ADDED Requirements
 
 ### Requirement: Unattended work needs no password
-Valve Oil's automatic updates and the actions Valve Oil UI and the VO screen start (updates, uninstall, the Wi-Fi scan, and the touchscreen switch) SHALL work whatever the `qidi` password is, and SHALL NOT store the password anywhere.
+Valve Oil's automatic updates, the QIDI firmware update continuing after a restart, USB installs, and the actions Valve Oil UI starts (**Update now**, **Uninstall**, add-on changes, and the Wi-Fi scan) SHALL work whatever the `qidi` password is. Valve Oil SHALL NOT store the password anywhere. An install or update the operator runs over SSH as `qidi` SHALL ask for the password when it isn't QIDI's default, as before.
 
 #### Scenario: Password changed
 - **WHEN** an operator has changed the `qidi` password, from Valve Oil UI or over SSH
-- **THEN** automatic updates, **Update now**, **Uninstall**, and the Wi-Fi scan still work
-
-### Requirement: Nothing running as the printer's user gets root through Valve Oil
-The privileged work Valve Oil does SHALL be limited to a fixed set of actions, SHALL run only code Valve Oil verified and keeps where the `qidi` user can't change it, and SHALL refuse any other request.
-
-#### Scenario: Tampered bundle
-- **WHEN** a program running as `qidi` changes the files in `~/valve-oil` and then asks Valve Oil for an update or uninstall
-- **THEN** the changed files are not run as root
+- **THEN** automatic updates, **Update now**, **Uninstall**, add-on changes, and the Wi-Fi scan still work
 
 ### Requirement: The operator changes the password from Valve Oil UI
-Valve Oil UI SHALL let the operator change the `qidi` password after entering the current one, and the password SHALL never appear in logs, status, or support bundles.
+Valve Oil UI SHALL let the operator change the `qidi` password after entering the current one. It SHALL refuse an empty or weak new password, and the password SHALL never appear in logs, status, or support bundles.
 
 #### Scenario: Wrong current password
 - **WHEN** an operator enters a wrong current password
 - **THEN** the password stays as it was and Valve Oil UI says the current password was wrong
+
+#### Scenario: Password changed from Valve Oil UI
+- **WHEN** an operator enters the current password and an acceptable new one
+- **THEN** the `qidi` password is the new one, for SSH logins and sudo

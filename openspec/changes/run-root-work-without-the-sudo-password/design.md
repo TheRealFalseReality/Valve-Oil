@@ -1,35 +1,41 @@
 ## Context
 
-`installer/runtime/sudo.py` authenticates with `PUBLIC_DEFAULT_SUDO_PASSWORD` (`qiditech`), or the password an operator types during an SSH run. `vo-auto-update.service` and `vo-status.service` run as `qidi` and start installer runs that sudo with the default. The bundle they run from, `/home/qidi/valve-oil`, is writable by `qidi`. Nothing in QIDI's stock configuration or observed behaviour is known to use the `qidi` password, but that hasn't been checked for every firmware.
+`installer/runtime/sudo.py` authenticates with `PUBLIC_DEFAULT_SUDO_PASSWORD` (`qiditech`), or the password an operator types during an SSH run. `vo-auto-update.service` and the QIDI firmware update unit run as `qidi`, and `vo-status.service` and `vo-addons.service` start installer runs as `qidi`. All of them sudo with the default password. When `bootstrap.py` starts as root (a USB install, `sudo ./install.sh`), it switches to the user who owns `printer_data` and then sudos like any other run.
+
+QIDI's firmware gives `qidi` root without a password through polkit (`openspec/observations/qidi-platform.md`, "The `qidi` password and root"). Moonraker needs that rule to control services, and the polkit on these printers can't narrow it to particular units.
 
 ## Goals / Non-Goals
 
-**Goals:** unattended privileged work keeps working after the password changes; no password stored anywhere; nothing running as `qidi` can get root through Valve Oil.
+**Goals:** unattended privileged work keeps working after the password changes, and no password is stored anywhere.
 
-**Non-Goals:** changing how SSH installs authenticate; hardening QIDI's own services; other accounts.
+**Non-Goals:** keeping processes running as `qidi` from getting root (QIDI's polkit rule already allows it); changing how SSH runs as `qidi` authenticate; hardening QIDI's own services.
 
 ## Decisions
 
-### A root service with a fixed set of requests
+### Root through `systemd-run`
 
-A root-owned service listens on a Unix socket that only `qidi` can reach and accepts a small, fixed set of requests with validated arguments: install a named release, uninstall, scan Wi-Fi, switch the touchscreen app, and change the `qidi` password. It refuses anything else and runs no shell.
+Valve Oil's services start their runs with `systemd-run --wait --pipe --collect`, which polkit allows for `qidi` without a password. The run gets a transient unit with `KillMode=process`, so whatever it starts to outlive it survives, as a run started from the status service does today. `--pipe` keeps the run's output and exit status on the service's side, so the status and add-on services track jobs as they do now. The update check unit and the QIDI firmware update unit lose `User=qidi` and start as root directly.
 
-The service's own code and every release it runs live in root-owned directories under `/usr/local/lib/`. To install a release it downloads the archive itself, verifies it against the release's published checksum, and unpacks it into a root-owned directory before running the installer from there. Uninstall runs from the root-owned copy of the installed release. It never runs code from `/home/qidi/valve-oil`.
+Alternatives: a root service with a fixed request set behind a socket only `qidi` can reach. It would keep `qidi` from getting root through Valve Oil, but `qidi` has root through QIDI's polkit rule anyway, so it would be a lot of code that buys nothing. `systemd-run` for every privileged command in place of sudo would need no helper, but it costs a D-Bus round trip and a transient unit per command, and an install runs hundreds.
 
-Requests that can end a print go through the same print checks as today (`printer_disruption.py`). The service refuses one request while another is running, and reports progress the way the status service's jobs do now.
+### A root helper in the installer
 
-Alternatives: storing the new password where Valve Oil's services read it keeps root one file read away from anything running as `qidi`, so changing the password would protect SSH logins only. A sudoers rule for root-owned entry points needs a verified entry point for every privileged path and still trusts what each one runs.
+`bootstrap.py` started as root forks a helper before it switches to the printer's user. The helper stays root, in its own session, and runs the commands the installer sends it over a socket pair: the command line, the working directory, the input, output, and error file descriptors (passed with `SCM_RIGHTS`), and whether to start a new session. It answers with the exit status, and on request it stops the command. Its commands get sudo's environment (`secure_path`, root's `HOME`), unless the request carries one, as starting an update's new installer does. `sudo.py` sends `run_sudo` and `popen_sudo` commands to the helper when there is one, `authenticate_sudo` returns without asking, and the password is ignored. Without a helper, `sudo.py` works as today.
+
+Every file the installer writes still gets the printer user's owner. Since the installer no longer has root, the kernel marks it non-dumpable (`suid_dumpable` is 0), and other `qidi` processes can't trace it.
+
+An update's new installer is started through the helper as root, so it forks its own helper.
 
 ### Password change
 
-Valve Oil UI asks for the current and the new password and sends both to the root service, which checks the current one against the system before setting the new one, and refuses a weak or empty new password. The password never reaches logs, status, or support bundles.
+Valve Oil UI asks for the current and the new password and sends both to the status service. The service checks the current one with `sudo -k -S -v`, which checks the `qidi` password. It refuses an empty new password, one shorter than 8 characters, QIDI's default, and one with a colon or a line break. Then it sets the new one with `chpasswd` through `systemd-run`, with the password on standard input. The password never reaches a command line, an environment, logs, status, or support bundles.
 
 ### Moving existing installs
 
-The first install or update of this version is run as today, with sudo, and installs the root service. After that, unattended runs use the service. Uninstall removes the service and its root-owned copies last.
+The first install or update of this version runs as today. The release before it sudos with the default password. That install rewrites the units, and later unattended runs start as root. A printer whose password was changed before this version installs it over SSH, which asks for the password.
 
 ## Risks / Trade-offs
 
-- [A bug in a root service is a privilege escalation] → a fixed request set, strict argument validation, no shell, no code from writable paths, and tests that try every request with hostile arguments.
-- [Something in QIDI's firmware relies on the default password] → inventory each supported firmware before the password change ships (task 1.1).
-- [An operator changes the password before upgrading to this version] → the update over SSH asks for it, as today, and automatic updates stay stopped with a clear message until then.
+- [QIDI or the operator removes the polkit rule] → unattended runs fail and say `systemd-run` couldn't start them as root. SSH runs still work with the password.
+- [A command depended on sudo's environment or working directory] → the helper gives commands sudo's environment and the installer's working directory.
+- [An old release can't use the helper] → it sudos with the default password as before, until this version is installed.

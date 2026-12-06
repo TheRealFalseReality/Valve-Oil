@@ -84,6 +84,10 @@
       "label": "Network",
       "sub": "Wi-Fi and Ethernet"
     },
+    "password": {
+      "label": "Password",
+      "sub": "The printer's qidi password"
+    },
     "klipper": {
       "label": "Klipper",
       "sub": "QIDI's or Valve Oil's Klipper"
@@ -547,6 +551,27 @@
       "printing": "A print is running or paused. Wi-Fi isn't scanned until it finishes.",
       "printer_state_unknown": "Klipper hasn't said whether a print is running. Scanning is available once it does.",
       "other": "Scanning isn't available now: {{message}}."
+    }
+  },
+  "password": {
+    "title": "Printer password",
+    "footer": "This is the password of the printer's qidi user, for SSH and sudo. Valve Oil's updates, uninstall, add-ons, and Wi-Fi scan don't use it, so they keep working after you change it. Installing or updating Valve Oil over SSH asks for it.",
+    "current": "Current password",
+    "new": "New password",
+    "confirm": "New password again",
+    "rules": "At least {{min}} characters, not QIDI's default, and no colon.",
+    "change": "Change password",
+    "enter_current": "Enter the current password.",
+    "wrong_current": "The current password is wrong, so the password wasn't changed.",
+    "needs_newer": "This printer's Valve Oil can't change the password. Update Valve Oil to change it here.",
+    "failed": "The password wasn't changed. {{error}}",
+    "changed": "The password was changed. Use the new one for SSH and sudo.",
+    "problem": {
+      "too_short": "The new password needs at least {{min}} characters.",
+      "too_long": "The new password can have at most {{max}} characters.",
+      "default": "The new password can't be QIDI's default, qiditech.",
+      "characters": "The new password can't have a colon, a tab, a line break, or other invisible characters.",
+      "mismatch": "The new passwords don't match."
     }
   },
   "printer": {

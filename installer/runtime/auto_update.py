@@ -55,7 +55,7 @@ from .state_file import StateValidationError, load_installed_state
 from .naming import (
     has_marker,ARCHIVE_NAME, BUNDLE_ROOT_NAME, CACHE_DIRECTORY, LEGACY_BUNDLE_ROOT_NAME, LEGACY_CACHE_DIRECTORIES,
                      REPOSITORY_URL)
-from .sudo import run_sudo_ignore_failure as _run_sudo_ignore_failure
+from .sudo import run_installer, run_sudo_ignore_failure as _run_sudo_ignore_failure
 
 DEFAULT_ARCHIVE_URL = f"{REPOSITORY_URL}/releases/latest/download/{ARCHIVE_NAME}"
 DEFAULT_CHECKSUM_URL = f"{DEFAULT_ARCHIVE_URL}.sha256"
@@ -109,7 +109,6 @@ ConditionPathExists={INSTALLED_BUNDLE}/auto-update.sh
 
 [Service]
 Type=oneshot
-User=qidi
 WorkingDirectory={INSTALLED_BUNDLE}
 UnsetEnvironment={' '.join(URL_OVERRIDE_ENVIRONMENT)}
 ExecStart={INSTALLED_BUNDLE}/auto-update.sh --run
@@ -669,8 +668,9 @@ def run_latest_installer(
                                                                               installed=installed_version))
         previous_bundle = _replace_bundle(staged_bundle, paths.bundle_root, previous=stage / "previous")
         archive_path.unlink()
-        result = run(
+        result = run_installer(
             ["/bin/sh", str(paths.bundle_root / "install.sh"), "--yes", "--plain"],
+            run=run,
             cwd=str(paths.bundle_root),
             text=True,
             env={**os.environ, **environ, LOCK_HELD_ENV: "1"},

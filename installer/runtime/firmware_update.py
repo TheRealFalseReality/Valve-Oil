@@ -44,7 +44,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import box_config, install_screen, qidi_package, safety, saved_calibration, update_screen, valve_oil_status
-from .auto_update import KIND_ENV, LOCK_HELD_ENV, TIMER_NAME, current_user
+from .auto_update import KIND_ENV, LOCK_HELD_ENV, TIMER_NAME
 from .backup import build_install_backup_label, create_config_backup, utc_now
 from .board_firmware import NEEDS_IMAGE, UNREAD, load_board_admission, record_board_admission
 from .box_firmware import usb_path_for_serial
@@ -59,7 +59,7 @@ from .mainboard_firmware import mainboard_serial
 from .manifest import load_manifest
 from .naming import ARCHIVE_NAME, BUNDLE_ROOT_NAME, REPOSITORY_URL
 from .host_reboot import schedule_reboot_after_firmware_update
-from .sudo import PUBLIC_DEFAULT_SUDO_PASSWORD, SudoError, authenticate_sudo, run_sudo, sudo_command
+from .sudo import SudoError, authenticate_sudo, run_installer, run_sudo
 from .system_optimizations import clear_carried_system_ledger, save_carried_system_ledger
 from .valve_oil_status import Blocker
 
@@ -475,11 +475,11 @@ def start_firmware_update(*, paths, reporter, manifest, kind, environ, admission
                                                       for blocker in plan.blockers)
     if plan.blockers and not short_of_space_only:
         return _not_started(paths, reporter, plan, plan.blockers)
-    # The run can't ask for a password, so it needs what automatic updates use. -k ignores credentials sudo cached
-    # for this session, which the run won't have.
-    password = PUBLIC_DEFAULT_SUDO_PASSWORD
-    if run(sudo_command(["-k", "-v"]), input=password + "\n", text=True, stdout=subprocess.DEVNULL,
-           stderr=subprocess.DEVNULL).returncode:
+    # It doesn't ask for a password: it has the root helper (a run Valve Oil's services start), QIDI's default, or the
+    # password the operator typed earlier in this run.
+    try:
+        password = authenticate_sudo(run=run, environ=environ, reporter=reporter, input_stream=None)
+    except SudoError:
         return _not_started(paths, reporter, plan, plan.blockers + (Blocker.of("sudo_password"),))
     if short_of_space_only:
         qidi_package.free_up_space(paths, reporter=reporter, disk_usage=disk_usage,
@@ -759,7 +759,7 @@ def unit_text(paths, bundle: Path) -> str:
             f"ConditionPathExists={record_path(paths)}\n\n"
             "[Service]\n"
             "Type=exec\n"
-            f"User={current_user()}\n"
+            # Started as root, the installer keeps a root helper and needs no password (bootstrap.py).
             f"WorkingDirectory={bundle}\n"
             f"Environment=VO_PRINTER_DATA_ROOT={paths.printer_data_root}\n"
             f"ExecStart={python} -I -S {bundle / 'installer/runtime/bootstrap.py'} firmware-update --plain\n\n"
@@ -1595,8 +1595,8 @@ def _install(ctx: _Run) -> None:
     env = {**os.environ, **ctx.environ, LOCK_HELD_ENV: "1", KIND_ENV: ctx.record["kind"],
            safety.FIRMWARE_UPDATE_RUN_ENV: ctx.record["id"]}
     kwargs = {"stdout": ctx.log, "stderr": subprocess.STDOUT} if ctx.log is not None else {}
-    result = ctx.run([sys.executable, "-I", "-S", str(bootstrap), "install", "--yes", "--plain"],
-                     cwd=str(ctx.paths.bundle_root), env=env, text=True, **kwargs)
+    result = run_installer([sys.executable, "-I", "-S", str(bootstrap), "install", "--yes", "--plain"], run=ctx.run,
+                           cwd=str(ctx.paths.bundle_root), env=env, text=True, **kwargs)
     if result.returncode:
         raise InstallerError(f"the installer exited with {result.returncode}; see {log_path(ctx.paths)}")
 

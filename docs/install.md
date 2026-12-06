@@ -10,7 +10,7 @@ SSH into your printer as `qidi@<your printer's ip>` and run:
 /bin/bash -c "$(curl -fsSL https://github.com/thelegendtubaguy/valve-oil/releases/latest/download/install-latest.sh)"
 ```
 
-Running it with `sudo` works the same. The installer runs as `qidi` and asks for `sudo` itself when it needs it. The same goes for `restore.sh`, `auto-update.sh`, and `box-firmware.sh`.
+Running it with `sudo` works the same, and the installer doesn't ask for the password again. Without `sudo`, it runs as `qidi` and asks for the [`qidi` password](#the-qidi-password) when a step needs `sudo` and the password isn't QIDI's default. The same goes for `restore.sh`, `auto-update.sh`, and `box-firmware.sh`.
 
 Before writing anything, the installer checks the printer, its firmware (see [Supported printers](../README.md#supported-printers)), its state, and free space, and backs up your configuration. It needs Python 3.9, which every supported printer has. On a [community-supported printer](community-printers.md), it tells you that releases may ship without being tested on it.
 
@@ -133,6 +133,14 @@ The installer takes ADB off the network. ADB over the USB-C port of the board in
 
 To check that ADB is off the network, run `sudo ss -tlnp | grep 5555` over SSH. It should print nothing.
 
+### The `qidi` password
+
+The printer's `qidi` user comes with QIDI's default password, `qiditech`, which is the same on every QIDI printer. Valve Oil doesn't need it for what it does by itself. Automatic updates, **Update now**, **Uninstall**, add-on installs, and the Wi-Fi scan keep working after you change it, because they start as root through `systemd-run`, which QIDI's system lets `qidi` use without a password.
+
+Change it in Valve Oil UI under **Settings → Password**, which asks for the current one first, or with `passwd` over SSH. After that, the installer and Valve Oil's scripts run over SSH as `qidi` ask for the new one when they need `sudo`.
+
+A new password protects SSH logins and `sudo`. Programs already running on the printer as `qidi` can still get root without it, as QIDI's system allows.
+
 ## Slicer start G-code
 
 > [!TIP]
@@ -173,7 +181,7 @@ On an older firmware, any install or update, automatic ones included, updates th
 
 **If it doesn't start,** it says `The firmware update did not start:` and why, then `Nothing was changed; it is tried again at the next install or update check.`, and Valve Oil installs for the current firmware as usual. It won't start while a print is running or paused, a heater is on, or a board needs recovery, or without enough free space (about 2.1 GB on the Max 4). When space is short, it first clears files the printer doesn't need, such as old rotated logs and download caches, but never your prints or timelapses. See [The firmware update didn't start](troubleshooting.md#the-firmware-update-didnt-start).
 
-**The `qidi` password.** The update uses `sudo` with QIDI's default password, `qiditech`. On a printer whose `qidi` password has been changed, it doesn't start, with `the update needs sudo with QIDI's default password, as automatic updates do`.
+**The `qidi` password.** Automatic updates and **Update now** start the update without it. An install over SSH as `qidi` uses the password you entered, or QIDI's default. See [The `qidi` password](#the-qidi-password).
 
 **If it stopped part way,** run `./install.sh` again. It continues the update once nothing is printing and no heater is on, or shows how it went if it already finished. Until then, other installer commands stop with `A QIDI firmware update is in progress or did not finish; run ./install.sh to follow or finish it before anything else`. See [A QIDI firmware update stopped part way](troubleshooting.md#a-qidi-firmware-update-stopped-part-way).
 
@@ -204,7 +212,7 @@ Turn automatic updates on or off with the **Automatic updates** switch in Fluidd
 
 **Check now**, on Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen, runs the check straight away instead of waiting for the next hour. It only looks, with automatic updates on or off, so it installs nothing and the printer can keep printing. The screen then shows what's waiting, and **Update now** installs it. Automatic updates still install it at their next check. It can't start while another check, an update, or an uninstall runs, and **Update now** and **Uninstall** can't start until it finishes.
 
-Automatic updates use `sudo` with QIDI's default password, `qiditech`. On a printer whose `qidi` password has been changed, they can't install releases or the QIDI firmware update.
+Automatic updates don't need the `qidi` password, so they keep working after you [change it](#the-qidi-password).
 
 #### Experimental updates
 

@@ -1,16 +1,18 @@
-// Settings → Network: Valve Oil's status service at /vo-status/api/wifi and /vo-status/api/wifi-scan
-// (installer/system/vo_status.py Wifi, running installer/runtime/wifi_scan.py as root). Pick the printer's network with
-// `--wifi <scenario>`, or switch at runtime with `VO_WIFI NAME=<scenario>`:
+// Settings → Network and Password: Valve Oil's status service at /vo-status/api/wifi, /vo-status/api/wifi-scan, and
+// /vo-status/api/password (installer/system/vo_status.py Wifi, running installer/runtime/wifi_scan.py as root, and
+// change_password). Pick the printer's network with `--wifi <scenario>`, or switch at runtime with
+// `VO_WIFI NAME=<scenario>`:
 //
 //   wifi           on Wi-Fi, Ethernet unplugged; a scan finds a few networks, one named with a colon (the default)
 //   ethernet       on Ethernet with a Wi-Fi adapter not connected to any network
 //   no-adapter     on Ethernet, without a Wi-Fi adapter
-//   sudo-refused   on Wi-Fi; a scan fails because sudo doesn't take the printer's default password
+//   root-refused   on Wi-Fi; a scan fails because systemd-run can't start it as root
 //   absent         an older Valve Oil without it (404)
 //
-// A scan runs for about 3 seconds, and is refused while the printer prints, as the service refuses it.
+// A scan runs for about 3 seconds, and is refused while the printer prints, as the service refuses it. The qidi
+// password starts as QIDI's default, `qiditech`; a change takes about a second, and in `root-refused` it fails.
 
-const SCENARIOS = ['wifi', 'ethernet', 'no-adapter', 'sudo-refused', 'absent']
+const SCENARIOS = ['wifi', 'ethernet', 'no-adapter', 'root-refused', 'absent']
 const SCAN_MS = 3000
 const NETWORKS = [
   { ssid: 'Workshop:2G', frequency: 2437, signal: -47, security: 'wpa' },
@@ -20,6 +22,8 @@ const NETWORKS = [
   { ssid: 'Office', frequency: 5745, signal: -84, security: 'enterprise' },
   { ssid: '☕ Kitchen', frequency: 2437, signal: -88, security: 'wpa' },
 ]
+const ROOT_REFUSED = "systemd-run couldn't start it as root; QIDI's firmware lets the qidi user do that without a password, unless that was changed on this printer."
+const PASSWORD_MS = 1000
 const BLOCKERS = {
   scan_running: 'a Wi-Fi scan is running',
   no_wifi_adapter: 'this printer has no Wi-Fi adapter',
@@ -33,7 +37,7 @@ export function install(fake) {
 
   const iso = (date = new Date()) => date.toISOString().replace(/\.\d+Z$/, 'Z')
   const printing = () => ['printing', 'paused'].includes(fake.state.status.print_stats?.state)
-  const onWifi = () => scenario === 'wifi' || scenario === 'sudo-refused'
+  const onWifi = () => scenario === 'wifi' || scenario === 'root-refused'
   const adapter = () => scenario !== 'no-adapter'
   const current = () => (onWifi() ? { ...NETWORKS[0] } : null)
 
@@ -58,6 +62,38 @@ export function install(fake) {
 
   const send = (res, code, answer) => res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(answer))
 
+  let password = 'qiditech'
+  let changing = false
+  fake.http(async (req, res, path) => {
+    if (path !== '/vo-status/api/password') return false
+    if (fake.statusServiceDown) return false
+    if (scenario === 'absent') return send(res, 404, { error: 'Not found.' })
+    if (req.method !== 'POST') return send(res, 405, { error: 'Use POST.' })
+    if (req.headers['x-valve-oil'] !== 'status') return send(res, 403, { error: 'Missing X-Valve-Oil header.' })
+    let raw = ''
+    for await (const chunk of req) raw += chunk
+    let request
+    try {
+      request = JSON.parse(raw || '{}')
+    } catch {
+      request = null
+    }
+    if (typeof request?.current !== 'string' || typeof request?.new !== 'string') return send(res, 400, { error: 'Expected {"current": "...", "new": "..."}.' })
+    const next = request.new
+    const weak =
+      next.length < 8 ? 'The new password needs at least 8 characters.' : next.length > 128 ? 'The new password can have at most 128 characters.' : next === 'qiditech' ? "The new password can't be QIDI's default." : /[:\u0000-\u001f\u007f]/.test(next) ? "The new password can't have a colon or a control character." : null
+    if (weak) return send(res, 400, { error: weak, code: 'weak_password' })
+    if (changing) return send(res, 409, { error: 'A password change is already running.', code: 'password_change_running' })
+    changing = true
+    await new Promise((resolve) => setTimeout(resolve, PASSWORD_MS))
+    changing = false
+    if (request.current !== password) return send(res, 403, { error: 'The current password is wrong.', code: 'wrong_password' })
+    if (scenario === 'root-refused') return send(res, 500, { error: ROOT_REFUSED, code: 'failed' })
+    password = next
+    fake.pushConsole('// qidi password changed')
+    return send(res, 200, { changed: true })
+  })
+
   fake.http(async (req, res, path) => {
     if (path !== '/vo-status/api/wifi' && path !== '/vo-status/api/wifi-scan') return false
     // The core answers for the status service while it's away.
@@ -75,7 +111,7 @@ export function install(fake) {
     const mine = generation
     setTimeout(() => {
       if (generation !== mine) return
-      if (scenario === 'sudo-refused') scan = { ...scan, state: 'failed', finished_at: iso(), error: "sudo didn't accept the printer's default password, which listing Wi-Fi networks needs." }
+      if (scenario === 'root-refused') scan = { ...scan, state: 'failed', finished_at: iso(), error: ROOT_REFUSED }
       else {
         const here = current()
         scan = { ...scan, state: 'done', finished_at: iso(), current: here, networks: NETWORKS.map((n) => ({ ...n, current: n.ssid === here?.ssid })) }

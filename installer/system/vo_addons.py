@@ -1,9 +1,9 @@
 # vo:addons-server
 """Valve Oil add-ons service for Fluidd.
 
-Lists the package's optional add-ons and installs, updates, or removes them by running the bundled addons.sh, one job
-at a time. Jobs run in their own session and record their result in files, so they finish and are reported even if
-this service restarts. nginx authorizes every request through Moonraker before it reaches this loopback-only server.
+Lists the package's optional add-ons and installs, updates, or removes them by running the bundled addons.sh as root,
+one job at a time. Jobs run in their own session and record their result in files, so they finish and are reported
+even if this service restarts. nginx authorizes every request through Moonraker before it reaches this loopback-only server.
 """
 
 from __future__ import annotations
@@ -27,6 +27,12 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+# A job starts as root through systemd-run, which QIDI's firmware lets qidi use without a password
+# (openspec/observations/qidi-platform.md, "The qidi password and root"), so it works whatever the qidi password is;
+# the installer then keeps a root helper and switches to qidi (installer/runtime/bootstrap.py). --wait and --pipe keep
+# its output and exit status here; KillMode=process leaves what it starts to outlive it running.
+SYSTEMD_RUN = ("systemd-run", "--quiet", "--wait", "--pipe", "--collect", "--property=KillMode=process",
+               "--setenv=PYTHONUNBUFFERED=1")
 LISTEN_HOST = "127.0.0.1"
 LISTEN_PORT = 7131
 BUNDLE = Path("/home/qidi/valve-oil")
@@ -60,6 +66,10 @@ OCTOEVERYWHERE_PRINTER_INFO = "https://octoeverywhere.com/api/printer/info"
 OCTOEVERYWHERE_CODE_PAGE = "https://octoeverywhere.com/code"
 # OctoEverywhere's CDN refuses Python's default User-Agent.
 OCTOEVERYWHERE_HEADERS = {"Content-Type": "application/json", "User-Agent": "Valve-Oil-addons"}
+
+
+def as_root(command: list[str]) -> list[str]:
+    return [*SYSTEMD_RUN, f"--working-directory={BUNDLE}", *command]
 
 
 def log(message: str) -> None:
@@ -159,7 +169,8 @@ class Jobs:
             JOB_RC.unlink(missing_ok=True)
             with JOB_LOG.open("w", encoding="utf-8") as output:
                 process = subprocess.Popen(
-                    ["/bin/sh", "-c", '"$@"; echo $? > "$VO_ADDONS_RC"', "sh", str(ADDONS_SH), action, addon, *options, "--plain", "--yes"],
+                    ["/bin/sh", "-c", '"$@"; echo $? > "$VO_ADDONS_RC"', "sh",
+                     *as_root([str(ADDONS_SH), action, addon, *options, "--plain", "--yes"])],
                     stdin=subprocess.DEVNULL,
                     stdout=output,
                     stderr=subprocess.STDOUT,
