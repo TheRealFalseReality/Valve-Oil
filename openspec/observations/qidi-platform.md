@@ -524,6 +524,8 @@ The 4 KiB batch increased from `1.324 MiB/s` to `35.617 MiB/s`; the 256 KiB batc
 ## Touchscreen AI state
 
 - `Spaghetti Detection` and `Foreign Object Detection` toggles under `Settings -> Printing Options` are qidiclient UI state, not `algo_app.service` enablement state.
+- **Runtime-confirmed (Plus 5 `01.01.02.02` and Smart 5 `01.01.02.01`, with Valve Oil, 2026-12-06):** neither has an `algo_app.service` unit or a process for it, and `/usr/local/bin/algo_app` holds only an empty `video_output` folder. The only NPU files are Rockchip's SDK demo (`/usr/bin/rknn_demo`, `/usr/share/rknn_demo/mobilenet_ssd.rknn`).
+- **Static-recovered (the same two apps):** both `qidiclient` builds carry `/backend/v1/ai/video/new/upload` beside `https://api.qidimaker.com` and the `ai.*` setting names, so their AI detection is taken to send camera video to QIDI's cloud rather than run on the printer. The upload itself wasn't traced.
 - Disabling `algo_app.service` does not clear those toggles.
 - Changing those toggles did not re-enable the disabled service, restore port `9010`, or restore its API in the observed runtime.
 - **Config-confirmed (QIDI's Moonraker `database.py` in the Max 4 `01.01.07.02`, Plus 5 `01.01.02.02`, and Smart 5 `01.01.02.01` packages, the same lines in all three):** QIDI's config table defaults `ai.noodle_detection`, `ai.spool_detection`, `ai.foreign_object_detection`, and `ai.bed_detection` to `"0"` and `ai.sensitivity` to `"HIGH"`, and its update handler stores them as it stores any key, with nothing else run for them.

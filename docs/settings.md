@@ -108,7 +108,7 @@ Every option is in [Moonraker's MQTT documentation](https://moonraker.readthedoc
 
 ## QIDI's AI detection
 
-QIDI's AI detection, which watches the camera for spaghetti and objects left on the bed, is always off with Valve Oil. Every install and update turns off its service, `algo_app`, on the Max 4, the only supported printer that has it. The service can use about 190 MB of the printer's 486 MB of memory during a print. A QIDI firmware update starts it again. After one that Valve Oil runs, Valve Oil's install turns it straight back off; after one from a USB drive, the next install does, or the next automatic update check when automatic updates are on.
+QIDI's AI detection, which watches the camera for spaghetti and objects left on the bed, is always off with Valve Oil. On the Max 4 it runs on the printer, and every install and update turns off its service, `algo_app`. The service can use about 190 MB of the printer's 486 MB of memory during a print. On the Plus 5 and Smart 5 the touchscreen app sends the camera's video to QIDI's cloud for it instead, which [the block of QIDI's servers](#qidis-cloud) stops. On the Max 4, a QIDI firmware update starts the service again. After one that Valve Oil runs, Valve Oil's install turns it straight back off; after one from a USB drive, the next install does, or the next automatic update check when automatic updates are on.
 
 Valve Oil also keeps the AI detection settings that QIDI's touchscreen app saves in Moonraker off, on every printer. Each attempt to turn one on is answered with off and logged in `moonraker.log` as `vo_moonraker_fixes: ai.noodle_detection set to ... was answered with 0; QIDI's AI detection stays off`, with that setting's name.
 
