@@ -10,7 +10,7 @@ On a printer whose touchscreen app is a reviewed build, Valve Oil SHALL stop the
 
 #### Scenario: Mainboard name changes
 - **WHEN** the mainboard's `/dev/serial/by-id` name differs from `MCU_ID.cfg`, as after a mainboard flash
-- **THEN** Valve Oil rewrites `MCU_ID.cfg` in the app's form and restarts Klipper only when the printer is idle
+- **THEN** Valve Oil rewrites `MCU_ID.cfg` in the app's form and removes `SAVE_CONFIG`'s `printer-*.cfg` backups, as the app does, and leaves Klipper running; Klipper reads the new name at its next start
 
 #### Scenario: The set of Boxes changes
 - **WHEN** a USB Box connects or disconnects and the Box list then stays the same for 5 seconds

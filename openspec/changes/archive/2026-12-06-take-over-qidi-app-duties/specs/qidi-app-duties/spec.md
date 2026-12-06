@@ -1,3 +1,6 @@
+## Purpose
+Valve Oil does the background duties of QIDI's touchscreen app on the printer and its network, keeps the printer off QIDI's servers, and runs Moonraker's own MQTT, so the app only draws the screen and answers its operator.
+
 ## ADDED Requirements
 
 ### Requirement: QIDI's app only draws and answers its operator
