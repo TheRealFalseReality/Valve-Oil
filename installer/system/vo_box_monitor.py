@@ -1,12 +1,11 @@
 # vo:box-monitor
 """Valve Oil's Box monitor: writes box.cfg for the USB QIDI Boxes connected, and restarts Klipper for them when idle.
 It also keeps MCU_ID.cfg naming the mainboard and removes SAVE_CONFIG's printer-*.cfg backups, as QIDI's app did at
-its start and when the mainboard connected, where Valve Oil's patch has taken those duties from the app.
+its start and when the mainboard connected, as Valve Oil's patch has taken those duties from the app.
 
 Installed by Valve Oil as /usr/local/lib/vo_box_monitor.py and run by vo-box-monitor.service, which a udev rule
 starts when a USB Box connects or disconnects, and which also runs once at boot. Valve Oil's patch of QIDI's touchscreen
-app stops the app from writing box.cfg (installer/runtime/qidiclient_firmware_popup.py); APP_BUILDS, filled in at
-install, says where that patch is in each reviewed build, and with any other app the monitor does nothing.
+app stops the app from writing box.cfg (installer/runtime/qidiclient_firmware_popup.py).
 
 Once the Boxes found have stayed the same for SETTLE_SECONDS, which outlasts a Box board reset, the monitor writes
 box.cfg in the layout QIDI's app writes, only when the file would change, and restarts Klipper only while no print runs
@@ -25,10 +24,7 @@ import time
 import urllib.error
 import urllib.request
 
-APP_BUILDS = None
-
 PRINTER_DATA = "/home/qidi/printer_data"
-APP = "/home/qidi/QIDI_Client/bin/qidiclient"
 SERIAL_BY_ID = "/dev/serial/by-id"
 MOONRAKER = "http://127.0.0.1:7125"
 BOX_CFG = "config/box.cfg"
@@ -343,35 +339,6 @@ def keep_mcu_id(printer_data, by_id=SERIAL_BY_ID):
     return written
 
 
-def app_took_over(app=APP, builds=None):
-    """Whether the touchscreen app is a reviewed build whose other duties Valve Oil's patch has taken over."""
-    builds = APP_BUILDS if builds is None else builds
-    try:
-        site = (builds or {}).get(str(os.stat(app).st_size))
-        if site is None or len(site) < 4:
-            return False
-        with open(app, "rb") as handle:
-            data = os.pread(handle.fileno(), len(site[3]) // 2, site[2])
-    except OSError:
-        return False
-    return data == bytes.fromhex(site[3])
-
-
-def app_patched(app=APP, builds=None):
-    """Whether the touchscreen app is a reviewed build with Valve Oil's patch of its Box detector."""
-    builds = APP_BUILDS if builds is None else builds
-    try:
-        size = os.stat(app).st_size
-        site = (builds or {}).get(str(size))
-        if site is None:
-            return False
-        with open(app, "rb") as handle:
-            data = os.pread(handle.fileno(), len(site[1]) // 2, site[0])
-    except OSError:
-        return False
-    return data == bytes.fromhex(site[1])
-
-
 def board_work(printer_data):
     """What owns the boards now, or None: an installer run, a firmware update, or a board operation to rescue."""
     for name in WAIT_FOR:
@@ -464,15 +431,12 @@ def settle(boxes_now, *, clock, sleep):
     return boxes
 
 
-def run(printer_data=PRINTER_DATA, *, boxes_now=connected, patched=app_patched, busy=printer_busy,
-        restart=restart_klipper, clock=time.monotonic, sleep=time.sleep, uptime=None, say=log,
-        took_over=app_took_over, by_id=SERIAL_BY_ID):
+def run(printer_data=PRINTER_DATA, *, boxes_now=connected, busy=printer_busy, restart=restart_klipper,
+        clock=time.monotonic, sleep=time.sleep, uptime=None, say=log, by_id=SERIAL_BY_ID):
     """Bring box.cfg to the Boxes connected; return what was done."""
-    if not patched():
-        return "the touchscreen app manages box.cfg"
     if uptime is not None:
         sleep(max(0.0, BOOT_SECONDS - uptime()))
-    if took_over() and keep_mcu_id(printer_data, by_id):
+    if keep_mcu_id(printer_data, by_id):
         say("MCU_ID.cfg now names the mainboard connected.")
     waiting = None
     while True:

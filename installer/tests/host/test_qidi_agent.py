@@ -106,7 +106,7 @@ class AgentConnectionTests(unittest.TestCase):
             await moonraker.start()
             context = AGENT.Context("QD_MAX4", version="01.01.07.01", printer_data=str(temp_path("vo-agent-")))
             context.method("qidiclient.files.stats", lambda params: {"total_files": 0})
-            service = asyncio.ensure_future(AGENT.serve(context, socket_path=moonraker.path, patched=lambda: True))
+            service = asyncio.ensure_future(AGENT.serve(context, socket_path=moonraker.path))
             await asyncio.wait_for(moonraker.connected.wait(), 2)
             identify = moonraker.calls[0]
             # QIDI's components find the agent by the app's own identity.
@@ -122,28 +122,14 @@ class AgentConnectionTests(unittest.TestCase):
         self.assertEqual(answered["result"], {"total_files": 0})
         self.assertEqual(unknown["error"], {"code": -32601, "message": "Method not found: qidiclient.unknown"})
 
-    def test_an_app_that_still_does_its_duties_keeps_them(self):
-        async def scenario():
-            moonraker = FakeMoonraker()
-            await moonraker.start()
-            context = AGENT.Context("QD_MAX4", version="01.01.07.01", printer_data="/nonexistent")
-            AGENT.APP_CHECK_SECONDS = 0.01
-            service = asyncio.ensure_future(AGENT.serve(context, socket_path=moonraker.path, patched=lambda: False))
-            await settle(10)
-            service.cancel()
-            await moonraker.stop()
-            return moonraker.calls
-
-        self.assertEqual(run(scenario()), [])
-
-    def test_the_patched_app_is_told_by_its_takeover_site(self):
-        app = temp_path("vo-app-") / "qidiclient"
-        app.write_bytes(b"\0" * 16 + b"display\0" + b"\0" * 8)
-        builds = {str(app.stat().st_size): {"site": [16, b"display\0".hex()], "name": "S5"}}
-        self.assertEqual(AGENT.patched_app(str(app), builds)["name"], "S5")
-        app.write_bytes(b"\0" * 16 + b"agent\0\0\0" + b"\0" * 8)
-        self.assertIsNone(AGENT.patched_app(str(app), builds))
-        self.assertIsNone(AGENT.patched_app(str(app), {}))
+    def test_the_agent_is_named_as_the_app_from_qidi_s_firmware_manifest(self):
+        manifest = temp_path("vo-manifest-") / "firmware_manifest.json"
+        for soc_file, name in (("QD_MAX4_SOC_01.01.07.02_20261123_Release_NA", "QD_MAX4"),
+                               ("QD_PLUS5_SOC_01.01.02.02_20261123_Release_NA", "QD_PLUS5"),
+                               ("S5_SOC_01.01.02.01_20261016_Release_NA", "S5"), ("unnamed", None)):
+            manifest.write_text(json.dumps({"SOC": {"file": soc_file, "version": "01.01.02.01"}}))
+            self.assertEqual(AGENT.agent_name(str(manifest)), name, soc_file)
+        self.assertIsNone(AGENT.agent_name(str(manifest.with_name("missing.json"))))
 
 
 def printing(**fields):
@@ -271,7 +257,7 @@ class KlipperErrorResumeTests(unittest.TestCase):
             async def no_wait(seconds):
                 await asyncio.sleep(0)
             resume = AGENT.ErrorResume(context, sleep=no_wait)
-            service = asyncio.ensure_future(AGENT.serve(context, socket_path=moonraker.path, patched=lambda: True))
+            service = asyncio.ensure_future(AGENT.serve(context, socket_path=moonraker.path))
             await asyncio.wait_for(moonraker.connected.wait(), 2)
             await settle()
             context._status_update(printing(layer=layer))
@@ -313,7 +299,7 @@ class BoxCountTests(unittest.TestCase):
             await moonraker.start()
             context = AGENT.Context("QD_MAX4", version="1", printer_data="/nonexistent")
             AGENT.BoxCount(context, count=lambda: 2)
-            service = asyncio.ensure_future(AGENT.serve(context, socket_path=moonraker.path, patched=lambda: True))
+            service = asyncio.ensure_future(AGENT.serve(context, socket_path=moonraker.path))
             await asyncio.wait_for(moonraker.connected.wait(), 2)
             await settle()
             service.cancel()
@@ -324,9 +310,3 @@ class BoxCountTests(unittest.TestCase):
         self.assertEqual(run(scenario(2)), [])
 
 
-class InstalledFilesTests(unittest.TestCase):
-    def test_installed_services_carry_the_reviewed_app_builds(self):
-        for name in ("vo_qidi_agent", "vo_usb_mount"):
-            source = qidi_agent.installed_source(name)
-            builds = json.loads(source.split("APP_BUILDS = ", 1)[1].split("\n", 1)[0])
-            self.assertEqual({entry["name"] for entry in builds.values()}, {"QD_MAX4", "QD_PLUS5", "S5"})

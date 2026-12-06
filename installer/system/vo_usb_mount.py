@@ -17,18 +17,11 @@ mounted there is the one removed or no longer exists, lazily if the drive was pu
 empty mount point, as makerbase did.
 
 Only one drive is mounted at a time, as with the app; the first partition to be mounted stays until it is removed.
-
-APP_BUILDS, filled in at install, says how to tell the patched app: {size: {"site": [file offset, patched bytes as
-hex], ...}}. With any other app on disk, as after a QIDI firmware update until Valve Oil installs again, the app
-mounts drives itself and this does nothing.
 """
 import os
 import subprocess
 import sys
 
-APP_BUILDS = None
-
-APP = "/home/qidi/QIDI_Client/bin/qidiclient"
 MOUNT_POINT = "/home/qidi/printer_data/gcodes/USB"
 FSTAB = "/etc/fstab"
 NTFS_3G = "/sbin/mount.ntfs-3g"
@@ -40,18 +33,6 @@ HFSPLUS_OPTIONS = "ro,users,relatime"
 
 def log(message):
     print(f"vo_usb_mount: {message}", flush=True)
-
-
-def app_took_over(app=APP, builds=None):
-    """Whether the touchscreen app is a reviewed build whose USB mounting Valve Oil's patch has taken over."""
-    builds = APP_BUILDS if builds is None else builds
-    try:
-        offset, patched = (builds or {})[str(os.stat(app).st_size)]["site"]
-        with open(app, "rb") as handle:
-            data = os.pread(handle.fileno(), len(patched) // 2, offset)
-    except (OSError, KeyError, TypeError, ValueError):
-        return False
-    return data == bytes.fromhex(patched)
 
 
 def mount_type(fs_type, *, ntfs_3g=NTFS_3G):
@@ -160,9 +141,6 @@ def main(argv):
     action, _, name = argv[1].partition("-")
     if not name or "/" in name:
         return 2
-    if not app_took_over():
-        log(f"{action} {name}: the touchscreen app mounts USB drives itself")
-        return 0
     outcome = add(name) if action == "add" else remove(name) if action == "remove" else None
     if outcome is None:
         return 2
