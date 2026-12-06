@@ -33,6 +33,49 @@ SUDO_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 SUDO_KEPT = ("TERM", "LANG", "LANGUAGE", "TZ")
 
 
+# A run another installer run started without a terminal: an earlier release's update check or Update now handing over
+# to this release, or the QIDI firmware update's install. The starting run sets this to "1" and holds the installer
+# lock (installer/runtime/auto_update.py LOCK_HELD_ENV, here under the name releases before 26.11.22.3 used too).
+HANDED_OVER_ENV = ("VO_INSTALLER_LOCK_HELD", "TLTG_OPTIMIZED_INSTALLER_LOCK_HELD")
+# Not needed as root, and kept off systemd-run's command line, which any process can read.
+NOT_PASSED_ENV = ("VO_SUDO_PASSWORD", "TLTG_OPTIMIZED_SUDO_PASSWORD")
+SYSTEMD_RUN = ("systemd-run", "--quiet", "--wait", "--pipe", "--collect", "--property=KillMode=process")
+SYSTEMD_RUN_PROBE_SECONDS = 60
+
+
+def handed_over_without_root() -> bool:
+    """Whether this run was started by another installer run, as the printer's user and without a terminal: one that
+    can't ask for the password, and would sudo with QIDI's default."""
+    if os.geteuid() == 0 or not any(os.environ.get(name) == "1" for name in HANDED_OVER_ENV):
+        return False
+    try:
+        return not os.isatty(0)
+    except OSError:
+        return True
+
+
+def run_again_as_root(argv: list[str]) -> int | None:
+    """Run this run again as root through systemd-run, which QIDI's firmware lets the printer's user use without a
+    password, and return its exit status. Then an earlier release's automatic update installs this one whatever the
+    qidi password is. None when systemd-run can't start it as root, and this run goes on as the printer's user."""
+    if shutil.which("systemd-run") is None:
+        return None
+    try:
+        probe = subprocess.run([*SYSTEMD_RUN, "/bin/true"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=SYSTEMD_RUN_PROBE_SECONDS)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if probe.returncode != 0:
+        return None
+    passed = [f"--setenv={name}={value}" for name, value in os.environ.items()
+              if (name.startswith(("VO_", "TLTG_")) or name == "PYTHONUNBUFFERED") and name not in NOT_PASSED_ENV]
+    command = [*SYSTEMD_RUN, f"--working-directory={os.getcwd()}", *passed,
+               sys.executable or "/usr/bin/python3", "-I", "-S", os.path.abspath(__file__), *argv]
+    sys.stdout.flush()
+    sys.stderr.flush()
+    return subprocess.run(command, stdin=subprocess.DEVNULL).returncode
+
+
 def start_root_helper() -> socket.socket | None:
     """Fork the root helper and return the installer's end of its socket pair; None when this run isn't root.
 
@@ -239,6 +282,10 @@ def validate_vendored_imports(vendor_root: Path) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     bundle_root = bundle_root_from_file(__file__)
+    if handed_over_without_root():
+        code = run_again_as_root(list(argv or []))
+        if code is not None:
+            return code
     try:
         helper = start_root_helper()
         bundle_root = run_as_printer_user(bundle_root)

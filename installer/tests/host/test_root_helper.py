@@ -17,6 +17,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from installer.runtime import bootstrap, sudo
 
@@ -58,8 +59,8 @@ class RootHelperTests(unittest.TestCase):
                                   stderr=subprocess.STDOUT, timeout=30)
         self.assertEqual(result.stdout, b"\x00\xffdatadone\n")
         reading = sudo.run_sudo(["printf", "\\001\\377"], run=_no_run, password="", text=False,
-                                stdout=subprocess.PIPE, timeout=30)
-        self.assertEqual(reading.stdout, b"\x01\xff")
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+        self.assertEqual((reading.returncode, reading.stdout, reading.stderr), (0, b"\x01\xff", b""))
 
     def test_output_to_a_file(self) -> None:
         # The firmware update's installer run writes into the update's log.
@@ -131,6 +132,60 @@ class RootHelperTests(unittest.TestCase):
         os.kill(process.pid, 0)
         with self.assertRaises(OSError):
             sudo.run_as_root(["true"])
+
+
+class HandOverTests(unittest.TestCase):
+    """An earlier release's update check or Update now runs this release's installer as qidi, without a terminal. That
+    installer starts itself again as root through systemd-run, so the update installs after the operator changed the
+    qidi password, which the earlier release's sudo couldn't."""
+
+    def setUp(self) -> None:
+        patcher = mock.patch.dict(os.environ, {"VO_INSTALLER_LOCK_HELD": "1", "VO_STATUS_JOB": "job-1",
+                                               "VO_SUDO_PASSWORD": "secret", "HOME": "/home/qidi"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_only_a_handed_over_run_without_root_or_terminal(self) -> None:
+        cases = ((1001, False, {}, True), (0, False, {}, False), (1001, True, {}, False),
+                 (1001, False, {"VO_INSTALLER_LOCK_HELD": "0"}, False),
+                 (1001, False, {"VO_INSTALLER_LOCK_HELD": "", "TLTG_OPTIMIZED_INSTALLER_LOCK_HELD": "1"}, True))
+        for uid, tty, env, expected in cases:
+            with self.subTest(uid=uid, tty=tty, env=env), mock.patch.dict(os.environ, env), \
+                    mock.patch.object(bootstrap.os, "geteuid", return_value=uid), \
+                    mock.patch.object(bootstrap.os, "isatty", return_value=tty):
+                self.assertEqual(bootstrap.handed_over_without_root(), expected)
+
+    def test_runs_again_as_root_with_the_run_s_environment_but_no_password(self) -> None:
+        calls = []
+
+        def run(command, **kwargs):
+            calls.append(command)
+            return subprocess.CompletedProcess(command, 0 if len(calls) == 1 else 7)
+
+        with mock.patch.object(bootstrap.shutil, "which", return_value="/bin/systemd-run"), \
+                mock.patch.object(bootstrap.subprocess, "run", side_effect=run):
+            self.assertEqual(bootstrap.run_again_as_root(["install", "--yes", "--plain"]), 7)
+        probe, again = calls
+        self.assertEqual(probe, [*bootstrap.SYSTEMD_RUN, "/bin/true"])
+        self.assertEqual(again[:len(bootstrap.SYSTEMD_RUN)], list(bootstrap.SYSTEMD_RUN))
+        self.assertIn("--setenv=VO_INSTALLER_LOCK_HELD=1", again)
+        self.assertIn("--setenv=VO_STATUS_JOB=job-1", again)
+        self.assertFalse(any("secret" in item or "HOME=" in item for item in again))
+        self.assertEqual(again[-4:], [os.path.abspath(bootstrap.__file__), "install", "--yes", "--plain"])
+
+    def test_goes_on_as_the_printer_user_when_systemd_run_is_refused(self) -> None:
+        refused = subprocess.CompletedProcess([], 1)
+        with mock.patch.object(bootstrap.shutil, "which", return_value="/bin/systemd-run"), \
+                mock.patch.object(bootstrap.subprocess, "run", return_value=refused) as run:
+            self.assertIsNone(bootstrap.run_again_as_root(["install"]))
+        self.assertEqual(run.call_count, 1)
+
+    def test_main_returns_the_root_run_s_status(self) -> None:
+        with mock.patch.object(bootstrap, "handed_over_without_root", return_value=True), \
+                mock.patch.object(bootstrap, "run_again_as_root", return_value=3) as again, \
+                mock.patch.object(bootstrap, "run_as_printer_user", side_effect=AssertionError("ran here")):
+            self.assertEqual(bootstrap.main(["install", "--yes"]), 3)
+        again.assert_called_once_with(["install", "--yes"])
 
 
 class WithoutHelperTests(unittest.TestCase):

@@ -32,10 +32,10 @@ Valve Oil UI asks for the current and the new password and sends both to the sta
 
 ### Moving existing installs
 
-The first install or update of this version runs as today. The release before it sudos with the default password. That install rewrites the units, and later unattended runs start as root. A printer whose password was changed before this version installs it over SSH, which asks for the password.
+An earlier release's update check or **Update now** runs this release's `install.sh --yes` as `qidi`, without a terminal, with `VO_INSTALLER_LOCK_HELD=1` and the installer lock held. A run started that way can't ask for the password, so `bootstrap.py` starts itself again as root through `systemd-run`, passing the run's `VO_` environment but not `VO_SUDO_PASSWORD`, and returns its exit status. It first checks that `systemd-run` starts a unit as root, and otherwise goes on as `qidi` with sudo as before. So the update to this version works whatever the password is. That install rewrites the units, and later unattended runs start as root.
 
 ## Risks / Trade-offs
 
 - [QIDI or the operator removes the polkit rule] → unattended runs fail and say `systemd-run` couldn't start them as root. SSH runs still work with the password.
 - [A command depended on sudo's environment or working directory] → the helper gives commands sudo's environment and the installer's working directory.
-- [An old release can't use the helper] → it sudos with the default password as before, until this version is installed.
+- [An old release can't use the helper] → its own steps sudo with the default password as before. The installer it hands over to starts itself as root.

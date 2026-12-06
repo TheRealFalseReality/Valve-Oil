@@ -30,6 +30,7 @@ _entered: str | None = None
 # the commands this module runs go to it instead of sudo, and no password is used or asked for.
 _helper: socket.socket | None = None
 _HELPER_GONE = "Valve Oil's root helper isn't running."
+_HELPER_ANSWER_SECONDS = 30.0
 
 
 def use_root_helper(channel: socket.socket | None) -> None:
@@ -206,6 +207,12 @@ class RootProcess:
                        "env": env, "new_session": bool(start_new_session)}
             self._conn.sendall(json.dumps(request).encode("utf-8") + b"\n")
             socket.send_fds(_helper, [b"R"], sent)
+            # The descriptors stay open here until the helper answers: macOS can lose descriptors in flight when the
+            # sender closes them straight away. A request the helper never answers is taken as a helper gone.
+            self._conn.settimeout(_HELPER_ANSWER_SECONDS)
+            self._reader = self._conn.makefile("rb")
+            first = self._message()
+            self._conn.settimeout(None)
         except BaseException:
             for stream in (self.stdin, self.stdout, self.stderr):
                 if stream is not None:
@@ -216,8 +223,12 @@ class RootProcess:
         finally:
             for fd in ours:
                 os.close(fd)
-        self._reader = self._conn.makefile("rb")
-        first = self._message()
+        if not first:
+            for stream in (self.stdin, self.stdout, self.stderr):
+                if stream is not None:
+                    stream.close()
+            self._conn.close()
+            raise OSError(_HELPER_GONE)
         if "pid" in first:
             self.pid = first["pid"]
             threading.Thread(target=self._await, daemon=True).start()
