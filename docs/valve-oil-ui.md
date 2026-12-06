@@ -69,7 +69,7 @@ Corrections and new languages are welcome as pull requests. See [`ui/README.md`]
 
 ## Updates
 
-The **Updates** screen has everything the **Valve Oil** section of Fluidd's Settings has, plus each install's steps as it runs, the installer's logs, and **Check now**. It shows the installed release, the QIDI firmware, each board's firmware, and what's waiting, with **Update now**, the **Automatic updates**, **Receive experimental updates**, and **LAN only mode** switches, and the **Update window**. See [Updating](install.md#updating) for how updates work.
+The **Updates** screen has everything the **Valve Oil** section of Fluidd's Settings has, plus each install's steps as it runs, the installer's logs, and **Check now**. It shows the installed release, the QIDI firmware, each board's firmware, and what's waiting, with **Update now**, the **Automatic updates** and **Receive experimental updates** switches, and the **Update window**. See [Updating](install.md#updating) for how updates work.
 
 - **Check now** checks for updates straight away and installs nothing, whether or not automatic updates are on. See [Automatic updates](install.md#automatic-updates).
 

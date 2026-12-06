@@ -1,6 +1,6 @@
 ## 0. Dependencies
 
-- [ ] 0.1 `take-over-qidi-app-duties` (PR #433) is merged to `dev`, so stopping `qidi-client` loses no duty; verify with `git log origin/dev` and its archived change.
+- [x] 0.1 `take-over-qidi-app-duties` (PR #433) is merged to `dev`, so stopping `qidi-client` loses no duty; verify with `git log origin/dev` and its archived change.
 - [ ] 0.2 The release that renames the remote screen's route to `/vo-remote-screen/` is published; verify the release notes and that `installer/runtime/remote_screen.py` serves the new route.
 - [ ] 0.3 PR #503 (update check, Wi-Fi list) is merged, and `choose-mesh-and-polar-cooler-per-print` and `continue-from-another-slot-after-runout` have shipped in VO UI; record the status-service endpoints and Klipper commands the VO screen calls in this file's group 4 tasks.
 

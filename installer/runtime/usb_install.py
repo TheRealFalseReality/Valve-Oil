@@ -305,15 +305,10 @@ class Session:
         return ("Printer", overview.printer_name)
 
     def _settings_questions(self, overview):
-        questions = [install_flow.QUESTIONS[install_flow.AUTO_UPDATES]]
-        if overview.ai_detection_on:
-            questions.append(install_flow.QUESTIONS[install_flow.AI_DETECTION])
-        questions.append(install_flow.QUESTIONS[install_flow.VO_SCREEN])
-        return tuple(questions)
+        return (install_flow.QUESTIONS[install_flow.AUTO_UPDATES], install_flow.QUESTIONS[install_flow.VO_SCREEN])
 
     def _settings_text(self, overview) -> str:
         parts = ["Automatic updates " + ("on" if overview.auto_updates_on else "off"),
-                 "AI detection " + ("on" if overview.ai_detection_on else "off"),
                  "VO screen" if overview.vo_screen_on else "QIDI's touchscreen app"]
         if overview.box_count:
             parts.append("Box support " + ("on" if overview.box_support_on else "off"))
@@ -338,9 +333,7 @@ class Session:
                 index += 1
                 continue
             answers = install_flow.Answers(auto_updates=values.get(install_flow.AUTO_UPDATES),
-                                           disable_ai_detection=values.get(install_flow.AI_DETECTION),
-                                           vo_screen=values.get(install_flow.VO_SCREEN),
-                                           asked=tuple(values))
+                                           vo_screen=values.get(install_flow.VO_SCREEN), asked=tuple(values))
             minutes = self._minutes(overview)
             tapped = self._ask_screen("ready", ("back", "install"),
                                       title="Ready to install" if overview.new_install else "Ready to update",

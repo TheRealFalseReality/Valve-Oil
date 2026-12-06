@@ -23,7 +23,6 @@ On an older QIDI firmware this release updates from, it updates the QIDI firmwar
 The installer asks all its questions first, shows a summary of what it will do, and asks `Install now?`. Answer `N` and nothing changes. After `Y`, it needs nothing more from you. It asks about:
 
 - **Automatic updates**, while they're off. See [Automatic updates](#automatic-updates).
-- **Turning off QIDI AI detection**, while it's on. Afterwards, also turn off Spaghetti Detection and Foreign Object Detection in the touchscreen's Settings -> Printing Options, so the screen matches.
 - **Using the VO screen**, Valve Oil's touchscreen app, on a new install. See [The VO screen](vo-screen.md).
 
 It doesn't ask about the rest:
@@ -32,6 +31,7 @@ It doesn't ask about the rest:
 - **Tool-to-slot mappings:** a tool with no slot gets the slot with its number. Mappings you've set are kept.
 - **Restarting Klipper:** every install ends by restarting Klipper once the printer is idle.
 - **Rebooting:** when the [OS optimizations](#os-optimizations) need it, the printer reboots a few seconds after the install finishes.
+- **QIDI's AI detection:** every install turns it off. See [QIDI's AI detection](settings.md#qidis-ai-detection).
 
 ### Install from a USB drive
 
@@ -101,7 +101,7 @@ Every install and update applies these. Each release is tested with them on. Uni
 
 - Fallback DNS servers `1.1.1.1` and `8.8.8.8`, on Max 4 firmware `01.01.06.03` only. Later QIDI firmware adds its own.
 - The printer's package sources pointed at Debian's official servers.
-- Unused services turned off: `xl2tpd`, `bluetooth`, and QIDI AI detection if you choose.
+- Unused services turned off: `xl2tpd`, `bluetooth`, and [QIDI's AI detection](settings.md#qidis-ai-detection), `algo_app`, on the Max 4, which runs it on the printer.
 - [ADB](#adb) taken off the network.
 - A fix for a broken QIDI boot service that left the printer's storage in slow synchronous mode.
 - Compressed swap in memory ([zram](#zram-swap)), so the printer doesn't run out of memory.
@@ -143,6 +143,24 @@ The printer's `qidi` user comes with QIDI's default password, `qiditech`, which 
 Change it in Valve Oil UI under **Settings → Password**, which asks for the current one first, or with `passwd` over SSH. After that, the installer and Valve Oil's scripts run over SSH as `qidi` ask for the new one when they need `sudo`.
 
 A new password protects SSH logins and `sudo`. Programs already running on the printer as `qidi` can still get root without it, as QIDI's system allows.
+
+### What QIDI's touchscreen app still does
+
+QIDI's touchscreen app does much more than draw the screen, and two programs doing one job get in each other's way, as the app did with `box.cfg`. So Valve Oil does the app's background work on the printer and its network itself, and the app no longer does it. Its work with QIDI's cloud is done by nothing: Valve Oil [keeps the printer off QIDI's servers](settings.md#qidis-cloud). The app still draws the screen and does everything you do on it, including the offer to resume a print after a power cut. Its account screen shows **LAN Only Mode**.
+
+Valve Oil now:
+
+- **Records each print's progress** for resuming after a power cut, as the app did, so the touchscreen's resume offer and QIDI's resume work as before.
+- **Resumes a print after a lost connection to a board,** a heater that didn't heat at the expected rate, or a full move queue, past the print's first layer, by restarting Klipper's firmware and resuming as the app did. When the restart ends with `Failed automated reset of MCU`, as when a Box's USB link dropped without the Box losing power, Valve Oil restarts Klipper's firmware once more, which the app didn't.
+- **Mounts USB drives** at `USB` in the file list, with the app's settings, and unmounts them when they're removed. QIDI's other USB mounter, which mounted a drive again each time the system saw it, is switched off.
+- **Keeps `MCU_ID.cfg` naming the mainboard,** and removes `SAVE_CONFIG`'s `printer-*.cfg` backups, at startup and when the mainboard connects, as the app did.
+- **Saves the number of USB Boxes** for QIDI's Box macros.
+- **Answers what QIDI's software asks the app for** through Moonraker: the print files, the official filament list, and the app's list of errors.
+- **Announces the printer on the network,** so QIDI Studio finds it.
+
+The touchscreen app also no longer reports the printer to QIDI's cloud, checks QIDI's servers for firmware updates, starts QIDI's P2P remote access, pauses a print for QIDI's AI detection, or runs `ntpdate`, which isn't installed on these printers. Nothing pauses for AI detection, since Valve Oil [keeps it off](settings.md#qidis-ai-detection).
+
+This applies to the touchscreen apps of Max 4 firmware `01.01.07.01` and `01.01.07.02`, Plus 5 firmware `01.01.02.01` and `01.01.02.02`, and Smart 5 firmware `01.01.02.01`. With any other app, as after a QIDI firmware update until Valve Oil is installed again, the app does all of this itself and Valve Oil does none of it; the printer is kept off QIDI's servers either way. Uninstall puts QIDI's app back, which takes all of it back. Valve Oil's side logs to `journalctl -u vo-qidi-agent`.
 
 ## Slicer start G-code
 

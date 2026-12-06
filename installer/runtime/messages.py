@@ -7,8 +7,6 @@ CHECKING_INSTALLED_PACKAGE = "checking installed package"
 PERFORMING_UNINSTALL_PREFLIGHT_CHECKS = "performing uninstall preflight checks"
 UNINSTALLING = "uninstalling"
 
-AI_DETECTION_PROMPT = "Would you like us to disable QIDI AI detection features?"
-AI_DETECTION_PROMPT_INSTRUCTION = "Type Y/YES to disable the backend service, or N/NO to keep AI detection enabled."
 VO_SCREEN_PROMPT_INSTRUCTION = "Type Y/YES to use the VO screen, Valve Oil's touchscreen app, or N/NO to keep QIDI's app."
 VO_SCREEN_NOT_UPDATED = "The VO screen was not updated: {reason}"
 VO_SCREEN_NOT_RESTARTED = "The VO screen was updated but not restarted: {reason}"

@@ -738,8 +738,7 @@ def _install_held(args, hold, *, paths, manifest, reporter, env, input_stream, i
         # The session that started the firmware update asked the questions.
         answers = install_flow.load_pending_answers(paths)
     else:
-        overview = install_flow.plan_install(paths, manifest, environ=env, system_options=options,
-                                             admission=admission,
+        overview = install_flow.plan_install(paths, manifest, environ=env, admission=admission,
                                              screen_flag=args.use_vo_screen or args.keep_stock_screen)
         reporter.debug(event="install.overview", printer=overview.printer_id, firmware=overview.firmware,
                        installed=overview.installed_version, firmware_update=overview.firmware_update,
@@ -749,7 +748,6 @@ def _install_held(args, hold, *, paths, manifest, reporter, env, input_stream, i
             answers = front_end.ask(overview)
         elif input_stream is not None and not args.dry_run:
             answers = install_flow.ask_in_terminal(overview, reporter=reporter, input_stream=input_stream)
-    options = install_flow.system_options_for(answers, options)
     screen = install_flow.screen_choice(answers, use_vo_screen=args.use_vo_screen,
                                         keep_stock_screen=args.keep_stock_screen)
     if screen is not None and not args.dry_run and not in_firmware_update:
@@ -947,8 +945,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--yes", action="store_true", help="Run non-interactively using default yes-mode choices.")
     # Every install now brings the THR to Valve Oil's firmware; the old opt-in is accepted and does nothing.
     parser.add_argument("--flash-thr-fifo", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--disable-ai-detection", action="store_true", help="Disable the QIDI AI detection backend service when system optimizations run.")
-    parser.add_argument("--keep-ai-detection", action="store_true", help="Keep the QIDI AI detection backend service enabled when system optimizations run.")
+    # Every install now turns QIDI's AI detection off; the old opt-in is accepted and does nothing.
+    parser.add_argument("--disable-ai-detection", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--use-vo-screen", action="store_true", help="Install: use the VO screen, Valve Oil's touchscreen app (the default for a new install).")
     parser.add_argument("--keep-stock-screen", action="store_true", help="Install: keep QIDI's touchscreen app instead of the VO screen.")
     # screen: the touchscreen switch the status service runs for VO UI and the VO screen (screen_switch.py).
@@ -1022,10 +1020,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("--backup is only supported with restore-backup.")
     if args.yes and args.mode not in {"install", "uninstall", "auto-update-check"}:
         parser.error("--yes is only supported with install, uninstall, and auto-update-check.")
-    if args.disable_ai_detection and args.keep_ai_detection:
-        parser.error("--disable-ai-detection and --keep-ai-detection cannot be combined.")
-    if (args.disable_ai_detection or args.keep_ai_detection) and args.mode not in {"install", "uninstall"}:
-        parser.error("system optimization flags are only supported with install and uninstall.")
+    if args.disable_ai_detection and args.mode not in {"install", "uninstall"}:
+        parser.error("--disable-ai-detection is only supported with install and uninstall.")
     if args.use_vo_screen and args.keep_stock_screen:
         parser.error("--use-vo-screen and --keep-stock-screen cannot be combined.")
     if (args.use_vo_screen or args.keep_stock_screen) and args.mode != "install":
@@ -1067,8 +1063,6 @@ def installer_version(bundle_root: Path) -> str:
 
 def _system_options_from_args(args: argparse.Namespace) -> SystemOptimizationCliOptions:
     return SystemOptimizationCliOptions(
-        disable_ai_detection=args.disable_ai_detection,
-        keep_ai_detection=args.keep_ai_detection,
         keep_system_optimizations=args.keep_system_optimizations,
         reboot_host=args.reboot_host,
     )
