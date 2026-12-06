@@ -14,4 +14,4 @@
 
 ## 4. Release
 
-- [ ] 4.1 Test on a Max 4, Plus 5, and Smart 5: change the password, then run an automatic update, **Update now**, an add-on change, the Wi-Fi scan, and uninstall; add the `CHANGELOG.md` section and run `python3 scripts/check_changed.py`.
+- [x] 4.1 Test on a Max 4, Plus 5, and Smart 5: change the password, then run an automatic update, **Update now**, an add-on change, the Wi-Fi scan, and uninstall; add the `CHANGELOG.md` section and run `python3 scripts/check_changed.py`.
