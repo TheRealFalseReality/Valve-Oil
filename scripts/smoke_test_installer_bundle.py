@@ -22,7 +22,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from installer.runtime import klipper_tree, static_build
+from installer.runtime import klipper_tree, static_build, vo_screen_service
 from installer.runtime.manifest import load_manifest
 from installer.runtime.naming import (
     ARCHIVE_NAME,
@@ -74,6 +74,11 @@ def check_bundle(archive_path: Path, workspace: Path) -> None:
         raise SystemExit("bundle smoke test is missing restore.sh")
     if not (bundle_root / "installer/system/qidiclient-static-gifs.tar.gz").exists():
         raise SystemExit("bundle smoke test is missing qidiclient static GIF archive")
+    # Every file the VO screen's copy takes, compiling; without them an install leaves QIDI's app on the touchscreen.
+    try:
+        vo_screen_service.app_files(bundle_root)
+    except vo_screen_service.VoScreenAppError as exc:
+        raise SystemExit(f"bundle smoke test: {exc.message}") from exc
     for printer in load_manifest(bundle_root / "installer/package.yaml").printers:
         for firmware in printer.firmware:
             snapshot_root = bundle_root / "installer" / printer.stock_snapshot(firmware) / "config"

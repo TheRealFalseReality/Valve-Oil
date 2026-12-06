@@ -650,7 +650,10 @@ def _remove_update_check(*, paths: RuntimePaths, reporter, input_stream, environ
 
 
 def _remove_vo_screen(*, paths: RuntimePaths, reporter, input_stream, environ, run) -> None:
-    touchscreen.remove_choice(paths.printer_data_root)
+    try:
+        touchscreen.remove_choice(paths.printer_data_root)
+    except OSError:
+        pass  # with the VO screen gone, QIDI's app starts whatever the choice says
     root = touchscreen.system_root(environ)
     if not (root / vo_screen_service.APP_DIR.lstrip("/")).exists():
         return
@@ -659,8 +662,9 @@ def _remove_vo_screen(*, paths: RuntimePaths, reporter, input_stream, environ, r
                                                                     input_stream=input_stream)
         vo_screen_service.remove_app(root=root, sudo=None if password is None else (
             lambda command: run_sudo(command, run=run, password=password, timeout=120)))
-    except (SudoError, vo_screen_service.VoScreenAppError) as exc:
-        reporter.line(messages.VO_SCREEN_COPY_NOT_REMOVED.format(path=vo_screen_service.APP_DIR, reason=exc.message))
+    except (SudoError, vo_screen_service.VoScreenAppError, OSError) as exc:
+        reason = getattr(exc, "message", None) or str(exc)
+        reporter.line(messages.VO_SCREEN_COPY_NOT_REMOVED.format(path=vo_screen_service.APP_DIR, reason=reason))
 
 
 def _give_touchscreen_to_qidi(*, paths: RuntimePaths, reporter, input_stream, environ, run, root, was_running) -> None:
