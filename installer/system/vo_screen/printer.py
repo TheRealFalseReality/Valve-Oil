@@ -63,7 +63,6 @@ class PrinterModel:
     box_heaters: Tuple[str, ...]
     z_tilt: bool
     screws_tilt_adjust: bool
-    probe: bool
     box_settings: Mapping[str, Mapping]
 
     def has(self, obj: str) -> bool:
@@ -145,7 +144,6 @@ def build_model(objects: List[str], settings: Mapping[str, Mapping], commands: L
         box_heaters=box_heaters,
         z_tilt="z_tilt" in settings,
         screws_tilt_adjust="screws_tilt_adjust" in settings,
-        probe=any(section in settings for section in ("probe", "bltouch", "smart_effector")),
         box_settings={obj: dict(settings.get(obj, {})) for obj in box_heaters},
     )
 

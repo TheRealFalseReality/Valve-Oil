@@ -33,7 +33,7 @@ def main() -> int:
             pass  # already woken
 
     session = Session(on_change=changed)
-    app = App(session, tabs)
+    app = App(session, tabs, wake=changed)
     session.start()
     try:
         run(app, display, wake_read)

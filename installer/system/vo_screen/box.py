@@ -362,7 +362,6 @@ class Climate:
     humidity: Optional[int]
     temperature: Optional[float]
     target: Optional[float]
-    heater: Optional[str]
     drying: bool
 
 
@@ -403,8 +402,7 @@ def _climates(status: Mapping, box_count: int) -> Tuple[Climate, ...]:
     climates = []
     for number in range(1, box_count + 1):
         aht = status.get(f"aht20_f heater_box{number}") or {}
-        heater_name = f"heater_generic heater_box{number}"
-        heater = status.get(heater_name)
+        heater = status.get(f"heater_generic heater_box{number}")
         boxes = (status.get("box_extras") or {}).get("boxes")
         dry = boxes[number - 1] if isinstance(boxes, list) and len(boxes) >= number else {}
         humidity = _number(aht.get("humidity"))
@@ -414,7 +412,6 @@ def _climates(status: Mapping, box_count: int) -> Tuple[Climate, ...]:
             humidity=round(humidity) if humidity is not None else None,
             temperature=temperature if temperature is not None else _number((heater or {}).get("temperature")),
             target=_number((heater or {}).get("target")),
-            heater=heater_name if heater is not None else None,
             drying=isinstance(dry, Mapping) and _number(dry.get("dry_state")) == 1,
         ))
     return tuple(climates)
@@ -481,7 +478,6 @@ def derive(status: Mapping, model: PrinterModel, lists: Lists, *, klippy_ready: 
 class SlotActions:
     load: bool
     unload: bool
-    eject: bool
     rfid: bool
     edit: bool
 
@@ -505,13 +501,13 @@ def slot_actions(box: BoxState, slot: Slot) -> SlotActions:
     external_with_box = (not is_box and not box.mapping_locked and external_spool_unloads_with_box(box)
                          and box.external_at_toolhead)
     unload = (base and at_hub_loaded) or (external and box.toolhead_filament is True) or external_with_box
-    eject = base
+    # Filament stranded between the hub and the toolhead unloads even while a failed flow is paused, from the slot at
+    # the hub when that's known.
     if box.stranded_recovery and is_box and slot.present:
-        unload = eject = box.stranded_slot is None or box.stranded_slot == slot.index
+        unload = box.stranded_slot is None or box.stranded_slot == slot.index
     return SlotActions(
         load=(base and not at_hub_loaded) or (external and box.toolhead_filament is False),
         unload=unload,
-        eject=eject,
         rfid=base,
         edit=not box.busy and slot.present and box.can_edit_filament,
     )
@@ -545,10 +541,6 @@ def load_command(box: BoxState, slot: int) -> str:
 
 def unload_command(box: BoxState, slot: int) -> str:
     return f"UNLOAD_FILAMENT_CONTROL SLOT={slot}{_cold(box, slot)}" if box.has_controller else f"E_UNLOAD slot={slot}"
-
-
-def eject_command(box: BoxState, slot: int) -> str:
-    return f"EJECT_FILAMENT_CONTROL SLOT={slot}{_cold(box, slot)}" if box.has_controller else f"E_BOX slot={slot}"
 
 
 def rfid_command(box: BoxState, slot: int) -> str:

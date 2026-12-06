@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import os
 import select
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
 
 from installer.runtime import touch_ui
-from installer.runtime.touch_canvas import (AMBER, BG, CRIMSON, INK, INK_2, INK_3, LINE, Canvas, load_assets, mix)
+from installer.runtime.touch_canvas import AMBER, BG, CRIMSON, INK, INK_2, INK_3, LINE, Canvas, load_assets, mix, wrap
 
 from . import box as qidi_box
 from .controls import Controls, Refused
@@ -79,19 +80,22 @@ class Frame:
 
 
 class App:
-    """`session` is the printer (session.Session); `tabs` makes each rail item's first screen."""
+    """`session` is the printer (session.Session); `tabs` makes each rail item's first screen. `wake` asks the loop
+    to redraw, from any thread."""
 
     def __init__(self, session, tabs: Callable[["App"], Dict[str, Screen]], *,
-                 clock_now: Callable[[], float] = time.time, monotonic: Callable[[], float] = time.monotonic):
+                 clock_now: Callable[[], float] = time.time, monotonic: Callable[[], float] = time.monotonic,
+                 wake: Callable[[], None] = lambda: None):
         self.session = session
         self.controls = Controls(session, self.toast)
-        self.now, self.monotonic = clock_now, monotonic
+        self.now, self.monotonic, self.wake = clock_now, monotonic, wake
+        self._toasts_lock = threading.Lock()  # Moonraker's failures arrive on its connection's thread
         self.tabs = tabs(self)
         self.tab = "home"
         self.stack: List[Screen] = []
         self.toasts: List[Toast] = []
         self.frame: Optional[Frame] = None
-        self.lists = qidi_box.Lists()
+        self._lists: tuple = (None, None, qidi_box.Lists())  # the texts read, and what they parse to
 
     # ---- navigation ----
 
@@ -110,8 +114,11 @@ class App:
             self.stack.pop()
 
     def toast(self, text: str) -> None:
-        self.toasts = [toast for toast in self.toasts if toast.text != text][-1:] + [
-            Toast(text, self.monotonic() + TOAST_SECONDS)]
+        """Show a message for a few seconds, such as why an action was refused or Moonraker's error."""
+        with self._toasts_lock:
+            self.toasts = [toast for toast in self.toasts if toast.text != text][-1:] + [
+                Toast(text, self.monotonic() + TOAST_SECONDS)]
+        self.wake()
 
     def act(self, action: Callable[[], None]) -> None:
         try:
@@ -133,13 +140,19 @@ class App:
         return Context(state, job, box, self, self.now())
 
     def box_lists(self, state: State) -> qidi_box.Lists:
-        """QIDI's filament lists, read through Moonraker's file API once per Klipper start."""
+        """QIDI's filament lists, read through Moonraker's file API once per Klipper start, and parsed only when
+        what was read changes."""
         legacy = self.session.fetch_file("lists:legacy", "config", qidi_box.LEGACY_LIST_PATH)
         database = None
         if state.model is not None and state.model.box_controller:
-            text = self.session.fetch_file("lists:database", "config", qidi_box.DATABASE_PATH)
-            database = qidi_box.parse_filament_database(text) if isinstance(text, str) else None
-        return qidi_box.Lists(qidi_box.parse_filament_list(legacy) if isinstance(legacy, str) else None, database)
+            database = self.session.fetch_file("lists:database", "config", qidi_box.DATABASE_PATH)
+        legacy = legacy if isinstance(legacy, str) else None
+        database = database if isinstance(database, str) else None
+        if (legacy, database) != self._lists[:2]:
+            parsed = qidi_box.Lists(qidi_box.parse_filament_list(legacy) if legacy is not None else None,
+                                    qidi_box.parse_filament_database(database) if database is not None else None)
+            self._lists = (legacy, database, parsed)
+        return self._lists[2]
 
     def compose(self, state: State) -> Frame:
         ctx = self.context(state)
@@ -156,10 +169,11 @@ class App:
 
     def _draw_toast(self, p: Painter) -> None:
         now = self.monotonic()
-        self.toasts = [toast for toast in self.toasts if toast.until > now]
-        if not self.toasts:
-            return
-        text = self.toasts[-1].text
+        with self._toasts_lock:
+            self.toasts = [toast for toast in self.toasts if toast.until > now]
+            if not self.toasts:
+                return
+            text = self.toasts[-1].text
         width = min(RIGHT - LEFT, p.font("body").measure(text) + 40)
         x, y = LEFT + (RIGHT - LEFT - width) / 2, 340
         fill = mix(CRIMSON, BG, 0.25)
@@ -167,7 +181,8 @@ class App:
         p.line(x + width / 2, y, 48, text, "body", INK, fill, width=width - 32, align="center")
 
     def next_toast_change(self) -> Optional[float]:
-        return min((toast.until for toast in self.toasts), default=None)
+        with self._toasts_lock:
+            return min((toast.until for toast in self.toasts), default=None)
 
     # ---- touches ----
 
@@ -193,8 +208,6 @@ class Confirm(Screen):
         return self._title
 
     def draw(self, p: Painter, ctx: Context) -> None:
-        from installer.runtime.touch_canvas import wrap
-
         font = p.font("body")
         for index, line in enumerate(wrap([(self.body, font, INK_2, 0.0)], RIGHT - LEFT)):
             for offset, text, line_font, color, spacing in line:
@@ -275,7 +288,7 @@ def _temps(p: Painter, ctx: Context, right: float) -> float:
 class Display:
     """The framebuffer and the touchscreen, opened as touch_ui.open() opens them."""
 
-    def __init__(self, panel: touch_ui.Panel, touch: Optional[touch_ui.Touch]):
+    def __init__(self, panel: touch_ui.Panel, touch: touch_ui.Touch):
         self.panel, self.touch = panel, touch
 
     @classmethod
@@ -300,8 +313,7 @@ class Display:
             self.panel.write(frame.canvas, *rectangle)
 
     def close(self) -> None:
-        if self.touch is not None:
-            self.touch.close()
+        self.touch.close()
         self.panel.close()
 
 
