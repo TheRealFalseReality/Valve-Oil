@@ -93,7 +93,7 @@ RUN_ALL = ("scripts/check_changed.py", ".github/workflows/check-changed.yml")
 UNCHECKED = (".agents/", ".claude/skills", ".github/", "kernel/", ".gitignore", ".gitattributes",
              # Checks every change runs, and tools run by hand or by a workflow of their own.
              "scripts/check_changed.py", "scripts/check_identifiers.py", "scripts/build_rescue_kit.py",
-             "scripts/support_bundle_reminder.py", "scripts/build_copy_dry_run.sh",
+             "scripts/support_bundle_reminder.py", "scripts/build_copy_dry_run.sh", "scripts/preview_vo_screen.py",
              # Needs a THR bootloader backup, so it's run by hand (AGENTS.md).
              "scripts/check_thr_recovery.py")
 
