@@ -84,6 +84,16 @@ from installer.tests.helpers import (
 )
 
 
+# The Printer screen block in the Fluidd nginx site as each release that changed it wrote it, named for that release.
+# 26.11.22.3's is the block every release since wrote, up to the one that moved the route to /vo-remote-screen/.
+EARLIER_SCREEN_BLOCKS = sorted((FIXTURES_ROOT / "nginx_screen_blocks").glob("*.conf"))
+
+
+def screen_routes(site: bytes) -> list[bytes]:
+    """The site's Printer screen locations: the route, its Moonraker check, and the earlier names it serves."""
+    return [line.strip() for line in site.split(b"\r\n") if b"screen" in line and b"location" in line]
+
+
 class SystemOptimizationFlowTests(unittest.TestCase):
     def test_system_optimization_dry_run_install_and_uninstall_lifecycle(self):
         """One printer's host through its life. Each stage starts from what the one before left; a stage that fails is
@@ -344,8 +354,10 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             filament_link = printer_root / filament_config.link
             self.assertEqual(os.readlink(filament_link), filament_config.target)
             self.assertIn(FILAMENT_CONFIG_OPERATION, state.system_ledger["restore_preimages"])
+            # The card keeps the layout ID dashboards were saved with, and connects to the Printer screen route.
             self.assertIn(b"VoScreenCard:VoScreenCard", fluidd.read_bytes())
             self.assertIn(b'{id:"vo-screen-card",enabled:!0,collapsed:!0}', fluidd.read_bytes())
+            self.assertIn(b'new URL("vo-remote-screen/ws", window.location.origin + "/")', fluidd.read_bytes())
             self.assertIn(fluidd_patch.QIDIBOX_START.encode(), fluidd.read_bytes())
             self.assertIn(fluidd_patch.QIDIBOX_HIDDEN_PATCHED.encode(), fluidd.read_bytes())
             self.assertIn(b'{id:"vo-qidi-box-card",enabled:!0,collapsed:!1}', fluidd.read_bytes())
@@ -532,7 +544,17 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             self.assertEqual(speedups_path.read_text(encoding="utf-8"), moonraker_speedups.PATH_CONTENT)
             self.assertEqual(klipper_speedups_path.read_text(encoding="utf-8"), moonraker_speedups.KLIPPER_PATH_CONTENT)
             self.assertIn(b"\r\n    root /home/qidi/vo-fluidd;\r\n    gzip_static on;\r\n", nginx_site.read_bytes())
-            self.assertIn(b"location /vo-screen/ {\r\n", nginx_site.read_bytes())
+            # The Printer screen route, and its earlier names for the Fluidd builds, QIDI Fluidd cards, and Valve Oil UI
+            # pages that still use them.
+            self.assertEqual(screen_routes(nginx_site.read_bytes()), [
+                b"location /vo-remote-screen/ {",
+                b"location = /vo-remote-screen-auth {",
+                b"location /vo-screen/ {",
+                b"location /tltg-screen/ {",
+            ])
+            self.assertIn(b"        auth_request /vo-remote-screen-auth;\r\n", nginx_site.read_bytes())
+            for earlier in (b"vo-screen", b"tltg-screen"):
+                self.assertIn(b"        rewrite ^/%s/(.*)$ /vo-remote-screen/$1 last;\r\n" % earlier, nginx_site.read_bytes())
             self.assertNotIn(b"\n", nginx_site.read_bytes().replace(b"\r\n", b""))
             self.assertNotIn(b"/valve-oil", nginx_site.read_bytes())
             self.assertEqual((ui / "index.html").read_text(encoding="utf-8"), "someone else's page\n")
@@ -549,8 +571,12 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             speedups_marker.write_text("0" * 64 + "\n", encoding="utf-8")
             screen_server.write_bytes(prior_server)
             reconciled["outcomes"][remote_screen.SERVER_OPERATION]["postflight"]["sha256"] = __import__("hashlib").sha256(prior_server).hexdigest()
-            # A site that an earlier version switched to the build, before it served the build's gzip copies.
-            prior_site = nginx_site.read_bytes().replace(b"    gzip_static on;\r\n", b"", 1)
+            # A site that an earlier version switched to the build, before it served the build's gzip copies and with
+            # the Printer screen at /vo-screen/.
+            current_block = remote_screen.NGINX_BLOCK.replace("\n", "\r\n").encode()
+            prior_block = EARLIER_SCREEN_BLOCKS[-1].read_bytes().replace(b"\n", b"\r\n")
+            self.assertIn(current_block, nginx_site.read_bytes())
+            prior_site = nginx_site.read_bytes().replace(b"    gzip_static on;\r\n", b"", 1).replace(current_block, prior_block, 1)
             nginx_site.write_bytes(prior_site)
             reconciled["outcomes"][remote_screen.NGINX_OPERATION]["postflight"]["sha256"] = __import__("hashlib").sha256(prior_site).hexdigest()
             with self.assertRaises(SystemOptimizationApplyError):
@@ -572,6 +598,17 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             self.assertIn(b"    location ^~ /valve-oil/ {\r\n        alias /home/qidi/vo-valve-oil-ui/;\r\n", nginx_site.read_bytes())
             self.assertIn(b"        alias /home/qidi/vo-valve-oil-ui/index.html;\r\n        add_header Cache-Control \"no-store\";\r\n", nginx_site.read_bytes())
             self.assertNotIn(b"\n", nginx_site.read_bytes().replace(b"\r\n", b""))
+            # An update over each block an earlier release wrote leaves the site as an install of this release makes it.
+            current_site = nginx_site.read_bytes()
+            self.assertIn(current_block, current_site)
+            for earlier in EARLIER_SCREEN_BLOCKS:
+                with self.subTest(earlier=earlier.stem):
+                    earlier_site = current_site.replace(current_block, earlier.read_bytes().replace(b"\n", b"\r\n"), 1)
+                    self.assertNotIn(b"/vo-remote-screen", earlier_site)
+                    nginx_site.write_bytes(earlier_site)
+                    reconciled["outcomes"][remote_screen.NGINX_OPERATION]["postflight"]["sha256"] = hashlib.sha256(earlier_site).hexdigest()
+                    reconciled = reconcile(reconciled)
+                    self.assertEqual(nginx_site.read_bytes(), current_site)
             # A QIDI package that installs another reviewed build of the touchscreen app hands it to the next run, which
             # patches it and keeps that build's QIDI executable, alone, for uninstall.
             qidiclient_before, other_blocked, _ = fake_qidiclient(variant=1)

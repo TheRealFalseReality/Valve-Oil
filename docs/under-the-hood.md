@@ -70,7 +70,7 @@ Each step that would end a print asks Klipper again right before it runs. Those 
 | `~/vo-fluidd` | This project's [Fluidd build](fluidd.md). Updates replace it whole. |
 | `~/fluidd` | QIDI's Fluidd, left untouched as the fallback. |
 | `~/vo-valve-oil-ui` | [Valve Oil UI](valve-oil-ui.md). Updates replace it whole. |
-| Fluidd's nginx configuration | Serves `~/vo-fluidd` instead of `~/fluidd`, and `~/vo-valve-oil-ui` at `/valve-oil/` while that folder holds the installer's current build. Adds `/vo-screen/`, `/vo-addons/`, and `/vo-status/` routes for the services below. If the installer doesn't recognize QIDI's configuration, it leaves it alone and QIDI's Fluidd stays in use. |
+| Fluidd's nginx configuration | Serves `~/vo-fluidd` instead of `~/fluidd`, and `~/vo-valve-oil-ui` at `/valve-oil/` while that folder holds the installer's current build. Adds `/vo-remote-screen/`, `/vo-addons/`, and `/vo-status/` routes for the services below. If the installer doesn't recognize QIDI's configuration, it leaves it alone and QIDI's Fluidd stays in use. |
 | `vo-remote-screen` service | Streams the touchscreen to the [Printer screen](fluidd.md#printer-screen) card. |
 | `vo-addons` service | Installs and removes [add-ons](addons.md), and sets the Spoolman server when you [set up Spoolman](spoolman.md#setting-it-up). It changes only the `server` option of `[spoolman]` in `moonraker.conf`, and restarts Moonraker only while the printer is idle. |
 | `vo-status` service: `/etc/systemd/system/vo-status.service` and `/usr/local/lib/vo_status.py` | Behind the **Valve Oil** section of Fluidd's Settings and Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen, **Update now**, **Uninstall**, [Diagnostics](troubleshooting.md#diagnostics), and the support bundle. |
