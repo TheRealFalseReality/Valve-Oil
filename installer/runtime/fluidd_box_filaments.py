@@ -324,7 +324,8 @@ def _box_motion_define_patched() -> str:
 
 
 # The Printer screen card joins the default dashboard collapsed, after the camera card. Fluidd appends new default
-# cards to saved layouts and drops cards it does not know, so a restored stock bundle forgets it.
+# cards to saved layouts and drops cards it does not know, so a restored stock bundle forgets it. Its ID and component
+# name stay vo-screen-card and VoScreenCard, as the Fluidd build's do, since saved dashboards hold the ID.
 SCREEN_LAYOUT_STOCK = '{id:"camera-card",enabled:!0,collapsed:!1},'
 SCREEN_LAYOUT_PATCHED = SCREEN_LAYOUT_STOCK + '{id:"vo-screen-card",enabled:!0,collapsed:!0},'
 SCREEN_COMPONENT_STOCK = "CameraCard:wre,"

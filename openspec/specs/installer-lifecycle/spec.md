@@ -836,6 +836,11 @@ Normal install and update SHALL provide a Fluidd dashboard card that shows and o
 - **AND** unrecognized or operator-modified files are preserved and recorded without failing other host patches
 - **AND** uninstall restoration stops and disables the service, removes unchanged package files, and restores the unchanged nginx site
 
+#### Scenario: Cards that use the route's earlier name
+- **WHEN** a Fluidd build, a card added to QIDI's Fluidd, or a Valve Oil UI page from a release before 26.12.03.2 requests the screen at `/vo-screen/`, or one from before 26.11.22.3 at `/tltg-screen/`
+- **THEN** the site serves it from the screen's route, `/vo-remote-screen/`, with the same authorization
+- **AND** dashboards saved with the card keep its place, since its layout ID is unchanged
+
 ### Requirement: Package-built Fluidd
 Normal install and update SHALL serve the package's pinned build of the project's Fluidd fork from a package-owned directory in place of QIDI's bundled Fluidd, independently of optional OS optimization policy, leaving QIDI's bundled Fluidd in place as the rollback. Fluidd requirements in this specification apply to whichever Fluidd nginx serves; their bundle patches apply only while QIDI's bundled Fluidd is served.
 
