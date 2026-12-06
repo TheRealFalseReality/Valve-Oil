@@ -70,7 +70,7 @@ The prototype's `vo-touchscreen.service`, its drop-in, and `scripts/deploy_touch
 
 ## Open Questions
 
-- What QIDI's SOC package does to `qidi-client.service` during a firmware update, and so what the screen shows partway through one.
+- What other QIDI SOC packages do to `qidi-client.service`. Max 4 `01.01.07.01`'s `postinst` force-enables it only while migrating `/home/mks` to `/home/qidi`, never starts or stops it, leaves its drop-in directory alone, and cleans only `printer_data/config` and `printer_data/model`. Both apps stay enabled under this design, so a forced enable changes nothing. The Max 4 `01.01.07.02`, Plus 5, and Smart 5 packages are unread.
 - The Smart 5 panel's size and rotation.
 - Which printers have a polar cooler, and what "Z all the way up" stops at.
 - The wording of every screen. The font is Montserrat, as in the USB installer.
