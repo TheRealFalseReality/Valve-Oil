@@ -398,6 +398,9 @@ install:
     - id: prime_handoff
       source: "klipper/extras/prime_handoff.py"
       destination: "klippy/extras/vo_prime_handoff.py"
+    - id: print_choice
+      source: "klipper/extras/print_choice.py"
+      destination: "klippy/extras/vo_print_choice.py"
     - id: klipper_switch
       source: "klipper/extras/klipper_switch.py"
       destination: "klippy/extras/vo_klipper.py"

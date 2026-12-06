@@ -40,7 +40,23 @@ To go back to a fresh mesh each print:
 SAVE_VARIABLE VARIABLE=vo_start_bed_mesh_profile VALUE='""'
 ```
 
-This works with files you've already sliced. The console says which one the start is using. The profile must exist, or Klipper stops the print start.
+This works with files you've already sliced. The console says which one the start is using. The profile must exist, or Klipper stops the print start. To use another mesh for one print, see [Mesh and polar cooler for one print](#mesh-and-polar-cooler-for-one-print).
+
+## Mesh and polar cooler for one print
+
+Valve Oil UI's print dialog chooses the **Bed mesh** for the print it starts, a fresh adaptive mesh of the print's area or any saved mesh. It opens on the [saved mesh setting](#reuse-a-saved-bed-mesh). On a printer with a [polar cooler](#polar-cooler), it also has a **Polar cooler** switch.
+
+The choice applies to that one print and changes no setting. Later prints, and prints started from a slicer, the touchscreen, or Fluidd, use the printer's settings. A choice made for a file that doesn't start within 30 seconds is dropped.
+
+## Polar cooler
+
+The Max 4 and Plus 5 take QIDI's polar cooler, but the printer can't tell whether one is plugged in. Once one is, turn on **Polar cooler attached** in Valve Oil UI's Settings → Printer, or:
+
+```gcode
+SAVE_VARIABLE VARIABLE=vo_polar_cooler_attached VALUE=1
+```
+
+The print dialog then offers the polar cooler for each print. It opens on for an OrcaSlicer file, since Valve Oil's OrcaSlicer start G-code turns the cooler on, and otherwise on the touchscreen's polar cooler setting. Turned off, the cooler stays off for that whole print, even where the file turns it on.
 
 ## Bed mesh fade
 

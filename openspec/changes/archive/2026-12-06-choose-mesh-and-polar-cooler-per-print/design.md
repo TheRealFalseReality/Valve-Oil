@@ -28,7 +28,7 @@ The mesh choice lists adaptive first, then the profiles Klipper reports, startin
 
 Every stock Max 4 and Plus 5 configuration defines `[output_pin polar_cooler]` on `PA14` as a plain on/off output, so Klipper reports the object whether or not a cooler is plugged in, and there is no feedback from the pin. The Smart 5 defines none. QIDI's own app shows its polar cooler checkbox without knowing either (`openspec/observations/qidi-box/state-and-commands.md`).
 
-Task 1.1 attaches a real cooler and compares what the printer reports with and without it (Klipper objects and pins, mainboard reports, USB devices, kernel messages). If something reliably shows it, Valve Oil uses that. If nothing does, a `vo_polar_cooler_attached` setting in Settings → Printer, off by default, says it is attached, and printers whose Klipper has no `output_pin polar_cooler` never show the setting.
+A real cooler plugged into a Max 4 changed nothing the printer reports (Klipper objects and pins, mainboard link, USB devices, kernel messages; `openspec/observations/qidi-platform.md`, Polar cooler detection). So a `vo_polar_cooler_attached` setting in Settings → Printer, off by default, says one is attached, and printers whose Klipper has no `output_pin polar_cooler` never show the setting.
 
 ## Risks / Trade-offs
 

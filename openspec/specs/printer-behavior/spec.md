@@ -463,6 +463,21 @@ Klipper's status SHALL report a `RESUME` as resuming for as long as it runs, how
 - **WHEN** `RESUME` stops with an error and the print stays paused
 - **THEN** Valve Oil UI shows the print paused, with **Resume**
 
+### Requirement: Continue from another slot after a Box runout
+While a print is paused because a QIDI Box slot ran out, VO UI SHALL show which slot ran out, suggest a loaded slot holding the same filament, and let the operator continue the print from any loaded slot or after loading a new spool into the empty slot. Continuing SHALL be refused unless the print is paused for a Box slot runout and the chosen slot has filament.
+
+#### Scenario: Continue from another slot
+- **WHEN** an operator continues a print paused by a Box slot runout from another loaded slot
+- **THEN** the slot loads, the print resumes feeding from it, VO UI shows it as the feeding slot, and later tool changes to that tool use it
+
+#### Scenario: Refill the same slot
+- **WHEN** the operator loads a new spool into the slot that ran out and continues from it
+- **THEN** the print resumes feeding from that slot
+
+#### Scenario: Load fails
+- **WHEN** the chosen slot fails to load
+- **THEN** the print stays paused and VO UI shows why
+
 ### Requirement: Firmware and vendor compatibility surfaces
 Valve Oil's configuration SHALL preserve firmware-scoped peripheral ownership, stock integration names, and fan-failure safety while applying guarded hardware optimizations.
 
@@ -1204,6 +1219,25 @@ Valve Oil's configuration SHALL fade the bed mesh from 1 mm to the height in the
 #### Scenario: Small fade height
 - **WHEN** `vo_bed_mesh_fade_end` is `2` and a print start loads a mesh with a point 1.5 mm below Z0
 - **THEN** the mesh fades out by 5 mm and loads, where Klipper would refuse a mesh with a point further from Z0 than the fade distance
+
+### Requirement: Bed mesh and polar cooler chosen for one print
+VO UI's print dialog SHALL let the operator choose, for the print it starts, an adaptive bed mesh or any mesh saved in Klipper by name, and, on printers known to have a polar cooler attached, whether to run it. The dialog SHALL start from the printer's settings. The choice SHALL apply to that print only and SHALL NOT change the printer's settings. The dialog SHALL NOT offer a full-bed mesh.
+
+#### Scenario: Saved mesh chosen for one print
+- **WHEN** an operator picks a saved mesh in the print dialog and starts the file
+- **THEN** that print loads the chosen mesh and calibrates no other, the printer's mesh setting is unchanged, and the next print started from a slicer uses the setting
+
+#### Scenario: Polar cooler turned off for one print
+- **WHEN** an operator turns the polar cooler off in the print dialog on a printer that has one and starts the file
+- **THEN** that print runs without the polar cooler, and the next print uses the printer's polar cooler setting
+
+#### Scenario: A choice that isn't used
+- **WHEN** a choice is made but that file's print doesn't start, or another file starts first
+- **THEN** no print uses the choice, and the print that starts uses the printer's settings
+
+#### Scenario: No polar cooler known to be attached
+- **WHEN** the print dialog opens on a printer with no polar cooler known to be attached, including a Max 4 or Plus 5 whose configuration defines the cooler's pin
+- **THEN** the dialog offers no polar cooler choice
 
 ### Requirement: Config saves reach storage before Klipper restarts
 With the root filesystem mounted without `sync`, `SAVE_CONFIG` and `SAVE_CONFIG_QD` SHALL flush the `printer.cfg` they wrote, and its folder, to storage before Klipper restarts or the command finishes, so a power cut after the command leaves either the old or the new file, never an empty one.

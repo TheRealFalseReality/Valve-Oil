@@ -209,7 +209,7 @@ class FlowPrinter:
     command_error = klipper_gcode.CommandError
 
     def __init__(self, printer_id: str, *, box: qidi.BoxSetup, variables: dict | None = None,
-                 filament_detected: bool = True, slow_ready: float = 0.):
+                 filament_detected: bool = True, slow_ready: float = 0., saved_meshes: tuple[str, ...] = ()):
         self.printer_id = printer_id
         # The stock firmware installed into, and its QIDI module builds, which pick the stand-ins' behaviour.
         self.firmware = FIRMWARE[printer_id]
@@ -220,6 +220,13 @@ class FlowPrinter:
         self.config_root = self.root / "config"
         box.write_config(self.config_root)
         qidi.write_saved_variables(self.config_root / "saved_variables.cfg", box, variables or {})
+        # Bed meshes saved by name, where SAVE_CONFIG writes them.
+        if saved_meshes:
+            printer_cfg = self.config_root / "printer.cfg"
+            text = printer_cfg.read_text(encoding="utf-8")
+            printer_cfg.unlink()
+            printer_cfg.write_text(text + "".join(f"#*# [bed_mesh {name}]\n#*# version = 1\n"
+                                                  for name in saved_meshes), encoding="utf-8")
         self.box_setup = box
         # Seconds a klippy:ready callback just before QIDI's Box controller's takes, as on a slow start.
         self.slow_ready = slow_ready
@@ -421,8 +428,10 @@ class FlowPrinter:
             self.add_object(section, hardware.OutputPin(config.getsection(section)))
         elif module == "neopixel":
             self.add_object(section, hardware.Led(config.getsection(section)))
-        elif module == "bed_mesh":
+        elif section == "bed_mesh":
             self.add_object(section, hardware.BedMesh(self, config.getsection(section)))
+        elif module == "bed_mesh":
+            pass  # A saved mesh, which bed_mesh reads.
         elif module == "input_shaper":
             self.add_object(section, hardware.InputShaper(config.getsection(section)))
         elif module in ("tmc2209", "tmc2240"):
