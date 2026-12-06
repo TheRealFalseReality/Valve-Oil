@@ -39,7 +39,14 @@
     "open_issue": "Abrir una incidencia",
     "support_error": "No se pudo descargar el paquete de soporte: {{error}}",
     "last_checked": "Última búsqueda de actualizaciones: {{time}}",
-    "checking": "Comprobando…"
+    "checking": "Comprobando…",
+    "check_now": "Buscar ahora",
+    "checking_now": "Buscando actualizaciones…",
+    "never_checked": "Aún no se han buscado actualizaciones",
+    "check_now_failed": "La búsqueda de actualizaciones no terminó.",
+    "check_now_failed_message": "La búsqueda de actualizaciones no terminó: {{message}}",
+    "check_now_blocked": "No se pudo iniciar la búsqueda. {{reasons}}",
+    "check_now_error": "No se pudo iniciar la búsqueda: {{error}}"
   },
   "window": {
     "title": "Franja de actualización",
@@ -99,6 +106,7 @@
     "code": {
       "run_in_progress": "Disponible cuando termine la actualización en curso.",
       "installer_busy": "Valve Oil está buscando actualizaciones o instalando. Disponible cuando termine.",
+      "check_running": "Valve Oil está buscando actualizaciones. Disponible cuando termine la búsqueda.",
       "printing": "Hay una impresión en curso o en pausa. Disponible cuando termine.",
       "heaters_on": "Hay un calentador encendido. Disponible cuando todos los calentadores estén apagados.",
       "printer_state_unknown": "Klipper no ha dicho si la impresora está inactiva. Disponible cuando esté lista.",

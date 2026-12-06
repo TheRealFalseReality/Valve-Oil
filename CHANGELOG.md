@@ -1,5 +1,9 @@
 # Changelog
 
+## 26.12.06.1
+- Valve Oil UI's Updates screen has a **Check now** button that checks for updates straight away, instead of waiting up to an hour for the next check. It only looks, whether automatic updates are on or off, so it installs nothing and works during a print. The screen then shows what's waiting, and **Update now** installs it. `~/valve-oil/auto-update.sh --run --check-only` does the same over SSH. See [Automatic updates](docs/install.md#automatic-updates).
+- Valve Oil UI has a new **Settings → Network** section. It shows whether the printer is on Wi-Fi or Ethernet, with its address on each, and lists the Wi-Fi networks the printer can reach, strongest first, with the one it's on marked. It asks the printer's own Wi-Fi, as the touchscreen's Wi-Fi page does, changes nothing, and doesn't scan during a print. Joining a network is still done on the touchscreen. Scanning needs the printer's `sudo` password to be QIDI's own, as updates do. Valve Oil will allow changing the `sudo` password in the future. See [Network](docs/valve-oil-ui.md#network).
+
 ## 26.12.03.2
 - Set up an existing Spoolman server in Valve Oil UI under **Settings → Add-ons** without editing `moonraker.conf`. It accepts HTTP and HTTPS and keeps the spool assignments already saved for your slots. The printer checks the address before saving and restarts Moonraker only while it's idle. If Moonraker doesn't restart, the address you had is put back. See [Spoolman](docs/spoolman.md).
 - Pending configuration changes now track values against confirmed saved state. Repeating or reverting a value no longer leaves a false warning, and a successful background mesh save clears its saved changes. Newer edits remain pending; failed writes, flushes or read-back keep the warning until saving is confirmed. The notice now says what isn't saved to printer.cfg yet, or that the last save couldn't be confirmed.

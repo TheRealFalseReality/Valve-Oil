@@ -80,6 +80,10 @@
       "label": "Add-ons",
       "sub": "Remote access and networking"
     },
+    "network": {
+      "label": "Network",
+      "sub": "Wi-Fi and Ethernet"
+    },
     "klipper": {
       "label": "Klipper",
       "sub": "QIDI's or Valve Oil's Klipper"
@@ -508,6 +512,42 @@
       }
     },
     "footer": "Switching restarts Klipper and isn't possible during a print. In the console, {{status}} says which Klipper runs, and {{valve_oil}} or {{qidi}} switches."
+  },
+  "network": {
+    "title": "Network",
+    "needs_newer": "This printer's Valve Oil doesn't list networks. Update Valve Oil to see them here.",
+    "connection": "Connection",
+    "wifi": "Wi-Fi",
+    "ethernet": "Ethernet",
+    "no_adapter": "This printer has no Wi-Fi adapter.",
+    "not_present": "Not on this printer",
+    "not_connected": "Not connected",
+    "connected": "Connected",
+    "connected_at": "Connected, at {{address}}",
+    "connected_to": "Connected to {{ssid}}",
+    "connected_to_at": "Connected to {{ssid}}, at {{address}}",
+    "networks": "Wi-Fi networks",
+    "scan": "Scan",
+    "scanning": "Looking for networks…",
+    "not_scanned": "Scan to see the networks the printer can reach.",
+    "none_found": "The printer didn't find any Wi-Fi networks.",
+    "scan_failed": "The scan didn't finish: {{error}}",
+    "current": "Connected",
+    "band": "{{band}} GHz",
+    "security": {
+      "open": "Open",
+      "wep": "WEP",
+      "wpa": "Password",
+      "enterprise": "Enterprise sign-in"
+    },
+    "join_on_screen": "To join another network, use the Wi-Fi page on the printer's touchscreen. Valve Oil UI lists networks but doesn't join them yet.",
+    "blocked": {
+      "scan_running": "A scan is running.",
+      "no_wifi_adapter": "This printer has no Wi-Fi adapter.",
+      "printing": "A print is running or paused. Wi-Fi isn't scanned until it finishes.",
+      "printer_state_unknown": "Klipper hasn't said whether a print is running. Scanning is available once it does.",
+      "other": "Scanning isn't available now: {{message}}."
+    }
   },
   "printer": {
     "intro": "Valve Oil's settings, saved on the printer. They apply to every browser and to the touchscreen, and take effect at once unless they say otherwise.",

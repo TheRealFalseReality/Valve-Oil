@@ -18,7 +18,7 @@ The screens are along the left, or along the bottom on a phone with the rest und
 - **Tune** shows and calibrates the bed mesh, runs the [bed soak test](tools.md#bed-soak-test), and has the printer's calibrations. The mesh's corners are named as you face the printer, and X0 Y0 is the front left on every supported printer.
 - **History**, **Queue**, and **Timelapse** are past prints, Moonraker's job queue, and timelapse videos.
 - **System** shows the printer's load, each board's firmware, services (including `qidi-client`, QIDI's touchscreen app), logs, the [Printer screen](fluidd.md#printer-screen), and [Diagnostics](#diagnostics).
-- **Settings** has the printer's name, color, and icon, the language, theme, [Printer settings](#printer-settings), cameras, temperature presets, which can also set the auxiliary fan's speed, [Add-ons](addons.md), and **Klipper**, which chooses [QIDI's Klipper or Valve Oil's](klipper.md).
+- **Settings** has the printer's name, color, and icon, the language, theme, [Printer settings](#printer-settings), cameras, temperature presets, which can also set the auxiliary fan's speed, [Add-ons](addons.md), [Network](#network), and **Klipper**, which chooses [QIDI's Klipper or Valve Oil's](klipper.md).
 - **Updates** is covered [below](#updates).
 
 When Klipper stops, every screen stays as it was, and a strip across the top gives Klipper's error with **Firmware restart** and **Restart Klipper**.
@@ -39,6 +39,14 @@ With several printers open in one browser, **Settings → General** sets each on
 - A setting changed from its default says so, with **Reset to** and the default.
 - The **?** beside each setting opens its section of these docs.
 
+## Network
+
+**Settings → Network** shows whether the printer is on Wi-Fi or Ethernet, with its address on each, and lists the Wi-Fi networks it can reach, strongest first, with the one it's on marked **Connected**. It looks again each time the section opens, and **Scan** looks again. The list comes from the printer's own Wi-Fi, as the touchscreen's Wi-Fi page does.
+
+- It doesn't scan while a print is running or paused.
+- Scanning needs the printer's `sudo` password to be QIDI's own, `qiditech`, as [updates](install.md#automatic-updates) do. When it isn't, the scan says so.
+- To join a network, use the Wi-Fi page on the printer's touchscreen. Valve Oil UI doesn't join networks yet.
+
 ## Resuming after a power cut
 
 When the power goes off during a print that got past its first layer, Home offers to resume it once the printer is back up, as the touchscreen's **Power loss detected. Resume printing?** prompt does. The print card says **Print interrupted**, with the file and the layer it stopped at.
@@ -58,7 +66,9 @@ Corrections and new languages are welcome as pull requests. See [`ui/README.md`]
 
 ## Updates
 
-The **Updates** screen has everything the **Valve Oil** section of Fluidd's Settings has, plus each install's steps as it runs and the installer's logs. It shows the installed release, the QIDI firmware, each board's firmware, and what's waiting, with **Update now**, the **Automatic updates**, **Receive experimental updates**, and **LAN only mode** switches, and the **Update window**. See [Updating](install.md#updating) for how updates work.
+The **Updates** screen has everything the **Valve Oil** section of Fluidd's Settings has, plus each install's steps as it runs, the installer's logs, and **Check now**. It shows the installed release, the QIDI firmware, each board's firmware, and what's waiting, with **Update now**, the **Automatic updates**, **Receive experimental updates**, and **LAN only mode** switches, and the **Update window**. See [Updating](install.md#updating) for how updates work.
+
+- **Check now** checks for updates straight away and installs nothing, whether or not automatic updates are on. See [Automatic updates](install.md#automatic-updates).
 
 - While an update runs, a banner on every screen says not to turn the printer off. The page reconnects by itself when the printer's services come back.
 - **Report a problem** downloads a support bundle and opens a GitHub bug report. See [Reporting a problem](troubleshooting.md#reporting-a-problem).

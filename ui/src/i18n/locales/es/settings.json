@@ -80,6 +80,10 @@
       "label": "Complementos",
       "sub": "Acceso remoto y redes"
     },
+    "network": {
+      "label": "Red",
+      "sub": "Wi-Fi y Ethernet"
+    },
     "klipper": {
       "label": "Klipper",
       "sub": "Klipper de QIDI o de Valve Oil"
@@ -508,6 +512,42 @@
       }
     },
     "footer": "Cambiar reinicia Klipper y no es posible durante una impresión. En la consola, {{status}} dice qué Klipper se ejecuta, y {{valve_oil}} o {{qidi}} lo cambia."
+  },
+  "network": {
+    "title": "Red",
+    "needs_newer": "El Valve Oil de esta impresora no muestra las redes. Actualiza Valve Oil para verlas aquí.",
+    "connection": "Conexión",
+    "wifi": "Wi-Fi",
+    "ethernet": "Ethernet",
+    "no_adapter": "Esta impresora no tiene adaptador Wi-Fi.",
+    "not_present": "No está en esta impresora",
+    "not_connected": "Sin conexión",
+    "connected": "Conectada",
+    "connected_at": "Conectada, en {{address}}",
+    "connected_to": "Conectada a {{ssid}}",
+    "connected_to_at": "Conectada a {{ssid}}, en {{address}}",
+    "networks": "Redes Wi-Fi",
+    "scan": "Buscar",
+    "scanning": "Buscando redes…",
+    "not_scanned": "Busca para ver las redes que alcanza la impresora.",
+    "none_found": "La impresora no encontró ninguna red Wi-Fi.",
+    "scan_failed": "La búsqueda no terminó: {{error}}",
+    "current": "Conectada",
+    "band": "{{band}} GHz",
+    "security": {
+      "open": "Abierta",
+      "wep": "WEP",
+      "wpa": "Contraseña",
+      "enterprise": "Inicio de sesión empresarial"
+    },
+    "join_on_screen": "Para unirte a otra red, usa la página de Wi-Fi en la pantalla táctil de la impresora. Valve Oil UI muestra las redes, pero aún no se une a ellas.",
+    "blocked": {
+      "scan_running": "Hay una búsqueda en curso.",
+      "no_wifi_adapter": "Esta impresora no tiene adaptador Wi-Fi.",
+      "printing": "Hay una impresión en curso o en pausa. No se busca Wi-Fi hasta que termine.",
+      "printer_state_unknown": "Klipper no ha indicado si hay una impresión en curso. Podrás buscar cuando lo indique.",
+      "other": "No se puede buscar ahora: {{message}}."
+    }
   },
   "printer": {
     "intro": "Los ajustes de Valve Oil, guardados en la impresora. Valen para todos los navegadores y para la pantalla táctil, y se aplican al instante salvo que digan otra cosa.",
