@@ -571,6 +571,8 @@
     "mesh_missing": "Cargar {{name}} (no guardada)",
     "vo_start_bed_mesh_profile": "Malla de la cama al iniciar",
     "vo_start_bed_mesh_profile_sub": "Mide una malla del área de la impresión en cada inicio, o carga en su lugar una malla guardada.",
+    "vo_polar_cooler_attached": "Enfriador polar conectado",
+    "vo_polar_cooler_attached_sub": "Ofrece el enfriador polar en el diálogo de impresión. La impresora no sabe si hay uno conectado.",
     "vo_staggered_start_heating": "Calentamiento escalonado",
     "vo_staggered_start_heating_sub": "Calienta la cama, luego el recinto y luego la boquilla, uno tras otro, en lugar de todo a la vez. Necesita el G-code de inicio actual.",
     "vo_staggered_start_heating_dwell_seconds": "Pausa entre etapas",

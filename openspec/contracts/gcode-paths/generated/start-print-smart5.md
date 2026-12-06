@@ -325,7 +325,7 @@ Forbidden patterns:
 
 Condition: `vo_keep_loaded_between_prints == 1 and retained physical state is proven`
 
-Source: `installer/klipper/macros/filament.cfg:290-332`
+Source: `installer/klipper/macros/filament.cfg:290-333`
 
 Direct visible macro calls in branch slice:
 
@@ -343,6 +343,7 @@ Direct visible macro calls in branch slice:
 - `_VO_REPORT_BED_TEMP`
 - `_VO_HOME_Z_FROM_SAFE_POINT`
 - `_VO_PREPARE_PRINT_MESH`
+- `_VO_PRINT_POLAR_COOLER`
 - `M1002`
 - `ENABLE_ALL_SENSOR`
 
@@ -362,6 +363,7 @@ Ordered invariants:
 - `M400`
 - `_VO_HOME_Z_FROM_SAFE_POINT`
 - `_VO_PREPARE_PRINT_MESH`
+- `_VO_PRINT_POLAR_COOLER`
 - `M1002 A1`
 - `ENABLE_ALL_SENSOR`
 
@@ -379,7 +381,7 @@ Forbidden patterns:
 
 Condition: `box_enabled and retention is disabled or retained physical state is not proven`
 
-Source: `installer/klipper/macros/filament.cfg:333-380`
+Source: `installer/klipper/macros/filament.cfg:334-382`
 
 Direct visible macro calls in branch slice:
 
@@ -396,6 +398,7 @@ Direct visible macro calls in branch slice:
 - `_VO_REPORT_BED_TEMP`
 - `_VO_HOME_Z_FROM_SAFE_POINT`
 - `_VO_PREPARE_PRINT_MESH`
+- `_VO_PRINT_POLAR_COOLER`
 - `M1002`
 - `ENABLE_ALL_SENSOR`
 
@@ -424,6 +427,7 @@ Ordered invariants:
 - `M400`
 - `_VO_HOME_Z_FROM_SAFE_POINT`
 - `_VO_PREPARE_PRINT_MESH`
+- `_VO_PRINT_POLAR_COOLER`
 - `M1002 A1`
 - `ENABLE_ALL_SENSOR`
 
@@ -436,7 +440,7 @@ Forbidden patterns:
 
 Condition: `!box_available || !enable_box || start tool on no connected USB Box; Use QIDI Box on with no Box attached reaches it with the Box turned off and left off`
 
-Source: `installer/klipper/macros/filament.cfg:381-421`
+Source: `installer/klipper/macros/filament.cfg:383-424`
 
 Direct visible macro calls in branch slice:
 
@@ -451,6 +455,7 @@ Direct visible macro calls in branch slice:
 - `_VO_REPORT_BED_TEMP`
 - `_VO_HOME_Z_FROM_SAFE_POINT`
 - `_VO_PREPARE_PRINT_MESH`
+- `_VO_PRINT_POLAR_COOLER`
 - `M1002`
 - `ENABLE_ALL_SENSOR`
 
@@ -467,6 +472,7 @@ Ordered invariants:
 - `M400`
 - `_VO_HOME_Z_FROM_SAFE_POINT`
 - `_VO_PREPARE_PRINT_MESH`
+- `_VO_PRINT_POLAR_COOLER`
 - `M1002 A1`
 - `ENABLE_ALL_SENSOR`
 
@@ -480,9 +486,9 @@ Forbidden patterns:
 
 ### saved_mesh_profile
 
-Condition: `vo_start_bed_mesh_profile is non-empty`
+Condition: `the mesh chosen for this print in Valve Oil UI's print dialog is a saved mesh, or no mesh was chosen and vo_start_bed_mesh_profile is non-empty`
 
-Source: `installer/klipper/macros/bed_mesh.cfg:14-19`
+Source: `installer/klipper/macros/bed_mesh.cfg:19-24`
 
 Direct visible macro calls in branch slice:
 
@@ -503,9 +509,9 @@ Forbidden patterns:
 
 ### fresh_adaptive_mesh
 
-Condition: `vo_start_bed_mesh_profile is absent or empty`
+Condition: `an adaptive mesh was chosen for this print in Valve Oil UI's print dialog, or no mesh was chosen and vo_start_bed_mesh_profile is absent or empty`
 
-Source: `installer/klipper/macros/bed_mesh.cfg:20-29`
+Source: `installer/klipper/macros/bed_mesh.cfg:25-34`
 
 Direct visible macro calls in branch slice:
 
@@ -770,7 +776,7 @@ Forbidden patterns:
 
 Condition: `PRE_SCRAPE=1 selects mixed-speed start wiping; omitted or zero retains fast non-start cleanup`
 
-Source: `installer/klipper/macros/filament.cfg:586-632`
+Source: `installer/klipper/macros/filament.cfg:589-635`
 
 Direct visible macro calls in branch slice:
 

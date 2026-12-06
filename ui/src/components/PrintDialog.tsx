@@ -3,7 +3,8 @@ import { Clock, Layers, Play, Trash2, TriangleAlert } from 'lucide-react'
 import { Dialog, HoldButton, Toggle } from './ui'
 import { attempt, toast } from './toast'
 import { Spool } from './Spool'
-import { client, runGcode } from '../state/printer'
+import { client, runGcode, usePrinter } from '../state/printer'
+import { PRINT_CHOICE_CLEAR, polarCoolerOffered, printChoiceCommand, printChoiceDefaults, type PrintChoice } from '../state/print-choice'
 import { deleteItem, fetchMeta, thumbnailUrl, type FileMeta } from '../state/files'
 import { boxCommands, filamentLists, loadFilamentLists, useBox, QIDI_BOX_EXTERNAL_SLOT } from '../state/box'
 import { matchQidiBoxSlots, qidiBoxFileTools, qidiBoxSlotsForTool, normalizeQidiColor, qidiTextColor, type QidiBoxFileMetadata } from '../qidi/qidi-box'
@@ -28,6 +29,14 @@ export function PrintDialog({ filename, onClose }: { filename: string; onClose: 
   const hasBox = box.boxCount > 0
   const [mapping, setMapping] = useState<Record<number, number | null>>({})
   const [starting, setStarting] = useState(false)
+  const variables = usePrinter((s) => s.status.save_variables?.variables ?? {})
+  const objects = usePrinter((s) => s.objects)
+  const profiles = usePrinter((s) => Object.keys(s.status.bed_mesh?.profiles ?? {}))
+  const offered = polarCoolerOffered(objects, variables)
+  const defaults = printChoiceDefaults(variables, offered, meta?.slicer)
+  // The operator's changes; anything not changed follows the printer's settings as they are when the print starts.
+  const [changes, setChanges] = useState<Partial<PrintChoice>>({})
+  const chosen: PrintChoice = { ...defaults, ...changes }
 
   useEffect(() => {
     let live = true
@@ -74,7 +83,14 @@ export function PrintDialog({ filename, onClose }: { filename: string; onClose: 
         const lines = fileTools.tools.filter((t) => mapping[t.tool] != null).map((t) => boxCommands.mapTool(t.tool, mapping[t.tool]!))
         if (lines.length) await runGcode(lines.join('\n'))
       }
-      await client.print('start', { filename })
+      const choice = printChoiceCommand(filename, chosen, defaults)
+      if (choice) await runGcode(choice)
+      try {
+        await client.print('start', { filename })
+      } catch (e) {
+        if (choice) void runGcode(PRINT_CHOICE_CLEAR).catch(() => {})
+        throw e
+      }
       toast(t('app.print.started', { name: displayName(filename) }))
       location.hash = '#/home'
       onClose()
@@ -130,6 +146,14 @@ export function PrintDialog({ filename, onClose }: { filename: string; onClose: 
           {busy && <div className="text-warn">{t('app.print.busy')}</div>}
         </div>
       </div>
+
+      <PrintOptions
+        chosen={chosen}
+        profiles={profiles}
+        offered={offered}
+        onMesh={(mesh) => setChanges((c) => ({ ...c, mesh }))}
+        onPolarCooler={(polarCooler) => setChanges((c) => ({ ...c, polarCooler }))}
+      />
 
       {hasBox && fileTools && (
         <div className="mt-4 grid gap-3">
@@ -187,5 +211,32 @@ export function PrintDialog({ filename, onClose }: { filename: string; onClose: 
         </div>
       )}
     </Dialog>
+  )
+}
+
+/** The bed mesh and, where one is attached, the polar cooler for this print only. */
+function PrintOptions({ chosen, profiles, offered, onMesh, onPolarCooler }: { chosen: PrintChoice; profiles: string[]; offered: boolean; onMesh: (mesh: string) => void; onPolarCooler: (on: boolean) => void }) {
+  const names = chosen.mesh && !profiles.includes(chosen.mesh) ? [...profiles, chosen.mesh] : profiles
+  return (
+    <div className="mt-4 grid gap-2.5 rounded-xl bg-inset px-3.5 py-2.5 shadow-[inset_0_0_0_1px_var(--line)]">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <div className="min-w-0 flex-1 font-semibold">{t('app.print.mesh')}</div>
+        <select className="field max-w-full" aria-label={t('app.print.mesh')} value={chosen.mesh} onChange={(e) => onMesh(e.target.value)}>
+          <option value="">{t('app.print.mesh_fresh')}</option>
+          {names.map((name) => (
+            <option key={name} value={name}>
+              {profiles.includes(name) ? t('app.print.mesh_load', { name }) : t('app.print.mesh_missing', { name })}
+            </option>
+          ))}
+        </select>
+      </div>
+      {offered && chosen.polarCooler != null && (
+        <div className="flex items-center gap-3">
+          <div className="min-w-0 flex-1 font-semibold">{t('app.print.polar_cooler')}</div>
+          <Toggle checked={chosen.polarCooler} label={t('app.print.polar_cooler')} onChange={onPolarCooler} />
+        </div>
+      )}
+      <div className="text-[12.5px] text-ink-3">{t('app.print.options_sub')}</div>
+    </div>
   )
 }

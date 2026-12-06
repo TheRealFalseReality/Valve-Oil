@@ -568,6 +568,8 @@
     "mesh_missing": "Load {{name}} (not saved)",
     "vo_start_bed_mesh_profile": "Bed mesh at print start",
     "vo_start_bed_mesh_profile_sub": "Measure a mesh of the print's area at each print start, or load a saved mesh instead.",
+    "vo_polar_cooler_attached": "Polar cooler attached",
+    "vo_polar_cooler_attached_sub": "Offers the polar cooler in the print dialog. The printer can't tell whether one is plugged in.",
     "vo_staggered_start_heating": "Staggered heating",
     "vo_staggered_start_heating_sub": "Heat the bed, then the chamber, then the nozzle, one after another, instead of all at once. Needs current start G-code.",
     "vo_staggered_start_heating_dwell_seconds": "Pause between heating stages",

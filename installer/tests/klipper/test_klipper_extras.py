@@ -1006,6 +1006,151 @@ class PrimeHandoffTest(unittest.TestCase):
         self.assertIs(handlers["G1"], klipper["G1"])
 
 
+print_choice = load_extra("print_choice")
+
+
+class _ChoiceCommand:
+    """VO_PRINT_CHOICE's parameters as Klipper reads them."""
+
+    def __init__(self, **params):
+        self.params = {name: str(value) for name, value in params.items()}
+
+    def get(self, name, default=None):
+        return self.params.get(name, default)
+
+    def get_int(self, name, default=None, minval=None, maxval=None):
+        if name not in self.params:
+            return default
+        value = int(self.params[name])
+        if (minval is not None and value < minval) or (maxval is not None and value > maxval):
+            raise CommandError("%s out of range" % name)
+        return value
+
+    def error(self, message):
+        return CommandError(message)
+
+
+class PrintChoiceTest(unittest.TestCase):
+    """A mesh or polar cooler chosen in Valve Oil UI's print dialog applies to
+    the print of that file it starts, and to no other print: not a print of
+    another file that starts first, not a later print, and not a print that
+    starts long after, as from a slicer."""
+
+    def setUp(self):
+        self.reactor = Reactor()
+        self.print_stats = _Status({"state": "standby", "filename": ""}, print_start_time=None)
+        self.commands = {}
+        objects = {
+            "gcode": types.SimpleNamespace(
+                register_command=lambda name, func, desc=None: self.commands.__setitem__(name, func)),
+            "print_stats": self.print_stats,
+            "bed_mesh": _Status({"profiles": {"default": {}, 'cold "plate"': {}}}),
+            "output_pin polar_cooler": object(),
+        }
+        self.objects = objects
+        events = {}
+        printer = types.SimpleNamespace(
+            get_reactor=lambda: self.reactor,
+            lookup_object=lambda name, default=None: objects.get(name, default),
+            register_event_handler=events.__setitem__)
+        self.module = print_choice.load_config(types.SimpleNamespace(get_printer=lambda: printer))
+        events["klippy:connect"]()
+
+    def choose(self, **params):
+        self.commands["VO_PRINT_CHOICE"](_ChoiceCommand(**params))
+
+    def start(self, filename, state="printing"):
+        self.reactor.now += 1.
+        self.print_stats.status = {"state": state, "filename": filename}
+        self.print_stats.print_start_time = self.reactor.now
+
+    def end(self, state="complete"):
+        self.reactor.now += 1.
+        self.print_stats.status["state"] = state
+
+    def chosen(self):
+        status = self.module.get_status(self.reactor.now)
+        return status["mesh_profile"], status["polar_cooler"]
+
+    def run_timers(self):
+        for timer in self.reactor.timers:
+            if timer.waketime <= self.reactor.now:
+                timer.waketime = timer.callback(self.reactor.now)
+
+    def test_the_choice_applies_to_that_files_print_only(self) -> None:
+        self.choose(FILE="/parts/cube.gcode", MESH_PROFILE='cold "plate"', POLAR_COOLER=0)
+        self.assertEqual(self.chosen(), (None, None))
+        self.start("parts/cube.gcode")
+        self.assertEqual(self.chosen(), ('cold "plate"', 0))
+        self.print_stats.status["state"] = "paused"
+        self.assertEqual(self.chosen(), ('cold "plate"', 0))
+        self.end()
+        for ending in ("complete", "cancelled", "error"):
+            with self.subTest(ending=ending):
+                self.choose(FILE="parts/cube.gcode", MESH_PROFILE="")
+                self.start("parts/cube.gcode")
+                self.assertEqual(self.chosen(), ("", None))
+                self.end(ending)
+                self.assertEqual(self.chosen(), (None, None))
+                # The same file again, as from a slicer: the printer's settings.
+                self.start("parts/cube.gcode")
+                self.assertEqual(self.chosen(), (None, None))
+                self.end()
+
+    def test_a_print_restarted_before_anything_read_the_choice_does_not_keep_it(self) -> None:
+        self.choose(FILE="cube.gcode", POLAR_COOLER=1)
+        self.start("cube.gcode")
+        self.assertEqual(self.chosen(), (None, 1))
+        self.end()
+        self.start("cube.gcode")
+        self.assertEqual(self.chosen(), (None, None))
+
+    def test_another_file_starting_first_drops_the_choice(self) -> None:
+        self.choose(FILE="cube.gcode", MESH_PROFILE="default")
+        self.start("other.gcode")
+        self.assertEqual(self.chosen(), (None, None))
+        self.end()
+        self.start("cube.gcode")
+        self.assertEqual(self.chosen(), (None, None))
+
+    def test_a_choice_no_print_takes_up_is_dropped(self) -> None:
+        self.choose(FILE="cube.gcode", MESH_PROFILE="default")
+        self.reactor.now += print_choice.TIMEOUT
+        self.run_timers()
+        self.start("cube.gcode")
+        self.assertEqual(self.chosen(), (None, None))
+
+        # While QIDI extracts a 3MF, the choice waits for the print.
+        self.end()
+        self.choose(FILE="plate.3mf", POLAR_COOLER=0)
+        self.print_stats.status = {"state": "extracting", "filename": ""}
+        self.reactor.now += print_choice.TIMEOUT
+        self.run_timers()
+        self.start("plate.3mf")
+        self.assertEqual(self.chosen(), (None, 0))
+
+        self.end()
+        self.choose(FILE="cube.gcode", MESH_PROFILE="default")
+        self.choose(CLEAR=1)
+        self.start("cube.gcode")
+        self.assertEqual(self.chosen(), (None, None))
+
+    def test_a_choice_the_printer_cannot_use_is_refused(self) -> None:
+        cases = (("unknown mesh", {"FILE": "cube.gcode", "MESH_PROFILE": "gone"}, "No saved bed mesh"),
+                 ("no file", {"MESH_PROFILE": "default"}, "FILE="))
+        for label, params, message in cases:
+            with self.subTest(label):
+                with self.assertRaisesRegex(CommandError, message):
+                    self.choose(**params)
+        del self.objects["output_pin polar_cooler"]
+        with self.assertRaisesRegex(CommandError, "no polar cooler"):
+            self.choose(FILE="cube.gcode", POLAR_COOLER=0)
+        self.start("cube.gcode")
+        with self.assertRaisesRegex(CommandError, "print is running"):
+            self.choose(FILE="next.gcode", MESH_PROFILE="default")
+        self.assertEqual(self.chosen(), (None, None))
+
+
 klipper_switch = load_extra("klipper_switch", "vo_klipper")
 
 

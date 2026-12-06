@@ -298,6 +298,7 @@
         "M400",
         "_VO_HOME_Z_FROM_SAFE_POINT",
         "_VO_PREPARE_PRINT_MESH",
+        "_VO_PRINT_POLAR_COOLER",
         "M1002 A1",
         "ENABLE_ALL_SENSOR"
       ],
@@ -342,6 +343,7 @@
         "M400",
         "_VO_HOME_Z_FROM_SAFE_POINT",
         "_VO_PREPARE_PRINT_MESH",
+        "_VO_PRINT_POLAR_COOLER",
         "M1002 A1",
         "ENABLE_ALL_SENSOR"
       ],
@@ -368,6 +370,7 @@
         "M400",
         "_VO_HOME_Z_FROM_SAFE_POINT",
         "_VO_PREPARE_PRINT_MESH",
+        "_VO_PRINT_POLAR_COOLER",
         "M1002 A1",
         "ENABLE_ALL_SENSOR"
       ],
@@ -382,7 +385,7 @@
     {
       "name": "saved_mesh_profile",
       "source_macro": "_VO_PREPARE_PRINT_MESH",
-      "condition": "vo_start_bed_mesh_profile is non-empty",
+      "condition": "the mesh chosen for this print in Valve Oil UI's print dialog is a saved mesh, or no mesh was chosen and vo_start_bed_mesh_profile is non-empty",
       "slice": {
         "start": "{% if profile %}",
         "end": "{% else %}"
@@ -402,7 +405,7 @@
     {
       "name": "fresh_adaptive_mesh",
       "source_macro": "_VO_PREPARE_PRINT_MESH",
-      "condition": "vo_start_bed_mesh_profile is absent or empty",
+      "condition": "an adaptive mesh was chosen for this print in Valve Oil UI's print dialog, or no mesh was chosen and vo_start_bed_mesh_profile is absent or empty",
       "slice": {
         "start": "{% else %}"
       },
@@ -418,6 +421,21 @@
       ],
       "must_not_include": [
         "BED_MESH_PROFILE LOAD="
+      ]
+    },
+    {
+      "name": "polar_cooler_chosen_for_this_print",
+      "source_macro": "_VO_PRINT_POLAR_COOLER",
+      "condition": "the polar cooler was turned on or off for this print in Valve Oil UI's print dialog; without a choice the step does nothing",
+      "slice": {
+        "start": "{% if chosen is not none %}"
+      },
+      "must_include_order": [
+        "M106 P4 S{255 if chosen else 0}"
+      ],
+      "must_not_include": [
+        "SAVE_VARIABLE",
+        "enable_polar_cooler"
       ]
     },
     {

@@ -33,7 +33,7 @@ COOLDOWN_MACRO = "gcode_macro _VO_CANCEL_COOLDOWN"
 # line stripped and blank lines left out. Change these with the macros:
 # installer/tests/klipper/test_part_fan.py prints the new values.
 SHIPPED_MACROS = {
-    "M106": "7100f58b78a915f3be7f6a79bd8faadac3ee455f03c84d35155f81025983ee48",
+    "M106": "e9ad0f822be0eb2298d25191650fd5438e4e44c91f260fc62fe7d3ca1c41caa2",
     "M107": "96bde933dff219fce470f6254ca7909cd3121744f606a0ac87fbd4ecac907843",
 }
 # What the macros' params.S|float reads the same as Python's float.
