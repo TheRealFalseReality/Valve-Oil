@@ -934,8 +934,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--flash-thr-fifo", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--disable-ai-detection", action="store_true", help="Disable the QIDI AI detection backend service when system optimizations run.")
     parser.add_argument("--keep-ai-detection", action="store_true", help="Keep the QIDI AI detection backend service enabled when system optimizations run.")
-    parser.add_argument("--touchscreen", action="store_true", help="Enable Valve Oil's native touchscreen interface (default).")
-    parser.add_argument("--keep-stock-screen", action="store_true", help="Keep QIDI's stock touchscreen interface instead of enabling Valve Oil's touchscreen.")
     parser.add_argument("--keep-system-optimizations", action="store_true", help="During uninstall, keep the DNS, APT, qidiclient GIF, Rockchip root-mount, VPN, Bluetooth, and AI service changes.")
     parser.add_argument("--reboot-host", action="store_true", help="Authorize a pending managed host OS reboot after successful uninstall; install reboots without it.")
     parser.add_argument("--require-klipper-idle", action="store_true", help=argparse.SUPPRESS)
@@ -1006,9 +1004,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("--yes is only supported with install, uninstall, and auto-update-check.")
     if args.disable_ai_detection and args.keep_ai_detection:
         parser.error("--disable-ai-detection and --keep-ai-detection cannot be combined.")
-    if args.touchscreen and args.keep_stock_screen:
-        parser.error("--touchscreen and --keep-stock-screen cannot be combined.")
-    if (args.disable_ai_detection or args.keep_ai_detection or args.touchscreen or args.keep_stock_screen) and args.mode not in {"install", "uninstall"}:
+    if (args.disable_ai_detection or args.keep_ai_detection) and args.mode not in {"install", "uninstall"}:
         parser.error("system optimization flags are only supported with install and uninstall.")
     if args.keep_system_optimizations and args.mode != "uninstall":
         parser.error("--keep-system-optimizations is only supported with uninstall.")
@@ -1047,8 +1043,6 @@ def _system_options_from_args(args: argparse.Namespace) -> SystemOptimizationCli
     return SystemOptimizationCliOptions(
         disable_ai_detection=args.disable_ai_detection,
         keep_ai_detection=args.keep_ai_detection,
-        use_touchscreen=args.touchscreen,
-        keep_stock_screen=args.keep_stock_screen,
         keep_system_optimizations=args.keep_system_optimizations,
         reboot_host=args.reboot_host,
     )

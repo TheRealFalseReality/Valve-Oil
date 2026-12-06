@@ -36,26 +36,20 @@ from .fs_atomic import atomic_write_text
 from .sudo import SudoError, authenticate_sudo, run_sudo
 
 TOUCHSCREEN = "qidi-client.service"
-VO_TOUCHSCREEN = "vo-touchscreen.service"
-TOUCHSCREEN_UNITS = (VO_TOUCHSCREEN, TOUCHSCREEN)
 MARKER = ".vo_install_screen"  # in printer_data while an install holds the app stopped
 WATCHER_UNIT_PREFIX = "vo-install-screen-"
 # Without a description, systemd-run makes one from the command line, and systemd writes it unescaped into the transient
 # unit file; a systemctl daemon-reload while the install runs then reads the script's lines as broken settings.
 WATCHER_DESCRIPTION = "Valve Oil install screen watcher"
-# Run as root by systemd-run: wait for the installer to end, then start the active touchscreen unit if the installer
-# didn't release it and no recovery record exists. $1 is the installer's process id, $2 the marker, and the rest the
-# recovery records.
+# Run as root by systemd-run: wait for the installer to end, then start the app if the installer didn't release it and
+# no recovery record exists. $1 is the installer's process id, $2 the marker, and the rest the recovery records.
 WATCHER_SCRIPT = """pid=$1; marker=$2; shift 2
 while kill -0 "$pid" 2>/dev/null; do sleep 2; done
 [ -e "$marker" ] || exit 0
 rm -f "$marker"
 for record in "$@"; do [ -e "$record" ] && exit 0; done
-if [ -e /etc/systemd/system/{vo_unit} ] && [ -e /etc/systemd/system/multi-user.target.wants/{vo_unit} ]; then
-  exec systemctl start {vo_unit}
-fi
 exec systemctl start {unit}
-""".format(unit=TOUCHSCREEN, vo_unit=VO_TOUCHSCREEN)
+""".format(unit=TOUCHSCREEN)
 
 _held = False
 _marker: Path | None = None  # the marker of the hold this process took, while it has one
@@ -159,35 +153,15 @@ def _no_draw(*args, **kwargs) -> bool:
     return True
 
 
-def _active_touchscreen(run) -> str | None:
-    """Return the active touchscreen service unit, or None when neither is running."""
-    for unit in TOUCHSCREEN_UNITS:
-        active = run(["systemctl", "is-active", unit], capture_output=True, text=True, timeout=10)
-        if (active.stdout or "").strip() == "active":
-            return unit
-    return None
-
-
-def _target_touchscreen(run) -> str:
-    """Return the touchscreen unit to start when handing the display back."""
-    try:
-        enabled = run(["systemctl", "is-enabled", VO_TOUCHSCREEN], capture_output=True, text=True, timeout=10)
-        if enabled.returncode == 0 and (enabled.stdout or "").strip() == "enabled":
-            return VO_TOUCHSCREEN
-    except (OSError, subprocess.SubprocessError):
-        pass
-    return TOUCHSCREEN
-
-
 def _take(*, paths, reporter, environ, input_stream, run, urlopen, draw, require_idle=True,
           stopped_marker: Path | None = None) -> str | None:
-    """Stop the active touchscreen app and show the screen; return the sudo password, or None when left as it was.
-    An app that stopped_marker says is stopped for this hold is taken over as it is."""
+    """Stop the app and show the screen; the sudo password, or None when the app was left as it was. An app that
+    stopped_marker says is stopped for this hold is taken over as it is."""
     try:
-        active_unit = _active_touchscreen(run)
+        active = run(["systemctl", "is-active", TOUCHSCREEN], capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return None  # not a printer
-    stopped = active_unit is None
+    stopped = (active.stdout or "").strip() != "active"
     if stopped and (stopped_marker is None or not stopped_marker.exists()):
         return None
     try:
@@ -207,10 +181,10 @@ def _take(*, paths, reporter, environ, input_stream, run, urlopen, draw, require
                         "/bin/sh", "-c", WATCHER_SCRIPT, "sh", str(os.getpid()), str(marker),
                         *(str(record) for record in recovery_records(paths))],
                        run=run, password=password, timeout=30)
-    if watcher.returncode or (not stopped and run_sudo(printer_disruption.systemctl(paths, "stop", active_unit), run=run,
+    if watcher.returncode or (not stopped and run_sudo(printer_disruption.systemctl(paths, "stop", TOUCHSCREEN), run=run,
                                                        password=password, timeout=60).returncode):
         marker.unlink(missing_ok=True)  # the watcher, if it started, then leaves the app alone
-        run_sudo(["systemctl", "start", active_unit or _target_touchscreen(run)], run=run, password=password, timeout=60)
+        run_sudo(["systemctl", "start", TOUCHSCREEN], run=run, password=password, timeout=60)
         if stopped_marker is not None:
             stopped_marker.unlink(missing_ok=True)
         return None
@@ -228,7 +202,6 @@ def _give_back(*, paths, reporter, run, password: str, draw) -> None:
         marker.unlink(missing_ok=True)
         reporter.line("The touchscreen stays stopped until the recovery above is done.")
         return
-    unit = _target_touchscreen(run)
-    if run_sudo(["systemctl", "start", unit], run=run, password=password, timeout=60).returncode:
-        reporter.line(f"The touchscreen app could not be started; start it with: sudo systemctl start {unit}")
+    if run_sudo(["systemctl", "start", TOUCHSCREEN], run=run, password=password, timeout=60).returncode:
+        reporter.line(f"The touchscreen app could not be started; start it with: sudo systemctl start {TOUCHSCREEN}")
     marker.unlink(missing_ok=True)
