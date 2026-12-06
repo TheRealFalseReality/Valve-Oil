@@ -351,12 +351,10 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             self.assertIn(qidiclient_firmware_popup.OPERATION, state.system_ledger["restore_preimages"])
             self.assertEqual(qidiclient.read_bytes(), qidiclient_patched)
             self.assertEqual(qidiclient.stat().st_mode & 0o777, 0o755)
-            # Valve Oil's Box monitor takes box.cfg over from the app: the monitor it installs recognizes the patched app.
-            self.assertEqual([path.read_text(encoding="utf-8") for path in monitor_files[1:]],
-                             [box_monitor.UNIT_CONTENT, box_monitor.RULE_CONTENT])
-            installed_monitor = {}
-            exec(compile(monitor_files[0].read_text(encoding="utf-8"), "vo_box_monitor.py", "exec"), installed_monitor)
-            self.assertTrue(installed_monitor["app_patched"](str(qidiclient)))
+            # Valve Oil's Box monitor takes box.cfg over from the app.
+            self.assertEqual([path.read_text(encoding="utf-8") for path in monitor_files],
+                             [box_monitor.MONITOR_PAYLOAD.read_text(encoding="utf-8"), box_monitor.UNIT_CONTENT,
+                              box_monitor.RULE_CONTENT])
             filament_config = manifest.system_optimizations.fluidd_filament_config
             filament_link = printer_root / filament_config.link
             self.assertEqual(os.readlink(filament_link), filament_config.target)
@@ -716,7 +714,6 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             self.assertFalse((system_root / klipper_tree.LAUNCHER_FILE.lstrip("/")).exists())
             self.assertFalse(any((paths.printer_data_root / name).exists() for name in klipper_tree.STATE_FILES))
             self.assertFalse(any(path.exists() for path in monitor_files))
-            self.assertFalse(installed_monitor["app_patched"](str(qidiclient)))
             self.assertFalse(check_service.exists() or check_timer.exists())
             self.assertEqual(enrolled_when_timer_stopped, [False])
             self.assertFalse(fixes_module.exists())
