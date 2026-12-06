@@ -107,7 +107,8 @@ export function NetworkSettings() {
         <Row title={t('settings.network.wifi')} sub={wifi ? wifiLinkText(wifi) : undefined}>
           {wifi?.scan.current && <SignalIcon signal={wifi.scan.current.signal} />}
         </Row>
-        <Row title={t('settings.network.ethernet')} sub={wifi ? linkText(wifi.ethernet) : undefined} />
+        {/* A printer with no Ethernet port an operator can reach, such as the Smart 5, shows no Ethernet. */}
+        {wifi?.ethernet.present && <Row title={t('settings.network.ethernet')} sub={linkText(wifi.ethernet)} />}
       </SettingsCard>
 
       <Card

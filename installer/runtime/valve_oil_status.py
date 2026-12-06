@@ -129,6 +129,7 @@ class PrinterInfo:
     name: str | None = None
     firmware: str | None = None  # the QIDI firmware it runs
     target_firmware: str | None = None  # the QIDI firmware the installed release brings it to
+    ethernet_port: bool | None = None  # package.yaml's ethernet_port; None when the printer isn't known
 
 
 @dataclass(frozen=True)

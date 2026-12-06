@@ -109,7 +109,9 @@ The Wi-Fi body (GET api/wifi): {adapter, wifi: {present, up, address}, ethernet:
 started_at, finished_at, error, current: {ssid, frequency, signal, security} | null, networks: [{ssid, frequency,
 signal, security, current}]}, scan_allowed, blocked_by: [{code, message}]}.
 - adapter: the printer has a Wi-Fi interface (wlan0). wifi and ethernet: whether each interface is up, and its IPv4
-  address, read without privilege.
+  address, read without privilege. An interface whose only address is one it gave itself (169.254.x.x, when no
+  network answered) is not connected. Ethernet is not present on a printer with no Ethernet port an operator can
+  reach, such as the Smart 5, whose board's port is inside the case.
 - scan: the last scan, kept until this service restarts; state is "idle" before any, then "scanning", "done", or
   "failed" with error. current is the network wlan0 was on when the scan ran. security is "open", "wep", "wpa", or
   "enterprise". No password and no access point's hardware address is returned.
@@ -120,6 +122,7 @@ signal, security, current}]}, scan_allowed, blocked_by: [{code, message}]}.
 from __future__ import annotations
 
 import fcntl
+import ipaddress
 import json
 import os
 import pwd
@@ -717,7 +720,8 @@ class Wifi:
         if read_live:
             live = live_printer()
         blocked = wifi_blockers(adapter, scan["state"] == "scanning", live)
-        return {"adapter": adapter, "wifi": link_body(WIFI_INTERFACE), "ethernet": link_body(ETHERNET_INTERFACE),
+        ethernet = link_body(ETHERNET_INTERFACE) if ethernet_port() else {"present": False, "up": False, "address": None}
+        return {"adapter": adapter, "wifi": link_body(WIFI_INTERFACE), "ethernet": ethernet,
                 "scan": scan, "scan_allowed": not blocked, "blocked_by": blocked}
 
     def start(self) -> dict:
@@ -757,8 +761,17 @@ def wifi_blockers(adapter: bool, scanning: bool, live: tuple[str, ...] | None) -
     return [{"code": code, "message": WIFI_BLOCKERS[code]} for code in codes]
 
 
+def ethernet_port() -> bool:
+    """Whether the printer has an Ethernet port an operator can reach, as the last update check recorded it from
+    package.yaml; true until a check has run."""
+    data = _read_json(STATUS_FILE, limit=MAX_STATUS_BYTES)
+    printer = _record(data.get("printer")) if isinstance(data, dict) and data.get("schema") == STATUS_SCHEMA else {}
+    return printer.get("ethernet_port") is not False
+
+
 def link_body(name: str) -> dict:
-    """Whether the interface is there and up, and its IPv4 address, read without privilege."""
+    """Whether the interface is there and connected, and its IPv4 address, read without privilege. A link whose only
+    address is link-local, which the printer gives itself when no network answers, is not connected."""
     folder = NET_CLASS / name
     if not folder.exists():
         return {"present": False, "up": False, "address": None}
@@ -766,7 +779,10 @@ def link_body(name: str) -> dict:
         up = (folder / "operstate").read_text(encoding="utf-8").strip() == "up"
     except OSError:
         up = False
-    return {"present": True, "up": up, "address": interface_address(name) if up else None}
+    address = interface_address(name) if up else None
+    if address is not None and ipaddress.ip_address(address).is_link_local:
+        up, address = False, None
+    return {"present": True, "up": up, "address": address}
 
 
 def interface_address(name: str) -> str | None:
