@@ -1,15 +1,15 @@
 """Valve Oil's screen on the touchscreen while an install changes the printer.
 
 From the install's first board read (cli.py: the boards' admission, a firmware update's start, the configuration
-install, and the board firmware), QIDI's touchscreen app is stopped and the panel shows update_screen.INSTALLING, so
-nobody uses a printer that is half installed, or one whose Klipper is stopped for a board read. A restart of the app that
-an install step asks for waits until the end (touchscreen_held), when the app starts once. Board reads and flashes stop
-and restore services themselves; they find the app stopped and leave it so.
+install, and the board firmware), the touchscreen app, QIDI's or the VO screen, is stopped and the panel shows
+update_screen.INSTALLING, so nobody uses a printer that is half installed, or one whose Klipper is stopped for a board
+read. A restart of the app that an install step asks for waits until the end (touchscreen_held), when the app starts
+once. Board reads and flashes stop and restore services themselves; they find the app stopped and leave it so.
 
-The app starts again when the install ends, however it ends, unless an unfinished board or installer operation needs
-recovery: then it stays stopped and the panel shows update_screen.INSTALL_STOPPED, as after a board flash that can't be
-verified. A watcher started with systemd-run starts the app, with the same exception, when the installer ends without
-doing so: its SSH session closed or it was killed.
+When the install ends, however it ends, the app the operator chose starts (touchscreen.py), unless an unfinished board
+or installer operation needs recovery: then it stays stopped and the panel shows update_screen.INSTALL_STOPPED, as
+after a board flash that can't be verified. A watcher started with systemd-run starts the chosen app, with the same
+exception, when the installer ends without doing so: its SSH session closed or it was killed.
 
 A firmware update the install starts takes the app and the panel over when it stops the app (hand_over): from then on
 the update starts the app when it ends, and neither the install nor the watcher does. When the update ends without
@@ -29,27 +29,25 @@ import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import safety, update_screen
-from . import printer_disruption
+from . import safety, touchscreen, update_screen
 from .errors import InstallerError
 from .fs_atomic import atomic_write_text
 from .sudo import SudoError, authenticate_sudo, run_sudo
 
-TOUCHSCREEN = "qidi-client.service"
 MARKER = ".vo_install_screen"  # in printer_data while an install holds the app stopped
 WATCHER_UNIT_PREFIX = "vo-install-screen-"
 # Without a description, systemd-run makes one from the command line, and systemd writes it unescaped into the transient
 # unit file; a systemctl daemon-reload while the install runs then reads the script's lines as broken settings.
 WATCHER_DESCRIPTION = "Valve Oil install screen watcher"
-# Run as root by systemd-run: wait for the installer to end, then start the app if the installer didn't release it and
-# no recovery record exists. $1 is the installer's process id, $2 the marker, and the rest the recovery records.
+# Run as root by systemd-run: wait for the installer to end, then start the chosen app if the installer didn't release
+# it and no recovery record exists. $1 is the installer's process id, $2 the marker, and the rest the recovery records.
 WATCHER_SCRIPT = """pid=$1; marker=$2; shift 2
 while kill -0 "$pid" 2>/dev/null; do sleep 2; done
 [ -e "$marker" ] || exit 0
 rm -f "$marker"
 for record in "$@"; do [ -e "$record" ] && exit 0; done
-exec systemctl start {unit}
-""".format(unit=TOUCHSCREEN)
+{start}
+""".format(start=touchscreen.START_SHELL)
 
 _held = False
 _marker: Path | None = None  # the marker of the hold this process took, while it has one
@@ -100,8 +98,10 @@ def held(*, paths, reporter, environ, input_stream=None, run=subprocess.run, url
             _held = False
         return
 
+    root = touchscreen.system_root(environ)
+
     def take():
-        return _take(paths=paths, reporter=reporter, environ=environ, input_stream=input_stream, run=run,
+        return _take(paths=paths, reporter=reporter, environ=environ, input_stream=input_stream, run=run, root=root,
                      urlopen=urlopen, draw=draw if progress_screen else _no_draw, require_idle=require_idle,
                      stopped_marker=stopped_marker)
 
@@ -124,7 +124,7 @@ def held(*, paths, reporter, environ, input_stream=None, run=subprocess.run, url
             screen.stop()
             screen.ui.close()
         if password is not None and marker.exists():
-            _give_back(paths=paths, reporter=reporter, run=run, password=password, draw=draw)
+            _give_back(paths=paths, reporter=reporter, run=run, password=password, draw=draw, root=root)
 
 
 def _progress_screen(paths, reporter, marker):
@@ -153,15 +153,15 @@ def _no_draw(*args, **kwargs) -> bool:
     return True
 
 
-def _take(*, paths, reporter, environ, input_stream, run, urlopen, draw, require_idle=True,
+def _take(*, paths, reporter, environ, input_stream, run, urlopen, draw, root, require_idle=True,
           stopped_marker: Path | None = None) -> str | None:
     """Stop the app and show the screen; the sudo password, or None when the app was left as it was. An app that
     stopped_marker says is stopped for this hold is taken over as it is."""
     try:
-        active = run(["systemctl", "is-active", TOUCHSCREEN], capture_output=True, text=True, timeout=10)
+        run(["systemctl", "is-active", touchscreen.QIDI_APP], capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return None  # not a printer
-    stopped = (active.stdout or "").strip() != "active"
+    stopped = not touchscreen.running(run, root)
     if stopped and (stopped_marker is None or not stopped_marker.exists()):
         return None
     try:
@@ -181,10 +181,22 @@ def _take(*, paths, reporter, environ, input_stream, run, urlopen, draw, require
                         "/bin/sh", "-c", WATCHER_SCRIPT, "sh", str(os.getpid()), str(marker),
                         *(str(record) for record in recovery_records(paths))],
                        run=run, password=password, timeout=30)
-    if watcher.returncode or (not stopped and run_sudo(printer_disruption.systemctl(paths, "stop", TOUCHSCREEN), run=run,
-                                                       password=password, timeout=60).returncode):
+
+    def sudo(command):
+        return run_sudo(command, run=run, password=password, timeout=60)
+
+    failed = watcher.returncode != 0
+    if not failed and not stopped:
+        try:
+            touchscreen.stop(paths, run=run, sudo=sudo, root=root)
+        except touchscreen.TouchscreenError:
+            failed = True
+    if failed:
         marker.unlink(missing_ok=True)  # the watcher, if it started, then leaves the app alone
-        run_sudo(["systemctl", "start", TOUCHSCREEN], run=run, password=password, timeout=60)
+        try:
+            touchscreen.start(paths, sudo=sudo, root=root)
+        except touchscreen.TouchscreenError:
+            pass
         if stopped_marker is not None:
             stopped_marker.unlink(missing_ok=True)
         return None
@@ -195,13 +207,15 @@ def _take(*, paths, reporter, environ, input_stream, run, urlopen, draw, require
     return password
 
 
-def _give_back(*, paths, reporter, run, password: str, draw) -> None:
+def _give_back(*, paths, reporter, run, password: str, draw, root) -> None:
     marker = paths.printer_data_root / MARKER
     if any(record.exists() for record in recovery_records(paths)):
         draw(update_screen.INSTALL_STOPPED, reporter=reporter)
         marker.unlink(missing_ok=True)
         reporter.line("The touchscreen stays stopped until the recovery above is done.")
         return
-    if run_sudo(["systemctl", "start", TOUCHSCREEN], run=run, password=password, timeout=60).returncode:
-        reporter.line(f"The touchscreen app could not be started; start it with: sudo systemctl start {TOUCHSCREEN}")
+    try:
+        touchscreen.start(paths, sudo=lambda command: run_sudo(command, run=run, password=password, timeout=60), root=root)
+    except touchscreen.TouchscreenError as exc:
+        reporter.line(f"{exc} Start it with: sudo systemctl start {touchscreen.chosen_unit(paths, root)}")
     marker.unlink(missing_ok=True)

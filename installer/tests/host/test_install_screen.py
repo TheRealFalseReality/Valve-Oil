@@ -6,22 +6,29 @@ import io
 import os
 import shutil
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from installer.runtime import install_screen, progress, qr_code, safety, system_optimizations, touch_ui, update_screen
+from installer.runtime import (install_screen, progress, qr_code, safety, system_optimizations, touch_ui, touchscreen,
+                               update_screen)
+from installer.runtime.auto_update import SYSTEM_ROOT_ENV
 from installer.runtime.progress_screen import ProgressScreen
 from installer.runtime.reporter import create_reporter
-from installer.tests.helpers import moonraker_urlopen, temp_path
+from installer.tests.helpers import REPO_ROOT, fake_vo_screen, moonraker_urlopen, temp_path, touchscreen_may_start
+
+TOUCHSCREEN = touchscreen.QIDI_APP
 
 
 class Host:
-    """systemctl, systemd-run, and sudo on a printer whose touchscreen app runs."""
+    """systemctl, systemd-run, and sudo on a printer whose touchscreen app runs: QIDI's, or under a system root with the
+    VO screen installed (helpers.fake_vo_screen), the app its start checks allow."""
 
-    def __init__(self):
-        self.services = {install_screen.TOUCHSCREEN: "active"}
+    def __init__(self, root=None, running=TOUCHSCREEN):
+        self.root = root
+        self.services = {running: "active"}
         self.commands: list[list[str]] = []
         self.screens: list[object] = []
 
@@ -32,17 +39,28 @@ class Host:
         out = ""
         if command[:2] == ["systemctl", "is-active"]:
             out = self.services.get(command[2], "inactive") + "\n"
+        elif command[:2] == ["systemctl", "show"]:
+            out = f"ActiveState={self.services.get(command[2], 'inactive')}\n"
         elif command[:1] == ["systemctl"] and command[1] in ("start", "stop", "restart"):
-            self.services[command[2]] = "inactive" if command[1] == "stop" else "active"
+            unit = command[2]
+            starts = (unit == TOUCHSCREEN) if self.root is None else touchscreen_may_start(self.root, unit)
+            if command[1] == "stop" or ((self.services.get(unit) != "active" or command[1] == "restart")
+                                        and not starts):
+                self.services[unit] = "inactive"
+            else:
+                self.services[unit] = "active"
         return subprocess.CompletedProcess(command, 0, out, "")
 
     def draw(self, screen, **kwargs):
         self.screens.append(screen)
         return True
 
+    def running(self):
+        return sorted(unit for unit in touchscreen.UNITS if self.services.get(unit) == "active")
+
     def touchscreen_commands(self):
-        return [command[:2] for command in self.commands
-                if command[:1] == ["systemctl"] and install_screen.TOUCHSCREEN in command and command[1] != "is-active"]
+        return [command[:2] for command in self.commands if command[:1] == ["systemctl"]
+                and any(unit in command for unit in touchscreen.UNITS) and command[1] not in ("is-active", "show")]
 
 
 class InstallScreenTests(unittest.TestCase):
@@ -61,12 +79,12 @@ class InstallScreenTests(unittest.TestCase):
     def test_the_install_shows_its_screen_and_starts_the_touchscreen_once_when_it_ends(self):
         with self.hold():
             self.assertTrue(install_screen.touchscreen_held())
-            self.assertEqual(self.host.services[install_screen.TOUCHSCREEN], "inactive")
+            self.assertEqual(self.host.services[TOUCHSCREEN], "inactive")
             self.assertEqual(self.host.screens, [update_screen.INSTALLING])
             # A watcher is armed before the app stops, so a closed session or a killed installer can't strand it.
             watcher = next(command for command in self.host.commands if command[0] == "systemd-run")
             self.assertLess(self.host.commands.index(watcher),
-                            self.host.commands.index(["systemctl", "stop", install_screen.TOUCHSCREEN]))
+                            self.host.commands.index(["systemctl", "stop", TOUCHSCREEN]))
             # systemd writes the description into the transient unit file unescaped, so a daemon-reload during the
             # install only reads the file cleanly when it's one line; without one, systemd-run uses the script.
             descriptions = [arg for arg in watcher if arg.startswith("--description=")]
@@ -76,7 +94,7 @@ class InstallScreenTests(unittest.TestCase):
             # A restart an install step asks for waits for the install's end.
             restarts = system_optimizations._ServiceRestarts(paths=self.paths, root=Path("/"), sudo_password="x",
                                                              run=self.host.run, urlopen=moonraker_urlopen())
-            restarts.request(install_screen.TOUCHSCREEN, required=True)
+            restarts.request(TOUCHSCREEN, required=True)
             restarts.flush()
         self.assertFalse(install_screen.touchscreen_held())
         self.assertEqual(self.host.touchscreen_commands(), [["systemctl", "stop"], ["systemctl", "start"]])
@@ -85,12 +103,12 @@ class InstallScreenTests(unittest.TestCase):
     def test_an_install_that_fails_still_gives_the_touchscreen_back(self):
         with self.assertRaises(RuntimeError), self.hold():
             raise RuntimeError("the install failed")
-        self.assertEqual(self.host.services[install_screen.TOUCHSCREEN], "active")
+        self.assertEqual(self.host.services[TOUCHSCREEN], "active")
 
     def test_a_board_left_needing_recovery_keeps_the_touchscreen_stopped(self):
         with self.hold():
             (self.paths.printer_data_root / safety.MAINBOARD_RECOVERY_MARKER).write_text("{}")
-        self.assertEqual(self.host.services[install_screen.TOUCHSCREEN], "inactive")
+        self.assertEqual(self.host.services[TOUCHSCREEN], "inactive")
         self.assertEqual(self.host.screens[-1], update_screen.INSTALL_STOPPED)
         self.assertFalse((self.paths.printer_data_root / install_screen.MARKER).exists())
 
@@ -107,7 +125,7 @@ class InstallScreenTests(unittest.TestCase):
         self.host = Host()
         with self.hold() as hold:
             install_screen.hand_over(self.paths)
-            self.host.services[install_screen.TOUCHSCREEN] = "active"
+            self.host.services[TOUCHSCREEN] = "active"
             hold.retake()
             self.assertTrue(install_screen.touchscreen_held())
             self.assertEqual(self.host.screens, [update_screen.INSTALLING, update_screen.INSTALLING])
@@ -119,7 +137,7 @@ class InstallScreenTests(unittest.TestCase):
         for launcher_stopped_it in (True, False):
             with self.subTest(launcher_stopped_it=launcher_stopped_it):
                 self.host = Host()
-                self.host.services[install_screen.TOUCHSCREEN] = "inactive"
+                self.host.services[TOUCHSCREEN] = "inactive"
                 if launcher_stopped_it:
                     stopped.write_text("launch.sh\n")
                 with self.hold(stopped_marker=stopped):
@@ -145,26 +163,62 @@ class InstallScreenTests(unittest.TestCase):
                 rows = update_screen.decode_png(image.read_bytes())
                 self.assertEqual((len(rows[0]) // 3, len(rows)), update_screen.IMAGE_SIZE)
 
-    def test_the_watcher_starts_the_touchscreen_after_an_installer_that_did_not(self):
+    def test_the_watcher_starts_the_chosen_touchscreen_app_after_an_installer_that_did_not(self):
+        # systemctl as the printer has it: a start runs the unit's start checks, and only a unit that starts is logged.
+        root = temp_path("install-screen-root")
         bin_dir = temp_path("install-screen-bin")
         log = bin_dir / "systemctl.log"
-        (bin_dir / "systemctl").write_text(f'#!/bin/sh\necho "$@" >> {log}\n')
+        (bin_dir / "systemctl").write_text(
+            f"#!{sys.executable}\nimport sys\nsys.path.insert(0, {str(REPO_ROOT)!r})\n"
+            "from pathlib import Path\nfrom installer.tests.helpers import touchscreen_may_start\n"
+            f"unit = sys.argv[-1]\nif sys.argv[1] == 'start' and touchscreen_may_start(Path({str(root)!r}), unit):\n"
+            f"    open({str(log)!r}, 'a').write('started ' + unit + '\\n')\n")
         (bin_dir / "systemctl").chmod(0o755)
         env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
         marker = self.paths.printer_data_root / install_screen.MARKER
         recovery = self.paths.printer_data_root / safety.BOX_RECOVERY_MARKER
         ended = subprocess.Popen(["true"])
         ended.wait()
-        for recovering, expected in ((False, "start qidi-client.service\n"), (True, None)):
-            with self.subTest(recovering=recovering):
+        cases = (("QIDI's app, no VO screen", None, False, "started qidi-client.service\n"),
+                 ("the VO screen chosen", touchscreen.VALVE_OIL, False, "started vo-screen.service\n"),
+                 ("QIDI's app chosen", touchscreen.QIDI, False, "started qidi-client.service\n"),
+                 ("a board left needing recovery", touchscreen.VALVE_OIL, True, None))
+        for case, choice, recovering, expected in cases:
+            with self.subTest(case):
+                if choice is not None:
+                    fake_vo_screen(root, choice=choice)
                 log.unlink(missing_ok=True)
                 marker.write_text("held\n")
                 if recovering:
                     recovery.write_text("{}")
                 subprocess.run(["/bin/sh", "-c", install_screen.WATCHER_SCRIPT, "sh", str(ended.pid), str(marker),
-                                str(recovery)], env=env, check=True, timeout=10)
+                                str(recovery)], env=env, check=True, timeout=30)
                 self.assertFalse(marker.exists())
                 self.assertEqual(log.read_text() if log.exists() else None, expected)
+
+    def test_the_install_gives_the_touchscreen_to_the_app_chosen_during_it(self):
+        # Whichever app runs is stopped for the install, and the one chosen when it ends starts: a change of settings
+        # moves the touchscreen to the other app, and a new install that installed the VO screen starts it.
+        for running, chosen, after in ((touchscreen.VO_SCREEN, touchscreen.QIDI, [touchscreen.QIDI_APP]),
+                                       (touchscreen.QIDI_APP, touchscreen.VALVE_OIL, [touchscreen.VO_SCREEN]),
+                                       (touchscreen.VO_SCREEN, touchscreen.VALVE_OIL, [touchscreen.VO_SCREEN])):
+            with self.subTest(running=running, chosen=chosen):
+                root = temp_path("install-screen-root")
+                printer_data = fake_vo_screen(root, choice=touchscreen.VALVE_OIL if running == touchscreen.VO_SCREEN
+                                              else touchscreen.QIDI)
+                self.paths.printer_data_root = printer_data
+                self.paths.recovery_sentinel_path = printer_data / ".vo_recovery_required"
+                self.host = Host(root, running=running)
+                with install_screen.held(paths=self.paths, reporter=create_reporter(stream=self.output, prefer_plain=True),
+                                         environ={SYSTEM_ROOT_ENV: str(root)}, run=self.host.run,
+                                         urlopen=moonraker_urlopen("standby"), draw=self.host.draw):
+                    self.assertEqual(self.host.running(), [])
+                    touchscreen.write_choice(printer_data, chosen, "install")
+                    # Fluidd starting the app that isn't chosen meanwhile changes nothing.
+                    self.host.run(["systemctl", "start", touchscreen.QIDI_APP if chosen == touchscreen.VALVE_OIL
+                                   else touchscreen.VO_SCREEN])
+                    self.assertEqual(self.host.running(), [])
+                self.assertEqual(self.host.running(), after)
 
 
 class ProgressScreenTests(unittest.TestCase):

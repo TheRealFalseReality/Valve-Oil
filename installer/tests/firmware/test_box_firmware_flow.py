@@ -17,7 +17,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from installer.runtime import (board_firmware, box_firmware, host_reboot, mainboard_firmware, runner, sudo, update_check,
-                               valve_oil_status)
+                               touchscreen, valve_oil_status)
 from installer.runtime.board_images import BOARD_MANIFESTS as BOARD_MANIFEST_PATHS
 from installer.runtime.auto_update import LOCK_HELD_ENV
 from installer.runtime.board_images import managed_boards, pinned_board_image
@@ -92,7 +92,7 @@ class Printer(harness.Host):
             return subprocess.CompletedProcess(command, code, stdout="", stderr="")
 
         assert command[1].endswith(("/scripts/flash_box_firmware.py", "/scripts/flash_mcu_firmware.py")), command
-        assert all(state == "inactive" for state in self.states.values()), "serial access while services run"
+        assert all(state in ("inactive", "failed") for state in self.states.values()), "serial access while services run"
         name = {usb: box for box, usb in USB.items()}[command[command.index("--usb") + 1]]
         if command[2] == "snapshot":
             destination = Path(command[command.index("--output-dir") + 1])
@@ -154,6 +154,21 @@ class UsbBoardFlowCases:
         self.assertEqual(self.execute(paths, printer, reporter, "restore"), 0)
         self.assertEqual((printer.transfers[-1], self.identity(printer)), ((self.board, False), "stock"))
         self.assertEqual(printer.states, printer.original)
+
+    def test_the_touchscreen_app_on_the_screen_stops_for_the_flash_and_only_it_starts_again(self):
+        # QIDI's app or the VO screen, whichever runs; a VO screen that fell back and failed counts as stopped.
+        for running, stopped in (("vo-screen.service", "qidi-client.service"),
+                                 ("qidi-client.service", "vo-screen.service")):
+            with self.subTest(running=running):
+                paths, printer, reporter = self.one_board("stock")
+                printer.states.update({running: "active", stopped: "failed" if stopped == "vo-screen.service"
+                                       else "inactive"})
+                printer.original = dict(printer.states)
+                during = []
+                printer.on_transfer = lambda kwargs: during.append((printer.states[running], printer.states[stopped]))
+                self.assertEqual(self.execute(paths, printer, reporter, "install"), 0)
+                self.assertEqual(during, [("inactive", printer.original[stopped])])
+                self.assertEqual(printer.states, printer.original)
 
     def test_install_updates_the_earlier_fix_from_qidi_stock_image(self):
         paths, printer, reporter = self.one_board("superseded")
@@ -658,7 +673,7 @@ class Boards(harness.Host):
         assert command[2] == "snapshot", "a board was programmed: " + str(command)
         if self.on_snapshot:
             self.on_snapshot(kwargs)
-        assert all(state == "inactive" for state in self.states.values()), "serial access while services run"
+        assert all(state in ("inactive", "failed") for state in self.states.values()), "serial access while services run"
         tool = Path(command[1]).name
         name = ("thr" if tool == "flash_thr_firmware.py" else "mcu" if tool == "flash_mcu_firmware.py"
                 else {usb: box for box, usb in BOARD_USB.items()}[command[command.index("--usb") + 1]])
@@ -794,7 +809,10 @@ class BoardAdmissionTests(unittest.TestCase):
         printer.original = dict(printer.states)
         self.preflight(paths, printer, reporter)
         self.assertEqual((sorted(printer.snapshots), printer.states), (["mcu", "thr"], printer.original))
+        from scripts import flash_thr_firmware
+
         self.assertEqual(set(box_firmware.SERVICES), set(protocol.SERVICES))
+        self.assertEqual(set(box_firmware.SERVICES), set(flash_thr_firmware.SERVICES))
 
     def test_a_board_the_tool_would_not_read_says_why(self):
         stderr = "warming up\nTHR operation failed: Stop tltg-optimized-auto-update.timer before UART access\n"
@@ -1075,17 +1093,21 @@ class BoardAdmissionTests(unittest.TestCase):
 
         logs = paths.printer_data_root / "logs"
         # Quitting at the summary changes nothing; the run's log says what it found.
-        code, run_install, deliver, output = install("yes\nno\n")
+        code, run_install, deliver, output = install("yes\nyes\nno\n")
         self.assertEqual(code, 0)
         self.assertFalse(run_install.called or deliver.called)
         self.assertIn("Automatic updates: On", output)
+        self.assertIn("Touchscreen: VO screen", output)
+        self.assertFalse(touchscreen.choice_path(paths.printer_data_root).exists())
         log = max(logs.glob("valve-oil-install-*.log"))
         self.assertIn("install.summary.declined", log.read_text(encoding="utf-8"))
         # Confirmed: the run gets the answers and nothing to read input from.
-        code, run_install, deliver, _ = install("no\nyes\n")
+        code, run_install, deliver, _ = install("no\nno\nyes\n")
         self.assertEqual(code, 0)
         self.assertIs(run_install.call_args.kwargs["input_stream"], None)
         self.assertIs(run_install.call_args.kwargs["auto_updates"], False)
+        # Keeping QIDI's app is recorded before the run, so the install's hold gives the touchscreen back to it.
+        self.assertEqual(touchscreen.read_choice(paths.printer_data_root), touchscreen.QIDI)
         self.assertIs(deliver.call_args.kwargs["input_stream"], None)
 
     def update_check(self, paths, printer, reporter, *, enrolled, box_outcome=("flashed", "")):

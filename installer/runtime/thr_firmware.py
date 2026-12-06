@@ -13,7 +13,8 @@ import urllib.request
 from pathlib import Path
 
 from . import messages
-from .board_guard import critical_window, detached
+from .board_guard import SERVICES, critical_window, detached, service_states
+from .touchscreen import RUNNING_STATES
 from .board_images import board_manifest_path, installed_printer, pinned_for_installed_printer, runs_target_firmware
 from . import printer_disruption
 from .errors import InstallerError
@@ -178,15 +179,7 @@ def flash_thr_firmware(
         ensure_runtime_path_has_no_symlink_components(printer_data_root=paths.printer_data_root, target=target)
     if marker.exists():
         raise ThrFirmwareError("Unresolved THR firmware operation: " + str(marker))
-    states = {}
-    for service in () if services_stopped else protocol.SERVICES:
-        result = run(["systemctl", "show", service, "--property=LoadState,ActiveState"], capture_output=True, text=True, timeout=5)
-        values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
-        if service.endswith(".timer") and values.get("LoadState") == "not-found":
-            continue
-        if result.returncode or values.get("LoadState") != "loaded" or values.get("ActiveState") not in {"active", "inactive"}:
-            raise ThrFirmwareError("Cannot establish serial service ownership: " + service)
-        states[service] = values["ActiveState"]
+    states = {} if services_stopped else service_states(run, ThrFirmwareError)
     password = authenticate_sudo(run=run, environ=env, reporter=reporter, input_stream=input_stream)
     if not services_stopped:
         wait_for_thr_printer_ready(paths, urlopen=urlopen, sleep=sleep, clock=clock, reporter=reporter)
@@ -212,7 +205,7 @@ def flash_thr_firmware(
 
     with critical_window(reporter) as reporter:
         try:
-            for service in reversed(protocol.SERVICES):
+            for service in reversed(SERVICES):
                 if service in states:
                     service_action("stop", service)
             before = directory / "before"
@@ -305,7 +298,7 @@ def flash_thr_firmware(
                         reporter.line(messages.KLIPPER_SERVICE_RESTARTING)
                     # Every service is started even when one fails; the record stays until all of them run.
                     failed = []
-                    for service in protocol.SERVICES:
+                    for service in SERVICES:
                         if states.get(service) == "active":
                             try:
                                 service_action("start", service)
@@ -433,9 +426,9 @@ def finish_pending(*, paths, reporter, environ=None, input_stream=None, run=None
         pass  # Klipper can't be ready without a working THR, and with it neither prints nor heats.
     password = authenticate_sudo(run=run, environ=env, reporter=reporter, input_stream=input_stream)
     states = {}
-    for service in protocol.SERVICES:
+    for service in SERVICES:
         result = run(["systemctl", "is-active", service], capture_output=True, text=True, timeout=5)
-        states[service] = "active" if (result.stdout or "").strip() == "active" else "inactive"
+        states[service] = "active" if (result.stdout or "").strip() in RUNNING_STATES else "inactive"
     session = detached(run)
     directory = Path(record["backup_directory"])
     python = paths.printer_data_root.parent / "klippy-env/bin/python"
@@ -444,7 +437,7 @@ def finish_pending(*, paths, reporter, environ=None, input_stream=None, run=None
     with critical_window(reporter) as reporter:
         # The boot unit this bundle writes, should this rescue not finish either.
         install_rescue_unit(paths, run=session, password=password)
-        for service in reversed(protocol.SERVICES):
+        for service in reversed(SERVICES):
             if states[service] == "active":
                 run_sudo(printer_disruption.systemctl(paths, "stop", service), run=session, password=password, timeout=60)
         try:
@@ -454,7 +447,7 @@ def finish_pending(*, paths, reporter, environ=None, input_stream=None, run=None
             raise
         if outcome == FLASHED:
             mark_thr_flashed(paths)
-        for service in protocol.SERVICES:
+        for service in SERVICES:
             if states[service] == "active" or service == "klipper.service":
                 run_sudo(["systemctl", "start", service], run=session, password=password, timeout=60)
         wait_for_thr_printer_ready(paths, urlopen=urlopen, sleep=sleep, clock=clock)
@@ -505,7 +498,7 @@ def rescue_unit_text(paths, bundle: Path) -> str:
             "Description=Valve Oil THR firmware rescue\n"
             "DefaultDependencies=no\n"
             "After=local-fs.target\n"
-            "Before=klipper.service qidi-client.service vo-auto-update.service\n"
+            "Before=klipper.service vo-screen.service qidi-client.service vo-auto-update.service\n"
             f"ConditionPathExists={record}\n\n"
             "[Service]\n"
             "Type=oneshot\n"

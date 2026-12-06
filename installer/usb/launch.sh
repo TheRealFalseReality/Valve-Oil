@@ -45,12 +45,19 @@ BUNDLE_NAME=valve-oil
 # the app over (usb_install.TOUCHSCREEN_STOPPED). Its path is kept in $RUN_DIR/touchscreen for the cleanup.
 TOUCHSCREEN_STOPPED=touchscreen-stopped
 
+# Start the touchscreen app the operator chose. On a printer with Valve Oil, each app's start check lets only the chosen
+# one start, QIDI's or the VO screen (installer/runtime/touchscreen.py START_SHELL); without it QIDI's app starts.
+start_touchscreen() {
+  systemctl start vo-screen.service 2>/dev/null
+  systemctl start "$TOUCHSCREEN"
+}
+
 # Start the app when the launcher stopped it and the installer didn't take it over.
 release_touchscreen() {
   stopped=$(cat "$RUN_DIR/touchscreen" 2>/dev/null)
   [ -n "$stopped" ] && [ -e "$stopped" ] || return 0
   rm -f "$stopped"
-  systemctl start "$TOUCHSCREEN"
+  start_touchscreen
 }
 
 cleanup() {
@@ -68,7 +75,7 @@ fail() {
   log "FAILED: $*"
   rm -f "$(cat "$RUN_DIR/touchscreen" 2>/dev/null)"
   cleanup
-  systemctl start "$TOUCHSCREEN" || log "could not start $TOUCHSCREEN"
+  start_touchscreen || log "could not start the touchscreen app"
   if [ -n "$DRIVE" ] && [ -d "$DRIVE/valve-oil" ]; then
     copy="$DRIVE/valve-oil/logs/valve-oil-usb-handoff-$(date '+%Y%m%d-%H%M%S').log"
     if mkdir -p "$DRIVE/valve-oil/logs" && cp "$LOG" "$copy"; then
