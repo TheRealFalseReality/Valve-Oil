@@ -47,6 +47,9 @@ class TouchscreenServiceTests(unittest.TestCase):
         printer_root = copy_base_runtime(homing_patched=True)
         root = fake_system_root()
         env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
+        boot_id = printer_root / "boot-id"
+        boot_id.write_text("boot-one\n", encoding="utf-8")
+        env["VO_BOOT_ID_PATH"] = str(boot_id)
         env[SYSTEM_ROOT_ENV] = str(root)
         paths = resolve_runtime_paths(bundle_root=REPO_ROOT, environ=env)
         urlopen = moonraker_urlopen(saved_variables_path=paths.config_root / "saved_variables.cfg")
@@ -75,6 +78,9 @@ class TouchscreenServiceTests(unittest.TestCase):
         printer_root = copy_base_runtime(homing_patched=True)
         root = fake_system_root()
         env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
+        boot_id = printer_root / "boot-id"
+        boot_id.write_text("boot-one\n", encoding="utf-8")
+        env["VO_BOOT_ID_PATH"] = str(boot_id)
         env[SYSTEM_ROOT_ENV] = str(root)
         paths = resolve_runtime_paths(bundle_root=REPO_ROOT, environ=env)
         urlopen = moonraker_urlopen(saved_variables_path=paths.config_root / "saved_variables.cfg")
@@ -125,6 +131,9 @@ class TouchscreenServiceTests(unittest.TestCase):
         printer_root = copy_base_runtime(homing_patched=True)
         root = fake_system_root()
         env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
+        boot_id = printer_root / "boot-id"
+        boot_id.write_text("boot-one\n", encoding="utf-8")
+        env["VO_BOOT_ID_PATH"] = str(boot_id)
         env[SYSTEM_ROOT_ENV] = str(root)
         paths = resolve_runtime_paths(bundle_root=REPO_ROOT, environ=env)
         urlopen = moonraker_urlopen(saved_variables_path=paths.config_root / "saved_variables.cfg")

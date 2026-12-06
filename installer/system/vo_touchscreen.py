@@ -900,6 +900,7 @@ BODY_Y = 62
 BOTTOM_Y = 406
 BOTTOM_H = 58
 CANCEL_HOLD_SECONDS = 1.5
+KLIPPY_FAULT_STATES = frozenset({"shutdown", "error"})
 TOUCH_RELEASE_SLOP = 24
 COVERAGE_GAMMA = 0.6
 
@@ -2905,7 +2906,7 @@ class TouchscreenApp:
             return False
         if self.pressed_button is not None or self.hold_start is not None:
             return False
-        if self.state.klippy_state in ("shutdown", "error"):
+        if self.state.klippy_state in KLIPPY_FAULT_STATES:
             return False
         if self._is_starting_print() or self._is_runout_pause():
             return False
@@ -2922,7 +2923,7 @@ class TouchscreenApp:
         return True
 
     def _active_screen(self) -> str:
-        if self.state.klippy_state in ("shutdown", "error"):
+        if self.state.klippy_state in KLIPPY_FAULT_STATES:
             return "klipper_error"
         if self.asleep:
             return "sleep"
@@ -3980,7 +3981,7 @@ class TouchscreenApp:
                             self.subscreen = None
                             self._set_toast(f"Deleted {fname.split('/')[-1]}")
             if self.asleep:
-                if self.state.klippy_state in ("shutdown", "error") or self._is_runout_pause():
+                if self.state.klippy_state in KLIPPY_FAULT_STATES or self._is_runout_pause():
                     self._wake()
                 elif (now - self._sleep_last_step) >= SLEEP_FRAME_SECONDS:
                     self._sleep_last_step = now
