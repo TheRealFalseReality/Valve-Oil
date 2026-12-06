@@ -1,15 +1,16 @@
 """Drawing for the touchscreen front end (touch_ui.py), with no third-party module.
 
-A Canvas is the upright 800x480 screen as RGB bytes. It draws flat and rounded boxes, sprites, QR codes, and text in
-Montserrat. The text comes from glyph masks, and the logo mark and icons from sprites. scripts/render_touchscreen_images.py
-renders both from the font and the artwork at build time into one file that zlib alone decodes:
+A Canvas is the upright 800x480 screen as RGB bytes. It draws flat and rounded boxes, sprites, masks, QR codes, and
+text in Montserrat. The text comes from glyph masks, the logo mark and the installer's icons from sprites, and the VO
+screen's icons and discs from masks, which are colored as they are drawn. scripts/render_touchscreen_images.py renders
+all of them from the font and the artwork at build time into one file that zlib alone decodes:
 
     b"VOTU", format version (<4sB), then zlib-compressed: index length (<I), the index as JSON, the pixel data
 
 The index lists each text style's glyphs (advance, left and top bearing, width, height, offset of the mask), the
-kerning of each weight in font units ({first character: [second characters, [adjustments]]}), and each sprite's size
-and offset. A mask is one byte of coverage per
-pixel and a sprite is RGB, drawn on the background its index names.
+kerning of each weight in font units ({first character: [second characters, [adjustments]]}), each sprite's size
+and offset, and each mask's size and offset. A glyph's or a mask's pixels are one byte of coverage each, and a sprite's
+are RGB, drawn on the background its index names.
 
 Rows are written with slice assignment and text is colored with bytes.translate, so a screen is composed in a few
 tens of milliseconds even on the printer.
@@ -20,7 +21,7 @@ import json
 import re
 import struct
 import zlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
@@ -58,6 +59,13 @@ STYLES = {
     "center": (22, 400, False),
     "log": (13, 400, True),
     "log_time": (13, 500, True),
+    # The VO screen's (installer/system/vo_screen/).
+    "vo_temp": (36, 700, True),
+    "vo_big": (64, 700, True),
+    "vo_value": (26, 700, True),
+    "vo_overline": (13, 700, False),
+    "vo_nav": (12, 600, False),
+    "vo_button": (17, 650, False),
 }
 # Every style carries these characters; any other is drawn as "?".
 CHARSET = "".join(chr(code) for code in range(0x20, 0x7F)) + "…·→°›•×–—‘’“”"
@@ -136,9 +144,19 @@ class Sprite:
 
 
 @dataclass(frozen=True)
+class Mask:
+    """Coverage, one byte per pixel, drawn in any color."""
+
+    width: int
+    height: int
+    coverage: bytes
+
+
+@dataclass(frozen=True)
 class Assets:
     fonts: dict
     sprites: dict
+    masks: dict = field(default_factory=dict)
 
 
 def encode_assets(index: dict, blob: bytes) -> bytes:
@@ -165,7 +183,9 @@ def decode_assets(data: bytes) -> Assets:
         fonts[name] = Font(name, size, glyphs, kerning)
     sprites = {name: Sprite(width, height, bytes(blob[offset:offset + width * height * 3]))
                for name, (width, height, offset) in index["sprites"].items()}
-    return Assets(fonts, sprites)
+    masks = {name: Mask(width, height, bytes(blob[offset:offset + width * height]))
+             for name, (width, height, offset) in index.get("masks", {}).items()}
+    return Assets(fonts, sprites, masks)
 
 
 @lru_cache(maxsize=2)
@@ -207,6 +227,32 @@ def _corner(radius: int, border: int) -> tuple:
             outer.append(hits_outer / samples ** 2)
             inner.append(hits_inner / samples ** 2)
     return tuple(outer), tuple(inner)
+
+
+@lru_cache(maxsize=256)
+def _corner_patch(radius: int, line: int, fill: tuple, edge: tuple, under: tuple) -> tuple:
+    """A rounded box's four corners (top left, top right, bottom left, bottom right), each radius x radius RGB, as
+    round_rect blends them over `under`."""
+    patch = Canvas(radius, radius, under)
+    outer, inner = _corner(radius, line)
+    for j in range(radius):
+        for i in range(radius):
+            if line:
+                patch._blend(i, j, edge, outer[j * radius + i])
+                patch._blend(i, j, fill, inner[j * radius + i])
+            else:
+                patch._blend(i, j, fill, outer[j * radius + i])
+    rows = [bytes(patch.pixels[j * radius * 3:(j + 1) * radius * 3]) for j in range(radius)]
+    top_left = b"".join(rows)
+    top_right = b"".join(_mirrored(row) for row in rows)
+    bottom_left = b"".join(reversed(rows))
+    bottom_right = b"".join(_mirrored(row) for row in reversed(rows))
+    return top_left, top_right, bottom_left, bottom_right
+
+
+def _mirrored(row: bytes) -> bytes:
+    """A row of RGB pixels right to left."""
+    return b"".join(row[at:at + 3] for at in range(len(row) - 3, -1, -3))
 
 
 class Canvas:
@@ -261,6 +307,13 @@ class Canvas:
         return b"".join(bytes(self.pixels[(y + row) * stride + x * 3:(y + row) * stride + (x + w) * 3])
                         for row in range(h))
 
+    def pixel(self, x: int, y: int) -> tuple | None:
+        """The color at (x, y), or None off the canvas."""
+        if not (0 <= x < self.width and 0 <= y < self.height):
+            return None
+        at = (y * self.width + x) * 3
+        return tuple(self.pixels[at:at + 3])
+
     def _blend(self, x: int, y: int, color, coverage: float) -> None:
         if coverage <= 0 or not (0 <= x < self.width and 0 <= y < self.height):
             return
@@ -282,6 +335,7 @@ class Canvas:
             return
         radius = max(0, min(radius, width // 2, height // 2))
         line = 1 if border is not None else 0
+        under = self.pixel(x0, y0)
         edge = border if border is not None else fill
         if gradient is not None:
             left, right = gradient
@@ -308,6 +362,13 @@ class Canvas:
                     data[(left - x0) * 3:(right - x0) * 3]
         if not radius:
             return
+        if colors is None and under is not None:
+            # The corners are drawn from patches made once for these colors, over the color under the box's corner.
+            patch = _corner_patch(radius, line, tuple(fill), tuple(edge), tuple(under))
+            for corner, (cx, cy) in enumerate(((x0, y0), (x1 - radius, y0), (x0, y1 - radius),
+                                               (x1 - radius, y1 - radius))):
+                self.blit(cx, cy, radius, radius, patch[corner])
+            return
         outer, inner = _corner(radius, line)
         for j in range(radius):
             for i in range(radius):
@@ -323,6 +384,15 @@ class Canvas:
     def sprite(self, name: str, x: float, y: float) -> None:
         sprite = self.assets.sprites[name]
         self.blit(round(x), round(y), sprite.width, sprite.height, sprite.rgb)
+
+    def mask(self, name: str, x: float, y: float, color, bg) -> None:
+        """The mask `name` in `color`, with its top-left corner at (x, y), on a background of `bg`."""
+        mask = self.assets.masks[name]
+        red, green, blue = _color_tables(tuple(color), tuple(bg))
+        rgb = bytearray(mask.width * mask.height * 3)
+        rgb[0::3], rgb[1::3], rgb[2::3] = (mask.coverage.translate(red), mask.coverage.translate(green),
+                                           mask.coverage.translate(blue))
+        self.blit(round(x), round(y), mask.width, mask.height, rgb)
 
     def qr(self, x: int, y: int, modules: list, scale: int, dark=BG, light=INK) -> None:
         dark_px, light_px = bytes(dark) * scale, bytes(light) * scale
