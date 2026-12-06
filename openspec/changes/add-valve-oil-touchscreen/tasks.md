@@ -6,7 +6,7 @@
 
 ## 1. Remove the prototype
 
-- [ ] 1.1 Delete `installer/system/vo_touchscreen.py`, `installer/system/touchscreen/vo-touchscreen.service`, and `scripts/deploy_touchscreen.sh`, and revert the "earlier package version" ledger fixture change in `installer/tests/host/test_system_optimization_flow.py`; verify `git grep -n vo-touchscreen` finds nothing outside this change and `python3 scripts/check_changed.py` passes.
+- [x] 1.1 Delete `installer/system/vo_touchscreen.py`, `installer/system/touchscreen/vo-touchscreen.service`, and `scripts/deploy_touchscreen.sh`, and revert the "earlier package version" ledger fixture change in `installer/tests/host/test_system_optimization_flow.py`; verify `git grep -n vo-touchscreen` finds nothing outside this change and `python3 scripts/check_changed.py` passes.
 
 ## 2. Measure the drawing
 
