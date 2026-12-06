@@ -13,6 +13,7 @@ import { getRenamedItem } from '../lib/storage'
 import { errorText, saveBlob, saveLocal } from '../lib/browser'
 import { client, printer, type PrinterState } from './printer'
 import {
+  parseVoCheckNowAnswer,
   parseVoKlipperAnswer,
   parseVoStatus,
   parseVoStatusJob,
@@ -56,6 +57,11 @@ export type ValveOilState = {
   updateNowError: string
   /** Why the printer refused Update now, when it said. */
   updateNowBlockedBy: VoStatusBlocker[]
+  /** Check now was asked for and hasn't been answered yet. */
+  checkNowPending: boolean
+  checkNowError: string
+  /** Why the printer refused Check now, when it said. */
+  checkNowBlockedBy: VoStatusBlocker[]
   dismissed: string[]
   supportPending: boolean
   supportError: string
@@ -125,6 +131,9 @@ export const valveOil = createStore<ValveOilState>({
   updateNowPending: false,
   updateNowError: '',
   updateNowBlockedBy: [],
+  checkNowPending: false,
+  checkNowError: '',
+  checkNowBlockedBy: [],
   dismissed: loadDismissed(),
   supportPending: false,
   supportBundleName: '',
@@ -325,6 +334,35 @@ export async function updateNow() {
     patch({ updateNowPending: false })
   }
   poll()
+}
+
+/**
+ * Runs the update check now. The printer only checks and shows what's waiting, whether or not automatic updates are on;
+ * the status says while it runs and holds what it found once it has.
+ */
+export async function checkNow() {
+  if (checkNowDisabled(valveOil.get())) return
+  patch({ checkNowPending: true, checkNowError: '', checkNowBlockedBy: [] })
+  try {
+    const checkNow = parseVoCheckNowAnswer(await request('/check-now', 'POST'))
+    const status = valveOil.get().status
+    if (checkNow && status) patch({ status: { ...status, check: { ...status.check, running: checkNow.last?.state === 'running' }, check_now: checkNow } })
+  } catch (e) {
+    patch({
+      checkNowError: errorText(e),
+      checkNowBlockedBy: e instanceof VoStatusRequestError && e.status === 409 ? e.blockedBy : [],
+    })
+  } finally {
+    patch({ checkNowPending: false })
+  }
+  poll()
+}
+
+export const clearCheckNowError = () => patch({ checkNowError: '', checkNowBlockedBy: [] })
+
+export const checkNowDisabled = (s: ValveOilState) => {
+  const view = s.status ? voStatusView(s.status) : null
+  return view?.checkNow == null || !view.checkNow.allowed || view.updating || s.checkNowPending || reconnecting(s)
 }
 
 export function dismissUpdate(id: string) {

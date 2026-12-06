@@ -1,7 +1,8 @@
 // Ported from the Valve Oil Fluidd fork, src/util/__tests__/vo-status.spec.ts at qidi@6405679. Unchanged but for the vitest imports
-// (the fork's tests use globals), and the klipper block's tests at the end, which the fork doesn't have yet.
+// (the fork's tests use globals), and the klipper block's and Check now's tests at the end, which the fork doesn't have.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
+  parseVoCheckNowAnswer,
   parseVoKlipperAnswer,
   parseVoStatus,
   parseVoStatusJob,
@@ -152,7 +153,8 @@ describe('parseVoStatus', () => {
       release: { installed: null, channel: null, commit: null },
       printer: { id: null, name: null, firmware: null, target_firmware: null },
       auto_update: { enabled: null, experimental: null, installed_build: null, available_build: null, source_checked: null, scheduled: null, window: null },
-      check: { at: null, result: null, message: '', next_at: null },
+      check: { at: null, result: null, message: '', next_at: null, running: false },
+      check_now: null,
       pending: [],
       boards: [],
       run: null,
@@ -877,5 +879,48 @@ describe('klipper', () => {
   it("reads a switch's answer", () => {
     expect(parseVoKlipperAnswer({ klipper: { ...klipper, selected: 'valve_oil', running: null } })).toMatchObject({ selected: 'valve_oil', running: null })
     expect(parseVoKlipperAnswer({ job: {} })).toBeNull()
+  })
+})
+
+describe('check now', () => {
+  const checkNow = { allowed: true, blocked_by: [], last: null }
+  const running = { code: 'check_running', message: 'an update check is running' }
+
+  it('is missing from a service without it', () => {
+    expect(voStatusView(parseVoStatus(base)!, now).checkNow).toBeNull()
+  })
+
+  it('says while a check runs, from the timer or Check now, and polls faster meanwhile', () => {
+    const timer = parseVoStatus({ ...base, check: { ...base.check, running: true }, check_now: { allowed: false, blocked_by: [running], last: null } })!
+    expect(voStatusView(timer, now).checkNow).toEqual({ checking: true, allowed: false, blockedBy: [], failed: null })
+    expect(voStatusPollInterval(timer)).toBe(2000)
+    // An older service's check block without running: the check Check now started says it runs.
+    const started = parseVoStatus({ ...base, check_now: { ...checkNow, allowed: false, last: { state: 'running', started_at: '2026-11-11T08:29:00Z' } } })!
+    expect(started.check.running).toBe(true)
+  })
+
+  it("passes on every other reason it can't start", () => {
+    const busy = parseVoStatus({ ...base, check_now: { allowed: false, blocked_by: [{ code: 'run_in_progress', message: 'another update is still running' }], last: null } })!
+    expect(voStatusView(busy, now).checkNow).toMatchObject({ checking: false, allowed: false, blockedBy: [{ code: 'run_in_progress' }] })
+  })
+
+  it("says why the last check didn't finish, until a check since says what's waiting", () => {
+    const last = { state: 'failed', started_at: '2026-11-11T08:10:00Z', finished_at: '2026-11-11T08:10:04Z', error: 'Update check skipped because another installer run is in progress.' }
+    const failed = parseVoStatus({ ...base, check_now: { ...checkNow, last } })!
+    expect(voStatusView(failed, now).checkNow?.failed).toBe(last.error)
+    const since = parseVoStatus({ ...base, check: { ...base.check, at: '2026-11-11T08:20:00Z' }, check_now: { ...checkNow, last } })!
+    expect(voStatusView(since, now).checkNow?.failed).toBeNull()
+    const done = parseVoStatus({ ...base, check_now: { ...checkNow, last: { ...last, state: 'done', error: null } } })!
+    expect(voStatusView(done, now).checkNow?.failed).toBeNull()
+  })
+
+  it("reads a Check now answer, and leaves out a state it doesn't know", () => {
+    expect(parseVoCheckNowAnswer({ check_now: { allowed: false, blocked_by: [running], last: { state: 'running', started_at: '2026-11-11T08:29:00Z' } } })).toEqual({
+      allowed: false,
+      blocked_by: [running],
+      last: { state: 'running', started_at: '2026-11-11T08:29:00Z', finished_at: null, error: null }
+    })
+    expect(parseVoCheckNowAnswer({ check_now: { allowed: true, blocked_by: [], last: { state: 'queued' } } })?.last).toBeNull()
+    expect(parseVoCheckNowAnswer({ job: {} })).toBeNull()
   })
 })

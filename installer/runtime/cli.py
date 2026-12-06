@@ -225,8 +225,8 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                 reporter.debug(event="cli.complete", mode=args.mode, return_code=rc, action="firmware-update")
                 return rc
 
-        # A check on a printer that isn't enrolled uses no sudo at all.
-        checking_only = args.mode == "auto-update-check" and not auto_update_enrolled(paths)
+        # A check on a printer that isn't enrolled, or one asked for with --check-only, uses no sudo at all.
+        checking_only = args.mode == "auto-update-check" and (args.check_only or not auto_update_enrolled(paths))
         if not args.dry_run and not (args.mode in FIRMWARE_MODES and args.box_action == "status") and not checking_only:
             repair_installer_ownership(paths, reporter=reporter, environ=env, input_stream=input_stream)
 
@@ -341,12 +341,16 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                 if channel != selected_update_channel(paths):
                     reporter.line("The update source changed during the check; try again.")
                     return 0
-                enrolled = not checking_only and auto_update_enrolled(paths)
-                if not enrolled:
+                enrolled = auto_update_enrolled(paths)
+                if checking_only or not enrolled:
                     # Only check and publish: no recovery, reconciliation, install, board flash, service change, or
-                    # reboot on a printer whose operator hasn't turned automatic updates on.
-                    result = run_auto_update_check(paths=paths, reporter=reporter, environ=env, enrolled=False,
-                                                   latest=latest)
+                    # reboot on a printer whose operator hasn't turned automatic updates on, or when the operator
+                    # asked for a check (Valve Oil UI's Check now). An enrolled printer's check publishes why the
+                    # waiting work hasn't run, as its automatic run would.
+                    enrolled = enrolled and checking_only
+                    result = run_auto_update_check(
+                        paths=paths, reporter=reporter, environ=env, enrolled=enrolled, act=False,
+                        recovery_required=enrolled and paths.recovery_sentinel_path.exists(), latest=latest)
                     reporter.debug(event="cli.complete", mode=args.mode, return_code=0, action=result.action)
                     return 0
                 try:
@@ -939,6 +943,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--clear-recovery-sentinel", action="store_true", help="Compatibility alias for the clear-recovery-sentinel mode.")
     auto_update_actions = parser.add_mutually_exclusive_group()
     auto_update_actions.add_argument("--run", dest="auto_update_action", action="store_const", const="run", help="Run the update check now (auto-update mode only).")
+    parser.add_argument("--check-only", action="store_true", help="With auto-update --run: only check and show what is waiting, installing nothing even when automatic updates are on.")
     # The check is scheduled by every install; these only turn automatic updates on or off. The -systemd names are
     # what earlier releases documented.
     for flags, action, text in ((("--enable", "--enable-systemd"), "enable", "Turn automatic updates on"),
@@ -972,6 +977,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         args.auto_update_action = args.auto_update_action or "status"
     else:
         args.window = _UNCHANGED
+    if args.check_only and (args.mode != "auto-update" or args.auto_update_action != "run"):
+        parser.error("--check-only goes with auto-update --run.")
     if args.mode == "auto-update":
         if args.auto_update_action == "run":
             args.mode = "auto-update-check"
