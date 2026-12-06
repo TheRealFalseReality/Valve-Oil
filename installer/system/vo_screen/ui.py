@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Callable, List, Optional, Sequence, Tuple
 
 from installer.runtime.touch_canvas import (AMBER, AMBER_2, BG, BUTTON_LINE, CRIMSON, INK, INK_3, LINE,
-                                            PINK, PRIMARY_INK, SURFACE, SURFACE_2, Canvas, Font, mix)
+                                            PINK, PRIMARY_INK, SURFACE, SURFACE_2, Font, mix)
 
 WIDTH, HEIGHT = 800, 480
 RAIL = 80  # the navigation rail's width
@@ -35,7 +35,9 @@ def rect(x: float, y: float, w: float, h: float) -> Rect:
 
 
 class Painter:
-    def __init__(self, canvas: Canvas):
+    """Draws on `canvas`: a drawing.Recorder, or anything with the same methods as touch_canvas.Canvas."""
+
+    def __init__(self, canvas):
         self.c = canvas
         self.targets: List[Target] = []
 

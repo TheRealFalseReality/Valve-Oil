@@ -1,8 +1,8 @@
 """The VO screen's loop: which screen shows, the frame around it, touches, redraws, and sleep.
 
-Each redraw composes the whole frame from one snapshot of the printer's state, then writes only the rectangles that
-differ from the frame on the panel (touch_ui.changed_rectangles), with no lock held. Redraws that the printer's status
-asks for come at most twice a second; a tap redraws at once.
+Each redraw records the whole frame from one snapshot of the printer's state as drawing steps, with no lock held, then
+draws and writes to the panel only where its steps differ from the frame on the panel (drawing.py). Redraws that the
+printer's status asks for come at most twice a second; a tap redraws at once.
 
 Between prints, without a touch for the minutes the operator chose, the screen sleeps: the backlight dims and a still
 clock is drawn, moved each minute so it doesn't mark the panel, and nothing else is drawn until then. A touch wakes it
@@ -21,7 +21,7 @@ from installer.runtime import touch_ui
 from installer.runtime.touch_canvas import AMBER, BG, CRIMSON, INK, INK_2, INK_3, LINE, Canvas, load_assets, mix, wrap
 
 from . import box as qidi_box
-from . import display_settings
+from . import display_settings, drawing
 from .controls import Controls, Refused
 from .display_settings import SLEEP_BRIGHTNESS, Backlight, DisplaySettings
 from .fmt import clock
@@ -82,8 +82,27 @@ class Toast:
 
 @dataclass
 class Frame:
-    canvas: Canvas
+    """A frame's drawing steps and taps; once painted, its pixels and the boxes that changed from the frame before."""
+
+    steps: List[drawing.Step]
     targets: List[Target] = field(default_factory=list)
+    canvas: Optional[Canvas] = None
+    changed: List[drawing.Box] = field(default_factory=list)
+
+    def paint(self, previous: Optional["Frame"]) -> None:
+        """Draw this frame over the previous one's pixels, which it takes, only where the steps differ."""
+        if previous is None or previous.canvas is None:
+            self.canvas = drawing.full_frame(self.steps, load_assets(), WIDTH, HEIGHT)
+            self.changed = [(0, 0, WIDTH, HEIGHT)]
+            return
+        self.canvas, previous.canvas = previous.canvas, None
+        self.changed = drawing.redraw(self.canvas, previous.steps, self.steps)
+
+    def image(self) -> Canvas:
+        """The whole frame drawn, as for a preview or a test."""
+        if self.canvas is None:
+            self.paint(None)
+        return self.canvas
 
 
 class UnsupportedPanel(OSError):
@@ -238,11 +257,11 @@ class App:
         return self._lists[2]
 
     def compose(self, state: State) -> Frame:
-        canvas = Canvas(WIDTH, HEIGHT, BG, load_assets())
-        p = Painter(canvas)
+        recorder = drawing.Recorder(load_assets(), WIDTH, HEIGHT)
+        p = Painter(recorder)
         if self.asleep:
             _sleeping(p, self.now())
-            return Frame(canvas, [])
+            return Frame(recorder.steps)
         ctx = self.context(state)
         screen = self.screen
         if not state.ready and screen.needs_klipper:
@@ -251,7 +270,7 @@ class App:
         _top_bar(p, self, screen, ctx)
         screen.draw(p, ctx)
         self._draw_toast(p)
-        return Frame(canvas, p.targets)
+        return Frame(recorder.steps, p.targets)
 
     def _draw_toast(self, p: Painter) -> None:
         now = self.monotonic()
@@ -396,12 +415,10 @@ class Display:
             raise OSError("no touchscreen input device found")
         return cls(panel, touch_ui.Touch(path, panel.geometry))
 
-    def show(self, frame: Frame, previous: Optional[Frame]) -> None:
-        if previous is None:
-            self.panel.write(frame.canvas, 0, 0, WIDTH, HEIGHT)
-            return
-        for rectangle in touch_ui.changed_rectangles(previous.canvas.pixels, frame.canvas.pixels):
-            self.panel.write(frame.canvas, *rectangle)
+    def show(self, frame: Frame) -> None:
+        """Write what the painted frame changed."""
+        for left, top, right, bottom in frame.changed:
+            self.panel.write(frame.canvas, left, top, right - left, bottom - top)
 
     def close(self) -> None:
         self.touch.close()
@@ -420,7 +437,8 @@ def run(app: App, display: Display, wake_fd: int) -> None:
         due = last_draw + STATUS_REDRAW
         if dirty and now >= due:
             frame = app.compose(state)
-            display.show(frame, app.frame)
+            frame.paint(app.frame)
+            display.show(frame)
             app.frame, dirty, last_draw, minute = frame, False, now, int(app.now() // 60)
             app.apply_display()
         ready, _, _ = select.select([display.touch.fd, wake_fd], [], [], _timeout(app, now, due if dirty else None))

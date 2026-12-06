@@ -302,7 +302,7 @@ def main(argv=None) -> int:
         if wanted and name not in wanted:
             continue
         app = make()
-        canvas = app.compose(app.session.state()).canvas
+        canvas = app.compose(app.session.state()).image()
         (args.output / f"{name}.png").write_bytes(encode_png(800, 480, bytes(canvas.pixels)))
         (args.output / f"{name}-portrait.png").write_bytes(encode_png(480, 800, touch_ui.portrait_rgb(canvas)))
         print(args.output / f"{name}.png")
