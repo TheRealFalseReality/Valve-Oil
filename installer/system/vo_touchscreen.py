@@ -1690,7 +1690,13 @@ class TouchscreenApp:
                 self._on_calib_gcode_line(str(data or ""))
                 return
             if kind == "gcode_done":
+                got_id = data.get("req_id") if isinstance(data, dict) else data
                 self._on_calib_gcode_done(True, data if isinstance(data, dict) else {})
+                if self._pending_start_req_id is not None and got_id == self._pending_start_req_id:
+                    fname = self._pending_start_filename
+                    self._pending_start_req_id = None
+                    if fname:
+                        self._pending_print_req_id = self.client.call("printer.print.start", {"filename": fname})
                 return
             if kind == "rpc_error" and isinstance(data, dict) and data.get("method") == "printer.gcode.script":
                 if self.calib_modal and self.calib_modal.get("state") == "running":
@@ -1718,12 +1724,6 @@ class TouchscreenApp:
                 st.has_timelapse = True
                 if "enabled" in data:
                     st.timelapse_enabled = bool(data["enabled"])
-            elif kind == "gcode_done":
-                if self._pending_start_req_id is not None and data == self._pending_start_req_id:
-                    fname = self._pending_start_filename
-                    self._pending_start_req_id = None
-                    if fname:
-                        self._pending_print_req_id = self.client.call("printer.print.start", {"filename": fname})
             elif kind == "print_started":
                 if self._pending_print_req_id is not None and data == self._pending_print_req_id:
                     self._pending_print_req_id = None
@@ -3082,6 +3082,8 @@ class TouchscreenApp:
             ("dir", d["full_path"], d["name"], d["files"], len(d["subdirs"]), d["modified"])
             for d in sorted(dirs.values(), key=lambda x: x["name"].lower())
         ]
+        if not self.files_folder:
+            return dir_items
         direct_files.sort(key=lambda e: e.modified, reverse=True)
         file_items = [("file", e) for e in direct_files]
         return dir_items + file_items
@@ -3315,6 +3317,40 @@ class TouchscreenApp:
             return
         if btn_id == "rfid_write:confirm":
             self._execute_rfid_write()
+            return
+        if btn_id == "home:fans":
+            self.tab = "control"
+            self.control_tab = "fans"
+            self.subscreen = None
+            return
+        if btn_id == "fans:all_off":
+            self._gcode(
+                "M106 S0\n"
+                "SET_FAN_SPEED FAN=auxiliary_cooling_fan SPEED=0\n"
+                "SET_FAN_SPEED FAN=cooling_filter_fan SPEED=0"
+            )
+            self._set_toast("All fans turned off")
+            return
+        if btn_id.startswith("tune_off:"):
+            key = btn_id.split(":", 1)[1]
+            if key == "nozzle":
+                self._gcode("SET_HEATER_TEMPERATURE HEATER=extruder TARGET=0")
+                self._set_toast("Nozzle heater off")
+            elif key == "bed":
+                self._gcode("SET_HEATER_TEMPERATURE HEATER=heater_bed TARGET=0")
+                self._set_toast("Bed heater off")
+            elif key == "chamber":
+                self._gcode(f"SET_HEATER_TEMPERATURE HEATER={self._chamber_heater_name()} TARGET=0")
+                self._set_toast("Chamber heater off")
+            elif key == "part":
+                self._gcode("M106 S0")
+                self._set_toast("Part cooling fan off")
+            elif key == "aux":
+                self._gcode("SET_FAN_SPEED FAN=auxiliary_cooling_fan SPEED=0")
+                self._set_toast("Auxiliary fan off")
+            elif key == "exhaust":
+                self._gcode("SET_FAN_SPEED FAN=cooling_filter_fan SPEED=0")
+                self._set_toast("Exhaust fan off")
             return
 
         if btn_id == "mesh_setup:close":
@@ -4236,61 +4272,80 @@ class TouchscreenApp:
             cx = MAIN_X + i * (card_w + 12)
             cy = BODY_Y
             hot = tgt > 0
-            c.round_rect(cx, cy, card_w, 114, 14, SURFACE, AMBER_BORDER if hot else LINE)
-            draw_icon(c, icon, cx + 23, cy + 23, 18, AMBER if hot else INK_2)
-            c.text(cx + 38, _baseline(cy + 12, 22, lab_f), name, lab_f, INK_2, SURFACE)
+            c.round_rect(cx, cy, card_w, 108, 14, SURFACE, AMBER_BORDER if hot else LINE)
+            draw_icon(c, icon, cx + 23, cy + 21, 18, AMBER if hot else INK_2)
+            c.text(cx + 38, _baseline(cy + 10, 22, lab_f), name, lab_f, INK_2, SURFACE)
             val_str = str(round(cur))
-            vw, _ = draw_scaled_text(c, round(cx + 14), cy + 40, val_str, "title", 38.0, INK, SURFACE)
-            c.text(cx + 18 + vw, _baseline(cy + 56, 22, deg_f), "°C", deg_f, INK_3, SURFACE)
+            vw, _ = draw_scaled_text(c, round(cx + 14), cy + 36, val_str, "title", 38.0, INK, SURFACE)
+            c.text(cx + 18 + vw, _baseline(cy + 52, 22, deg_f), "°C", deg_f, INK_3, SURFACE)
             tgt_str = f"Target {round(tgt)} °C" if hot else "Off"
-            c.text(cx + 14, _baseline(cy + 85, 20, lab_f), tgt_str, lab_f, AMBER if hot else INK_3, SURFACE)
-            self._btn("home:temps", cx, cy, card_w, 114)
+            c.text(cx + 14, _baseline(cy + 81, 20, lab_f), tgt_str, lab_f, AMBER if hot else INK_3, SURFACE)
+            self._btn("home:temps", cx, cy, card_w, 108)
 
-        row2_y = BODY_Y + 126
+        # Row 1b: Live idle fan speeds strip (aligned with temp cards; tap opens Control -> Fans)
+        fan_y = BODY_Y + 116
+        fan_h = 36
+        fans = (
+            ("Part fan", st.part_fan),
+            ("Aux fan", st.aux_fan),
+            ("Exhaust", st.exhaust_fan),
+        )
+        for i, (flbl, fpct) in enumerate(fans):
+            fx = MAIN_X + i * (card_w + 12)
+            fon = fpct > 0
+            c.round_rect(fx, fan_y, card_w, fan_h, 11, SURFACE, AMBER_BORDER if fon else LINE)
+            draw_icon(c, "fan", fx + 20, fan_y + fan_h / 2.0, 16, AMBER if fon else INK_3)
+            c.text(fx + 35, _baseline(fan_y, fan_h, lab_f), flbl, lab_f, INK_2, SURFACE)
+            vs = f"{fpct}%" if fon else "Off"
+            vw = deg_f.measure(vs)
+            c.text(fx + card_w - 14 - vw, _baseline(fan_y, fan_h, deg_f), vs, deg_f, AMBER if fon else INK_3, SURFACE)
+            self._btn("home:fans", fx, fan_y, card_w, fan_h)
+
+        row2_y = BODY_Y + 162
         loaded_w = 296
         last_w = MAIN_W - loaded_w - 12
         active_slot = next((s for s in st.slots if s.index == st.loaded_slot), None)
 
-        c.round_rect(MAIN_X, row2_y, loaded_w, 104, 14, SURFACE, LINE)
+        c.round_rect(MAIN_X, row2_y, loaded_w, 100, 14, SURFACE, LINE)
         sp_col = _parse_hex_color(active_slot.color_hex) if active_slot and active_slot.color_hex else None
-        draw_spool(c, MAIN_X + 46, row2_y + 52, 30, sp_col, SURFACE)
+        draw_spool(c, MAIN_X + 46, row2_y + 50, 30, sp_col, SURFACE)
         dim_f = c.font("button_note")
         mat_f = c.font("body_bold")
         sub_f = c.font("small")
-        c.text(MAIN_X + 88, _baseline(row2_y + 15, 18, dim_f), "LOADED", dim_f, INK_3, SURFACE)
+        c.text(MAIN_X + 88, _baseline(row2_y + 13, 18, dim_f), "LOADED", dim_f, INK_3, SURFACE)
         if active_slot is not None:
             mat = active_slot.material or "Filament"
-            mw = c.text(MAIN_X + 88, _baseline(row2_y + 38, 26, mat_f), mat, mat_f, INK, SURFACE)
+            mw = c.text(MAIN_X + 88, _baseline(row2_y + 36, 26, mat_f), mat, mat_f, INK, SURFACE)
             if active_slot.brand:
-                c.text(MAIN_X + 94 + mw, _baseline(row2_y + 38, 26, c.font("body")), active_slot.brand,
+                c.text(MAIN_X + 94 + mw, _baseline(row2_y + 36, 26, c.font("body")), active_slot.brand,
                        c.font("body"), INK_2, SURFACE, clip=MAIN_X + loaded_w - 12)
             loc = f"Box {active_slot.box} · Slot {active_slot.slot}" if active_slot.box else "External spool"
-            c.text(MAIN_X + 88, _baseline(row2_y + 68, 22, sub_f), loc, sub_f, INK_2, SURFACE)
+            c.text(MAIN_X + 88, _baseline(row2_y + 66, 22, sub_f), loc, sub_f, INK_2, SURFACE)
         else:
-            c.text(MAIN_X + 88, _baseline(row2_y + 38, 26, mat_f), "No filament", mat_f, INK_2, SURFACE)
-            c.text(MAIN_X + 88, _baseline(row2_y + 68, 22, sub_f), "Tap to open Box", sub_f, INK_3, SURFACE)
-        self._btn("home:box", MAIN_X, row2_y, loaded_w, 104)
+            c.text(MAIN_X + 88, _baseline(row2_y + 36, 26, mat_f), "No filament", mat_f, INK_2, SURFACE)
+            c.text(MAIN_X + 88, _baseline(row2_y + 66, 22, sub_f), "Tap to open Box", sub_f, INK_3, SURFACE)
+        self._btn("home:box", MAIN_X, row2_y, loaded_w, 100)
 
         last_x = MAIN_X + loaded_w + 12
-        c.round_rect(last_x, row2_y, last_w, 104, 14, SURFACE, LINE)
+        c.round_rect(last_x, row2_y, last_w, 100, 14, SURFACE, LINE)
         last_entry = next((f for f in st.files if f.path == st.last_print_name), None)
         last_colors = self._used_colors_and_materials(last_entry)[0] if last_entry else []
         accent = last_colors[0] if last_colors else "#2F7FD8"
-        self._draw_thumb(c, last_x + 12, row2_y + 19, 66, st.last_print_name, accent, SURFACE)
+        self._draw_thumb(c, last_x + 12, row2_y + 17, 66, st.last_print_name, accent, SURFACE)
         tx = last_x + 90
-        c.text(tx, _baseline(row2_y + 15, 18, dim_f), "LAST PRINT", dim_f, INK_3, SURFACE)
-        c.text(tx, _baseline(row2_y + 38, 26, c.font("body_semibold")), st.last_print_name or "No recent print",
+        c.text(tx, _baseline(row2_y + 13, 18, dim_f), "LAST PRINT", dim_f, INK_3, SURFACE)
+        c.text(tx, _baseline(row2_y + 36, 26, c.font("body_semibold")), st.last_print_name or "No recent print",
                c.font("body_semibold"), INK, SURFACE, clip=last_x + last_w - 74)
-        c.text(tx, _baseline(row2_y + 68, 22, sub_f), st.last_print_meta or "Choose a file in Files",
+        c.text(tx, _baseline(row2_y + 66, 22, sub_f), st.last_print_meta or "Choose a file in Files",
                sub_f, INK_2, SURFACE, clip=last_x + last_w - 74)
         rx = last_x + last_w - 64
-        c.round_rect(rx, row2_y + 25, 52, 52, 13, AMBER_TINT, AMBER)
-        draw_icon(c, "refresh", rx + 26, row2_y + 51, 22, AMBER)
+        c.round_rect(rx, row2_y + 24, 52, 52, 13, AMBER_TINT, AMBER)
+        draw_icon(c, "refresh", rx + 26, row2_y + 50, 22, AMBER)
         if st.last_print_name:
-            self._btn("home:reprint", last_x, row2_y, last_w, 104)
+            self._btn("home:reprint", last_x, row2_y, last_w, 100)
 
         # Row 3: Box summary strip (dashed circle when empty)
-        row3_y = row2_y + 116
+        row3_y = row2_y + 110
         c.round_rect(MAIN_X, row3_y, MAIN_W, 54, 14, SURFACE, LINE)
         if st.box_count > 0:
             bx = MAIN_X + 14
@@ -5026,6 +5081,8 @@ class TouchscreenApp:
                 msg = "No USB files found."
             elif in_subdir:
                 msg = "This folder has no G-code files."
+            elif self.files_source == "folders":
+                msg = "No folders found."
             else:
                 msg = "No G-code files found."
             c.text(MAIN_X + 20, _baseline(list_y + 20, 30, c.font("body")), msg, c.font("body"), INK_2, SURFACE)
@@ -5883,7 +5940,16 @@ class TouchscreenApp:
             c.text(MAIN_X + 52, _baseline(ry, row_h, nf), name, nf, INK, SURFACE)
             c.text(MAIN_X + 166, _baseline(ry, row_h, tf), f"{round(cur)}°", tf, INK, SURFACE)
             status = "ready" if hot and abs(cur - tgt) <= 2.5 else ("heating" if hot else "off")
-            c.text(MAIN_X + 260, _baseline(ry, row_h, mf), status, mf, AMBER if status == "heating" else INK_2, SURFACE)
+            c.text(MAIN_X + 246, _baseline(ry, row_h, mf), status, mf, AMBER if status == "heating" else INK_2, SURFACE)
+
+            ox = MAIN_R - 274
+            oy = ry + 18
+            obg = SURFACE_2 if hot else BG
+            obdr = BLUE_BORDER if hot else LINE
+            ofg = BLUE if hot else INK_3
+            c.round_rect(ox, oy, 54, 48, 12, obg, obdr)
+            c.text(ox + 27 - sf.measure("Off") / 2, _baseline(oy, 48, sf), "Off", sf, ofg, obg)
+            self._btn(f"tune_off:{key}", ox - 2, oy - 2, 58, 52)
 
             by = ry + 16
             mx = MAIN_R - 208
@@ -5929,6 +5995,15 @@ class TouchscreenApp:
                 c.fill(MAIN_X + 16, ry, MAIN_W - 32, 1, LINE)
             draw_icon(c, "fan", MAIN_X + 30, ry + row_h / 2, 22, AMBER if val > 0 else INK_3)
             c.text(MAIN_X + 52, _baseline(ry, row_h, nf), name, nf, INK, SURFACE)
+            sf = c.font("chip")
+            ox = MAIN_R - 274
+            oy = ry + 18
+            obg = SURFACE_2 if val > 0 else BG
+            obdr = BLUE_BORDER if val > 0 else LINE
+            ofg = BLUE if val > 0 else INK_3
+            c.round_rect(ox, oy, 54, 48, 12, obg, obdr)
+            c.text(ox + 27 - sf.measure("Off") / 2, _baseline(oy, 48, sf), "Off", sf, ofg, obg)
+            self._btn(f"tune_off:{key}", ox - 2, oy - 2, 58, 52)
             by = ry + 16
             mx = MAIN_R - 208
             px = MAIN_R - 68
@@ -5945,6 +6020,10 @@ class TouchscreenApp:
         self._draw_button(c, "home:light", MAIN_X, BOTTOM_Y, 220, BOTTOM_H,
                           "Case light: On" if st.light_on else "Case light: Off",
                           icon="light", kind="active" if st.light_on else "default")
+        any_fan = (st.part_fan > 0 or st.aux_fan > 0 or st.exhaust_fan > 0)
+        self._draw_button(c, "fans:all_off", MAIN_R - 190, BOTTOM_Y, 190, BOTTOM_H,
+                          "All fans off", icon="fan",
+                          kind="active" if any_fan else "default")
 
     def _draw_preheat(self, c: Canvas) -> None:
         self._draw_topbar(c, "Preheat presets", back=True, show_temps=True)
