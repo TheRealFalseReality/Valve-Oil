@@ -7662,19 +7662,27 @@ class TouchscreenApp:
         un = st_data.get("uninstall") or {}
         job = st_data.get("job") or {}
 
+        print_busy = self._is_print_busy()
+
         # Card 1: Touchscreen-only rollback (keeps Valve Oil installed)
         c1_y = BODY_Y
         c.round_rect(MAIN_X, c1_y, MAIN_W, 148, 14, SURFACE, LINE)
         c.text(MAIN_X + 16, _baseline(c1_y + 12, 22, dim_f), "TOUCHSCREEN ONLY · KEEPS VALVE OIL", dim_f, AMBER, SURFACE)
         c.text(MAIN_X + 16, _baseline(c1_y + 34, 26, tf), "Restore stock QIDI screen", tf, INK, SURFACE)
-        c.text(MAIN_X + 16, _baseline(c1_y + 64, 22, sf),
-               "Switches display back to qidi-client while keeping Valve Oil UI & macros.", sf, INK_2, SURFACE, clip=MAIN_R - 16)
+        c1_desc = (
+            "Blocked: a print is running or paused"
+            if print_busy
+            else "Switches display back to qidi-client while keeping Valve Oil UI & macros."
+        )
+        c.text(MAIN_X + 16, _baseline(c1_y + 64, 22, sf), c1_desc, sf, AMBER if print_busy else INK_2, SURFACE, clip=MAIN_R - 16)
         self._draw_button(c, "vo_rb:screen", MAIN_X + 16, c1_y + 92, 260, 44,
-                          "Restore QIDI screen", icon="refresh", font_name="chip")
+                          "Blocked while printing" if print_busy else "Restore QIDI screen",
+                          icon="refresh", kind="muted" if print_busy else "default", font_name="chip")
 
         # Card 2: Full Valve Oil uninstall (restores stock QIDI firmware/UI/config)
         c2_y = BODY_Y + 162
-        c.round_rect(MAIN_X, c2_y, MAIN_W, 174, 14, SURFACE, CRIMSON)
+        un_allowed = bool(un.get("allowed", False)) and not print_busy
+        c.round_rect(MAIN_X, c2_y, MAIN_W, 174, 14, SURFACE, CRIMSON if un_allowed else LINE)
         c.text(MAIN_X + 16, _baseline(c2_y + 12, 22, dim_f), "FULL UNINSTALL · RESTORES STOCK QIDI", dim_f, PINK, SURFACE)
         c.text(MAIN_X + 16, _baseline(c2_y + 34, 26, tf), "Uninstall Valve Oil completely", tf, INK, SURFACE)
         if job.get("kind") == "uninstall" and job.get("state") == "running":
@@ -7683,9 +7691,11 @@ class TouchscreenApp:
             blocked = un.get("blocked_by") or []
             reason = "; ".join(str(b.get("message") or "") for b in blocked if b.get("message")) or "Blocked"
             desc = f"Blocked: {reason}"
+        elif print_busy:
+            desc = "Blocked: a print is running or paused"
         else:
             desc = "Removes Valve Oil macros, Web UI, touchscreen, and restores stock QIDI."
-        c.text(MAIN_X + 16, _baseline(c2_y + 64, 22, sf), desc, sf, INK_2, SURFACE, clip=MAIN_R - 16)
+        c.text(MAIN_X + 16, _baseline(c2_y + 64, 22, sf), desc, sf, AMBER if not un_allowed else INK_2, SURFACE, clip=MAIN_R - 16)
 
         # Undo OS optimizations toggle row inside Uninstall card
         opt_y = c2_y + 96
@@ -7694,7 +7704,8 @@ class TouchscreenApp:
         self._btn("vo_rb:undo_opt", MAIN_X + 12, opt_y - 4, 380, 42)
 
         self._draw_button(c, "vo_rb:uninstall", MAIN_R - 236, c2_y + 118, 220, 44,
-                          "Uninstall Valve Oil", icon="warn", kind="danger", font_name="chip")
+                          "Uninstall blocked" if not un_allowed else "Uninstall Valve Oil",
+                          icon="warn", kind="danger" if un_allowed else "muted", font_name="chip")
 
         self._draw_button(c, "back", MAIN_X, BOTTOM_Y, 150, BOTTOM_H, "Back")
 
