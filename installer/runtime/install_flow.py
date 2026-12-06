@@ -27,6 +27,7 @@ from .models import SystemOptimizationCliOptions
 
 AUTO_UPDATES = "auto_updates"
 AI_DETECTION = "ai_detection"
+TOUCHSCREEN = "touchscreen"
 PENDING_ANSWERS = ".vo_install_answers.json"  # in printer_data, for the install a firmware update runs
 
 # The two kinds of run a front end offers on a printer: install or update with the settings it has, or change them.
@@ -64,6 +65,16 @@ QUESTIONS = {
         "Keep it on",
         messages.AI_DETECTION_PROMPT_INSTRUCTION,
     ),
+    TOUCHSCREEN: Question(
+        TOUCHSCREEN,
+        messages.TOUCHSCREEN_PROMPT,
+        "Replaces QIDI's stock touchscreen interface with Valve Oil's native touchscreen app (matching Valve Oil UI, "
+        "with QIDI Box, filament catalog, and camera controls). You can switch back to QIDI's stock screen anytime "
+        "from Settings → Valve Oil → Rollback.",
+        "Use Valve Oil touchscreen",
+        "Keep QIDI's stock screen",
+        messages.TOUCHSCREEN_PROMPT_INSTRUCTION,
+    ),
 }
 
 
@@ -87,6 +98,7 @@ class Overview:
     boards: tuple[str, ...] = ()  # boards that get firmware: "Toolhead", "mainboard", "Box 1", ...
     questions: tuple[Question, ...] = ()
     community_supported: bool = False  # releases may ship untested on this printer (PrinterSpec.support)
+    touchscreen_on: bool = True  # Valve Oil native touchscreen enabled (default) vs QIDI stock screen
 
     @property
     def turns_box_support_on(self) -> bool:
@@ -97,16 +109,21 @@ class Overview:
 class Answers:
     auto_updates: bool | None = None  # None leaves automatic updates as they are
     disable_ai_detection: bool | None = None  # None keeps the recorded choice
+    use_touchscreen: bool | None = None  # None keeps default (enabled) or the recorded choice
     asked: tuple[str, ...] = field(default=())
 
     def to_json(self) -> dict:
-        return {"auto_updates": self.auto_updates, "disable_ai_detection": self.disable_ai_detection}
+        return {
+            "auto_updates": self.auto_updates,
+            "disable_ai_detection": self.disable_ai_detection,
+            "use_touchscreen": self.use_touchscreen,
+        }
 
     @classmethod
     def from_json(cls, data) -> "Answers":
         if not isinstance(data, dict):
             return cls()
-        values = {key: data.get(key) for key in ("auto_updates", "disable_ai_detection")}
+        values = {key: data.get(key) for key in ("auto_updates", "disable_ai_detection", "use_touchscreen")}
         return cls(**{key: value if isinstance(value, bool) else None for key, value in values.items()})
 
 
@@ -128,15 +145,24 @@ def plan_install(paths, manifest, *, environ, system_options: SystemOptimization
     printer, firmware = detect_supported_firmware(paths.firmware_manifest_path, manifest)
     target = printer.target_firmware
     installed_version = None
+    prior_policy: dict = {}
     state_path = paths.printer_data_root / manifest.state_file
     if state_path.exists():
         try:
-            installed_version = load_installed_state(state_path).package_version
+            prior_state = load_installed_state(state_path)
+            installed_version = prior_state.package_version
+            if isinstance(prior_state.system_ledger, dict) and isinstance(prior_state.system_ledger.get("policy"), dict):
+                prior_policy = prior_state.system_ledger["policy"]
         except Exception:  # the run's own checks say what is wrong with it
             installed_version = None
     new_install = not existing_installation(paths, manifest)
     enrolled = auto_update_enrolled(paths)
     ai_on = ai_detection_running(manifest, paths=paths, environ=environ, run=run)
+    touchscreen_on = (
+        False if system_options.keep_stock_screen
+        else True if system_options.use_touchscreen
+        else prior_policy.get("touchscreen") != "stock"
+    )
     box_count, box_on = _box_state(paths, urlopen=urlopen)
     boards = ()
     if admission is not None:
@@ -147,6 +173,8 @@ def plan_install(paths, manifest, *, environ, system_options: SystemOptimization
         questions.append(QUESTIONS[AUTO_UPDATES])
     if ai_on and not (system_options.disable_ai_detection or system_options.keep_ai_detection):
         questions.append(QUESTIONS[AI_DETECTION])
+    if (kind == CHANGE_SETTINGS or new_install) and not (system_options.use_touchscreen or system_options.keep_stock_screen):
+        questions.append(QUESTIONS[TOUCHSCREEN])
     return Overview(
         printer_id=printer.id,
         printer_name=printer.display_name,
@@ -164,6 +192,7 @@ def plan_install(paths, manifest, *, environ, system_options: SystemOptimization
         boards=boards,
         questions=tuple(questions),
         community_supported=printer.community_supported,
+        touchscreen_on=touchscreen_on,
     )
 
 
@@ -197,6 +226,7 @@ def summary_rows(overview: Overview, answers: Answers) -> list[tuple[str, str]]:
     rows.append(("Automatic updates", "On" if _auto_updates_after(overview, answers) else "Off"))
     if overview.ai_detection_on:
         rows.append(("QIDI AI detection", "Turned off" if answers.disable_ai_detection else "Kept on"))
+    rows.append(("Touchscreen", "Valve Oil touchscreen" if _touchscreen_after(overview, answers) else "QIDI stock screen"))
     if overview.box_count:
         support = ("Box support turned on" if overview.turns_box_support_on else
                    "Box support on" if overview.box_support_on else "Box support off")
@@ -212,6 +242,10 @@ def _auto_updates_after(overview: Overview, answers: Answers) -> bool:
     return overview.auto_updates_on if answers.auto_updates is None else answers.auto_updates
 
 
+def _touchscreen_after(overview: Overview, answers: Answers) -> bool:
+    return overview.touchscreen_on if answers.use_touchscreen is None else answers.use_touchscreen
+
+
 def ask_in_terminal(overview: Overview, *, reporter, input_stream) -> Answers:
     """Ask the questions, show the summary, and return the answers once the operator confirms it.
 
@@ -225,7 +259,7 @@ def ask_in_terminal(overview: Overview, *, reporter, input_stream) -> Answers:
                                          instruction=question.instruction)
         reporter.debug(event="install.answer", question=question.id, answer=values[question.id])
     answers = Answers(auto_updates=values.get(AUTO_UPDATES), disable_ai_detection=values.get(AI_DETECTION),
-                      asked=tuple(values))
+                      use_touchscreen=values.get(TOUCHSCREEN), asked=tuple(values))
     reporter.line("")
     reporter.line(messages.INSTALL_SUMMARY_HEADER)
     for label, value in summary_rows(overview, answers):
@@ -242,11 +276,14 @@ def ask_in_terminal(overview: Overview, *, reporter, input_stream) -> Answers:
 
 
 def system_options_for(answers: Answers, options: SystemOptimizationCliOptions) -> SystemOptimizationCliOptions:
-    """The run's system options with the AI detection answer in them; a command-line flag already chose."""
-    if answers.disable_ai_detection is None or options.disable_ai_detection or options.keep_ai_detection:
-        return options
-    return replace(options, disable_ai_detection=answers.disable_ai_detection,
-                   keep_ai_detection=not answers.disable_ai_detection)
+    """The run's system options with the operator's answers in them; command-line flags take precedence."""
+    if answers.disable_ai_detection is not None and not (options.disable_ai_detection or options.keep_ai_detection):
+        options = replace(options, disable_ai_detection=answers.disable_ai_detection,
+                          keep_ai_detection=not answers.disable_ai_detection)
+    if answers.use_touchscreen is not None and not (options.use_touchscreen or options.keep_stock_screen):
+        options = replace(options, use_touchscreen=answers.use_touchscreen,
+                          keep_stock_screen=not answers.use_touchscreen)
+    return options
 
 
 def install_steps(overview: Overview | None) -> list[str]:

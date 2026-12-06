@@ -645,6 +645,8 @@ class InstalledState:
 class SystemOptimizationCliOptions:
     disable_ai_detection: bool = False
     keep_ai_detection: bool = False
+    use_touchscreen: bool = False
+    keep_stock_screen: bool = False
     keep_system_optimizations: bool = False
     reboot_host: bool = False
 

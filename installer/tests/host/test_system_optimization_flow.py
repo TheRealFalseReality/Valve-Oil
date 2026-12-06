@@ -225,7 +225,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                 addons_service.UNIT,
                 status_service.UNIT,
                 auto_update.TIMER_NAME,
-                "qidi-client.service",
+                "vo-touchscreen.service",
                 box_monitor.UNIT,
                 "crowsnest.service",
                 cpu_tuning.TUNING_UNIT,
@@ -395,7 +395,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             fluidd.write_bytes(fluidd_previous)
             prior_preimage = state.system_ledger["restore_preimages"][cache_id]
             fluidd_preimage = state.system_ledger["restore_preimages"][FLUIDD_BOX_OPERATION]
-            cache_policy = copy.deepcopy({**state.system_ledger, "policy": {"system_optimizations": "disabled", "ai_detection": "unset"}})
+            cache_policy = copy.deepcopy({**state.system_ledger, "policy": {"system_optimizations": "disabled", "ai_detection": "unset", "touchscreen": "stock"}})
             cache_policy["outcomes"][FLUIDD_BOX_OPERATION]["postflight"]["sha256"] = __import__("hashlib").sha256(fluidd_previous).hexdigest()
             # An earlier package version patched only the firmware-version notices; updates finish the patch whatever the
             # OS optimization answer, and keep QIDI's executable for restoration.
