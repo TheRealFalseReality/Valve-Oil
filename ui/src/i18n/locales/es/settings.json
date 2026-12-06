@@ -538,13 +538,37 @@
       "wpa": "Contraseña",
       "enterprise": "Inicio de sesión empresarial"
     },
-    "join_on_screen": "Para unirte a otra red, usa la página de Wi-Fi en la pantalla táctil de la impresora. Valve Oil UI muestra las redes, pero aún no se une a ellas.",
+    "join": {
+      "action": "Unirse",
+      "join_named": "Unirse a {{ssid}}",
+      "password_for": "Contraseña de {{ssid}}",
+      "open": "{{ssid}} es una red abierta, sin contraseña.",
+      "stays": "La impresora sigue en su red hasta que se conecte a {{ssid}}, y vuelve a ella si {{ssid}} no funciona.",
+      "problem": {
+        "length": "Una contraseña de Wi-Fi tiene de 8 a 63 caracteres.",
+        "characters": "Una contraseña de Wi-Fi solo tiene letras sin tilde, dígitos, espacios y símbolos."
+      },
+      "joining": "Uniéndose a {{ssid}}…",
+      "joining_sub": "Tarda hasta un minuto. La impresora sigue en su red hasta que se conecte a {{ssid}}.",
+      "lost": "Esta página no llega a la impresora mientras cambia de red. Si {{ssid}} funciona, la impresora se queda allí, en una dirección nueva que esta página no puede seguir. Si no, vuelve a su red en menos de dos minutos y esta página muestra lo que pasó.",
+      "joined": "Unida a {{ssid}}.",
+      "joined_at": "Unida a {{ssid}}. La dirección de la impresora allí es {{address}}.",
+      "outcome": {
+        "wrong_password": "{{ssid}} no aceptó la contraseña. La impresora siguió en su red.",
+        "not_found": "La impresora no encontró {{ssid}}. Siguió en su red.",
+        "timed_out": "La impresora no se conectó a {{ssid}} a tiempo. Siguió en su red.",
+        "no_address": "{{ssid}} no le dio una dirección a la impresora. Siguió en su red.",
+        "failed": "No se unió a {{ssid}}. {{error}}"
+      },
+      "footer": "Al unirse, la impresora sigue en su red hasta que la nueva funcione. Valve Oil UI no se une a redes ocultas, empresariales ni WEP."
+    },
     "blocked": {
       "scan_running": "Hay una búsqueda en curso.",
+      "join_running": "Se está uniendo a una red.",
       "no_wifi_adapter": "Esta impresora no tiene adaptador Wi-Fi.",
-      "printing": "Hay una impresión en curso o en pausa. No se busca Wi-Fi hasta que termine.",
-      "printer_state_unknown": "Klipper no ha indicado si hay una impresión en curso. Podrás buscar cuando lo indique.",
-      "other": "No se puede buscar ahora: {{message}}."
+      "printing": "Hay una impresión en curso o en pausa. No se busca ni se une a Wi-Fi hasta que termine.",
+      "printer_state_unknown": "Klipper no ha indicado si hay una impresión en curso. Podrás buscar y unirte cuando lo indique.",
+      "other": "No se puede buscar ni unirse ahora: {{message}}."
     }
   },
   "password": {
