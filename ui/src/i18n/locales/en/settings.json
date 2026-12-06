@@ -602,13 +602,37 @@
       "wpa": "Password",
       "enterprise": "Enterprise sign-in"
     },
-    "join_on_screen": "To join another network, use the Wi-Fi page on the printer's touchscreen. Valve Oil UI lists networks but doesn't join them yet.",
+    "join": {
+      "action": "Join",
+      "join_named": "Join {{ssid}}",
+      "password_for": "Password for {{ssid}}",
+      "open": "{{ssid}} is an open network, with no password.",
+      "stays": "The printer stays on its network until {{ssid}} connects, and goes back to it if {{ssid}} doesn't work.",
+      "problem": {
+        "length": "A Wi-Fi password has 8 to 63 characters.",
+        "characters": "A Wi-Fi password has only letters without accents, digits, spaces, and symbols."
+      },
+      "joining": "Joining {{ssid}}…",
+      "joining_sub": "This takes up to a minute. The printer stays on its network until {{ssid}} connects.",
+      "lost": "This page can't reach the printer while it changes networks. If {{ssid}} works, the printer stays there, at a new address this page can't follow. If not, it goes back to its network within two minutes, and this page shows what happened.",
+      "joined": "Joined {{ssid}}.",
+      "joined_at": "Joined {{ssid}}. The printer's address there is {{address}}.",
+      "outcome": {
+        "wrong_password": "{{ssid}} didn't accept the password. The printer stayed on its network.",
+        "not_found": "The printer couldn't find {{ssid}}. It stayed on its network.",
+        "timed_out": "The printer didn't connect to {{ssid}} in time. It stayed on its network.",
+        "no_address": "{{ssid}} didn't give the printer an address. It stayed on its network.",
+        "failed": "{{ssid}} wasn't joined. {{error}}"
+      },
+      "footer": "Joining keeps the printer on its network until the new one works. Valve Oil UI doesn't join hidden, enterprise, or WEP networks."
+    },
     "blocked": {
       "scan_running": "A scan is running.",
+      "join_running": "A network is being joined.",
       "no_wifi_adapter": "This printer has no Wi-Fi adapter.",
-      "printing": "A print is running or paused. Wi-Fi isn't scanned until it finishes.",
-      "printer_state_unknown": "Klipper hasn't said whether a print is running. Scanning is available once it does.",
-      "other": "Scanning isn't available now: {{message}}."
+      "printing": "A print is running or paused. Wi-Fi isn't scanned or joined until it finishes.",
+      "printer_state_unknown": "Klipper hasn't said whether a print is running. Scanning and joining are available once it does.",
+      "other": "Scanning and joining aren't available now: {{message}}."
     }
   },
   "password": {

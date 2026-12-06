@@ -36,6 +36,10 @@ API, under nginx's /vo-status/ prefix (schema 1; see STATUS_SCHEMA):
   GET  api/wifi         the printer's network links and the last Wi-Fi scan (see the Wi-Fi body below)
   POST api/wifi-scan    {}; starts a Wi-Fi scan and answers 202 with the Wi-Fi body, or 409 with {"error", "blocked_by"}
                         when scan_allowed is false
+  POST api/wifi-join    {"ssid": "<a network in the last scan>", "password": "<password>" (not for an open network)};
+                        starts joining it and answers 202 with the Wi-Fi body, 400 for a network the last scan didn't
+                        see, an enterprise or WEP network, or a missing or impossible password, or 409 with {"error",
+                        "blocked_by"} when scan_allowed is false. The password goes into no answer or log.
   POST api/password     {"current": "<password>", "new": "<password>"}; changes the printer user's (qidi's) password
                         once the current one checks out, and answers 200 with {"changed": true}, or with {"error",
                         "code"}: 400 weak_password (shorter than 8 characters, QIDI's default, or with a colon or a
@@ -122,7 +126,8 @@ at} | null, switch: {to, allowed, blocked_by: [{code, message}]}}}.
 
 The Wi-Fi body (GET api/wifi): {adapter, wifi: {present, up, address}, ethernet: {present, up, address}, scan: {state,
 started_at, finished_at, error, current: {ssid, frequency, signal, security} | null, networks: [{ssid, frequency,
-signal, security, current}]}, scan_allowed, blocked_by: [{code, message}]}.
+signal, security, current}]}, join: {state, ssid, started_at, finished_at, outcome, error, address}, scan_allowed,
+blocked_by: [{code, message}]}.
 - adapter: the printer has a Wi-Fi interface (wlan0). wifi and ethernet: whether each interface is up, and its IPv4
   address, read without privilege. An interface whose only address is one it gave itself (169.254.x.x, when no
   network answered) is not connected. Ethernet is not present on a printer with no Ethernet port an operator can
@@ -130,8 +135,13 @@ signal, security, current}]}, scan_allowed, blocked_by: [{code, message}]}.
 - scan: the last scan, kept until this service restarts; state is "idle" before any, then "scanning", "done", or
   "failed" with error. current is the network wlan0 was on when the scan ran. security is "open", "wep", "wpa", or
   "enterprise". No password and no access point's hardware address is returned.
-- scan_allowed and blocked_by: whether POST api/wifi-scan would scan now, and if not, every reason: scan_running,
-  no_wifi_adapter, printing, printer_state_unknown. Wi-Fi is never touched while a print runs.
+- join: the last join, kept until this service restarts; state is "idle" before any, then "joining", "joined", or
+  "failed". The printer stays on its network until the new one connects and has an address, and is put back on it
+  when the join fails. A join that works also turns the touchscreen's Wi-Fi switch on. outcome is "joined", "wrong_password", "not_found", "timed_out", "no_address" (connected but
+  given no address), or "failed", with error saying why; address is the printer's address on the joined network.
+- scan_allowed and blocked_by: whether POST api/wifi-scan or api/wifi-join would start now, and if not, every reason:
+  scan_running, join_running, no_wifi_adapter, printing, printer_state_unknown. Wi-Fi is never touched while a print
+  runs.
 """
 
 from __future__ import annotations
@@ -324,12 +334,22 @@ CHECK_SERVICE_OBJECT = "/org/freedesktop/systemd1/unit/vo_2dauto_2dupdate_2eserv
 CHECK_STATE_CACHE_SECONDS = 3.0
 # Wi-Fi. QIDI's firmware runs wpa_supplicant on wlan0 (makerbase-wlan0.service), and its touchscreen app scans and joins
 # through wpa_supplicant's control socket. installer/runtime/wifi_scan.py asks the same socket, as root (as_root), for
-# the network wlan0 is on and the networks it sees. It changes no network setting.
+# the network wlan0 is on and the networks it sees. It changes no network setting. installer/runtime/wifi_join.py
+# joins a network through the same socket, keeping the printer on its network until the new one works; it reads the
+# request, password included, from its input.
 WIFI_INTERFACE = "wlan0"
 ETHERNET_INTERFACE = "eth0"
 NET_CLASS = Path("/sys/class/net")
 WIFI_SCAN = (sys.executable or "/usr/bin/python3", "-I", "-S", str(BUNDLE / "installer/runtime/wifi_scan.py"))
 WIFI_SCAN_TIMEOUT = 45
+WIFI_JOIN = (sys.executable or "/usr/bin/python3", "-I", "-S", str(BUNDLE / "installer/runtime/wifi_join.py"))
+# Longer than the join's own waits: connecting twice, an address each time, and putting the old network back.
+WIFI_JOIN_TIMEOUT = 300
+WIFI_JOIN_OUTCOMES = ("joined", "wrong_password", "not_found", "timed_out", "no_address", "failed")
+# QIDI's touchscreen app keeps its Wi-Fi switch in QIDI Moonraker's config table (general.wlan) and turns Wi-Fi off,
+# at once and at every start, while it isn't "1". A join is the operator choosing Wi-Fi, so once the joined network is
+# network 0 the switch is turned on, as the touchscreen's own switch does; the app then turns network 0 on.
+QIDI_WIFI_SWITCH = {"section": "general", "key": "wlan", "value": "1"}
 MAX_NETWORKS = 60
 MAX_SSID = 64
 WIFI_SECURITY = ("open", "wep", "wpa", "enterprise")
@@ -344,6 +364,7 @@ PASSWORD_TIMEOUT = 30
 QIDI_DEFAULT_PASSWORD = "qiditech"
 WIFI_BLOCKERS = {
     "scan_running": "a Wi-Fi scan is running",
+    "join_running": "a Wi-Fi network is being joined",
     "no_wifi_adapter": "this printer has no Wi-Fi adapter",
     "printing": LIVE_BLOCKERS["printing"],
     "printer_state_unknown": "Klipper didn't report whether a print is running",
@@ -729,23 +750,25 @@ class Wifi:
         self._lock = threading.Lock()
         self._scan = {"state": "idle", "started_at": None, "finished_at": None, "error": None, "current": None,
                       "networks": []}
+        self._join = {"state": "idle", "ssid": None, "started_at": None, "finished_at": None, "outcome": None,
+                      "error": None, "address": None}
 
     def body(self, live: tuple[str, ...] | None = None, *, read_live: bool = True) -> dict:
         adapter = (NET_CLASS / WIFI_INTERFACE).exists()
         with self._lock:
-            scan = dict(self._scan)
+            scan, join = dict(self._scan), dict(self._join)
         if read_live:
             live = live_printer()
-        blocked = wifi_blockers(adapter, scan["state"] == "scanning", live)
+        blocked = wifi_blockers(adapter, scan["state"] == "scanning", live, join["state"] == "joining")
         ethernet = link_body(ETHERNET_INTERFACE) if ethernet_port() else {"present": False, "up": False, "address": None}
         return {"adapter": adapter, "wifi": link_body(WIFI_INTERFACE), "ethernet": ethernet,
-                "scan": scan, "scan_allowed": not blocked, "blocked_by": blocked}
+                "scan": scan, "join": join, "scan_allowed": not blocked, "blocked_by": blocked}
 
     def start(self) -> dict:
         adapter = (NET_CLASS / WIFI_INTERFACE).exists()
         live = live_printer()
         with self._lock:
-            blocked = wifi_blockers(adapter, self._scan["state"] == "scanning", live)
+            blocked = wifi_blockers(adapter, self._scan["state"] == "scanning", live, self._join["state"] == "joining")
             if blocked:
                 raise Conflict("Wi-Fi can't be scanned now: " + "; ".join(item["message"] for item in blocked) + ".",
                                blocked)
@@ -766,9 +789,71 @@ class Wifi:
         with self._lock:
             self._scan = {**self._scan, **result, "finished_at": _now()}
 
+    def join(self, request: dict) -> dict:
+        """Starts joining a network the last scan saw; the password goes only to the root script's input."""
+        ssid, password = request.get("ssid"), request.get("password")
+        if not set(request) <= {"ssid", "password"} or not isinstance(ssid, str) or not ssid \
+                or not (password is None or isinstance(password, str)):
+            raise RequestError(HTTPStatus.BAD_REQUEST, 'Expected {"ssid": "...", "password": "..."}.')
+        adapter = (NET_CLASS / WIFI_INTERFACE).exists()
+        live = live_printer()
+        with self._lock:
+            blocked = wifi_blockers(adapter, self._scan["state"] == "scanning", live, self._join["state"] == "joining")
+            if blocked:
+                raise Conflict("Wi-Fi can't be joined now: " + "; ".join(item["message"] for item in blocked) + ".",
+                               blocked)
+            network = next((item for item in self._scan["networks"] if item["ssid"] == ssid), None)
+            if network is None:
+                raise RequestError(HTTPStatus.BAD_REQUEST, "The last scan didn't see that network. Scan again.")
+            if network["security"] in ("enterprise", "wep"):
+                raise RequestError(HTTPStatus.BAD_REQUEST, "The printer can't join an enterprise or WEP network.")
+            if network["security"] == "open":
+                password = None
+            elif not password:
+                raise RequestError(HTTPStatus.BAD_REQUEST, "This network needs a password.")
+            elif wifi_password_problem(password):
+                raise RequestError(HTTPStatus.BAD_REQUEST, wifi_password_problem(password))
+            self._join = {"state": "joining", "ssid": ssid, "started_at": _now(), "finished_at": None, "outcome": None,
+                          "error": None, "address": None}
+        body = self.body(live, read_live=False)
+        threading.Thread(target=self._join_run, args=(ssid, password), daemon=True).start()
+        log(f"Joining Wi-Fi network {ssid!r}")
+        return body
 
-def wifi_blockers(adapter: bool, scanning: bool, live: tuple[str, ...] | None) -> list[dict]:
+    def _join_run(self, ssid: str, password: str | None) -> None:
+        try:
+            found = run_wifi_join(ssid, password)
+        except WifiError as exc:
+            found = {"outcome": "failed", "error": str(exc), "address": None}
+        joined = found["outcome"] == "joined"
+        log(f"Joined Wi-Fi network {ssid!r} at {found['address']}" if joined
+            else f"Wi-Fi network {ssid!r} wasn't joined ({found['outcome']}): {found['error']}")
+        if joined and not turn_qidi_wifi_switch_on():
+            log("QIDI's Wi-Fi switch couldn't be turned on; the touchscreen app turns Wi-Fi off at its next start "
+                "if its switch is off")
+        with self._lock:
+            self._join = {**self._join, "state": "joined" if joined else "failed", "finished_at": _now(), **found}
+            if joined:
+                # The last scan's networks, with the joined one now the one the printer is on.
+                networks = [{**item, "current": item["ssid"] == ssid} for item in self._scan["networks"]]
+                current = next(({key: value for key, value in item.items() if key != "current"}
+                                for item in networks if item["current"]), None)
+                self._scan = {**self._scan, "networks": networks, "current": current}
+
+
+def wifi_password_problem(password: str) -> str | None:
+    """Why `password` can't be a WPA password: 8 to 63 printable ASCII characters, or 64 hexadecimal digits."""
+    if len(password) == 64 and all(c in "0123456789abcdefABCDEF" for c in password):
+        return None
+    if not 8 <= len(password) <= 63 or not all(" " <= c <= "~" for c in password):
+        return "A Wi-Fi password has 8 to 63 characters, letters, digits, spaces, and symbols only."
+    return None
+
+
+def wifi_blockers(adapter: bool, scanning: bool, live: tuple[str, ...] | None, joining: bool = False) -> list[dict]:
     codes = ["scan_running"] if scanning else []
+    if joining:
+        codes.append("join_running")
     if not adapter:
         codes.append("no_wifi_adapter")
     if live is None or "printer_state_unknown" in live:
@@ -838,6 +923,65 @@ def run_wifi_scan() -> dict:
     if current is not None:
         current.pop("current", None)
     return {"current": current, "networks": networks}
+
+
+def _qidi_config(action: str, body: dict) -> dict | None:
+    """QIDI Moonraker's answer to a config table request: {"status": "success", "result": {section.key: value}}, or
+    {"status": "error", "message"}; None when there was no answer."""
+    request = urllib.request.Request(f"{MOONRAKER}/server/database/config/{action}", method="POST",
+                                     data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=5.0) as response:
+            answer = json.load(response)
+    except (OSError, ValueError):
+        return None
+    result = answer.get("result") if isinstance(answer, dict) else None
+    return result if isinstance(result, dict) else None
+
+
+def turn_qidi_wifi_switch_on() -> bool:
+    """Turns QIDI's touchscreen Wi-Fi switch on through QIDI Moonraker's config table, unless it's on already, as the
+    app reconnects Wi-Fi on each write; whether it's on. The app takes a switch never set, with no row, as on."""
+    section, key, on = QIDI_WIFI_SWITCH["section"], QIDI_WIFI_SWITCH["key"], QIDI_WIFI_SWITCH["value"]
+    selected = _qidi_config("select", {"section": section, "key": key})
+    if selected is not None:
+        if selected.get("status") == "success" and str(_record(selected.get("result")).get(f"{section}.{key}")) == on:
+            return True
+        if selected.get("status") == "error" and "not found" in (_text(selected.get("message")) or "").lower():
+            return True
+    written = _qidi_config("update", QIDI_WIFI_SWITCH)
+    return written is not None and written.get("status") == "success"
+
+
+def run_wifi_join(ssid: str, password: str | None) -> dict:
+    """{outcome, error, address} from installer/runtime/wifi_join.py, run as root (as_root) with the request on its
+    input; WifiError when it couldn't run. The script carries on if this stops waiting, and puts the old network back
+    when the new one doesn't work."""
+    if not Path(WIFI_JOIN[-1]).is_file():
+        raise WifiError(UPDATE_NOW_BLOCKERS["installer_missing"] + ".")
+    request = json.dumps({"ssid": ssid, "password": password}) + "\n"
+    try:
+        done = subprocess.run(as_root(WIFI_JOIN, cwd=BUNDLE), input=request, capture_output=True, text=True,
+                              timeout=WIFI_JOIN_TIMEOUT, cwd=str(BUNDLE))
+    except subprocess.TimeoutExpired:
+        raise WifiError(f"The join didn't finish within {WIFI_JOIN_TIMEOUT // 60} minutes.") from None
+    except OSError:
+        raise WifiError("systemd-run couldn't be run.") from None
+    try:
+        answer = json.loads(done.stdout or "null")
+    except ValueError:
+        answer = None
+    if isinstance(answer, dict) and answer.get("outcome") in WIFI_JOIN_OUTCOMES:
+        joined = answer["outcome"] == "joined"
+        address = answer.get("address")
+        return {"outcome": answer["outcome"],
+                "error": None if joined else (_text(answer.get("error")) or "The network couldn't be joined."),
+                "address": address if joined and isinstance(address, str) and len(address) <= 15 else None}
+    if isinstance(answer, dict) and _text(answer.get("error")):
+        raise WifiError(_text(answer.get("error")))
+    if any(text in done.stderr for text in AS_ROOT_REFUSED):
+        raise WifiError(ROOT_REFUSED)
+    raise WifiError("The join failed.")
 
 
 def _network(item: dict) -> dict | None:
@@ -2094,8 +2238,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.OK, self.diagnostics.current())
         elif route == "wifi":
             self._send(HTTPStatus.OK, self.wifi.body())
-        elif route in ("auto-update", "update-now", "uninstall", "klipper", "check-now", "wifi-scan", "screen",
-                       "password"):
+        elif route in ("auto-update", "update-now", "uninstall", "klipper", "check-now", "wifi-scan", "wifi-join",
+                       "screen", "password"):
             self._send(HTTPStatus.METHOD_NOT_ALLOWED, {"error": "Use POST."}, allow="POST")
         else:
             self._send(HTTPStatus.NOT_FOUND, {"error": "Not found."})
@@ -2163,6 +2307,8 @@ class Handler(BaseHTTPRequestHandler):
                 if body:
                     raise RequestError(HTTPStatus.BAD_REQUEST, "A Wi-Fi scan takes no options.")
                 self._send(HTTPStatus.ACCEPTED, self.wifi.start())
+            elif route == "wifi-join":
+                self._send(HTTPStatus.ACCEPTED, self.wifi.join(body))
             elif route == "password":
                 current, new = body.get("current"), body.get("new")
                 if set(body) != {"current", "new"} or not isinstance(current, str) or not isinstance(new, str):
@@ -2244,7 +2390,7 @@ class Handler(BaseHTTPRequestHandler):
         parts = self.path.split("?", 1)[0].split("/")
         if len(parts) == 3 and parts[0] == "" and parts[1] == "api" and parts[2] in (
                 "status", "auto-update", "update-now", "uninstall", "support-bundle", "diagnostics", "klipper",
-                "check-now", "wifi", "wifi-scan", "screen", "password"):
+                "check-now", "wifi", "wifi-scan", "wifi-join", "screen", "password"):
             return parts[2]
         return None
 
