@@ -271,14 +271,13 @@ VO_ICONS = {
 }
 VO_ICON_SIZES = {
     24: tuple(VO_ICONS),
-    18: ("nozzle", "bed", "chamber", "clock", "fan", "cam", "drop", "mesh", "sun", "check", "warn", "tag", "play",
-         "pause", "stop", "refresh"),
+    18: ("nozzle", "bed", "chamber", "clock", "fan", "drop", "sun", "check", "tag", "tune", "down"),
     26: ("home", "files", "box", "move"),
     30: ("up", "down", "left", "chev", "home"),
 }
 # Filled discs (swatches, spools) and dashed rings (an empty slot), by diameter.
-VO_DISCS = (12, 16, 18, 22, 26, 36, 40, 84)
-VO_RINGS = (26, 40, 84)
+VO_DISCS = (12, 16, 18, 22, 26, 32, 36, 40, 84)
+VO_RINGS = (22, 26, 40, 84)
 
 
 def _vo_icon(body: str, width: float) -> str:

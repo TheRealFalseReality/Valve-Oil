@@ -145,11 +145,22 @@ class Sprite:
 
 @dataclass(frozen=True)
 class Mask:
-    """Coverage, one byte per pixel, drawn in any color."""
+    """Coverage, one byte per pixel, drawn in any color. spans holds each row's first and last covered column, so
+    a convex mask drawn over another shape leaves the corners around it alone."""
 
     width: int
     height: int
     coverage: bytes
+    spans: tuple = ()
+
+
+def _spans(width: int, height: int, coverage: bytes) -> tuple:
+    spans = []
+    for row in range(height):
+        line = coverage[row * width:(row + 1) * width]
+        start = width - len(line.lstrip(b"\0"))
+        spans.append((start, max(start, len(line.rstrip(b"\0")))))
+    return tuple(spans)
 
 
 @dataclass(frozen=True)
@@ -183,8 +194,10 @@ def decode_assets(data: bytes) -> Assets:
         fonts[name] = Font(name, size, glyphs, kerning)
     sprites = {name: Sprite(width, height, bytes(blob[offset:offset + width * height * 3]))
                for name, (width, height, offset) in index["sprites"].items()}
-    masks = {name: Mask(width, height, bytes(blob[offset:offset + width * height]))
-             for name, (width, height, offset) in index.get("masks", {}).items()}
+    masks = {}
+    for name, (width, height, offset) in index.get("masks", {}).items():
+        coverage = bytes(blob[offset:offset + width * height])
+        masks[name] = Mask(width, height, coverage, _spans(width, height, coverage))
     return Assets(fonts, sprites, masks)
 
 
@@ -386,13 +399,18 @@ class Canvas:
         self.blit(round(x), round(y), sprite.width, sprite.height, sprite.rgb)
 
     def mask(self, name: str, x: float, y: float, color, bg) -> None:
-        """The mask `name` in `color`, with its top-left corner at (x, y), on a background of `bg`."""
+        """The mask `name` in `color`, with its top-left corner at (x, y), its edges blended into `bg`. Only each
+        row's covered span is written."""
         mask = self.assets.masks[name]
         red, green, blue = _color_tables(tuple(color), tuple(bg))
-        rgb = bytearray(mask.width * mask.height * 3)
-        rgb[0::3], rgb[1::3], rgb[2::3] = (mask.coverage.translate(red), mask.coverage.translate(green),
-                                           mask.coverage.translate(blue))
-        self.blit(round(x), round(y), mask.width, mask.height, rgb)
+        left, top = round(x), round(y)
+        for row, (start, end) in enumerate(mask.spans):
+            if end > start:
+                coverage = mask.coverage[row * mask.width + start:row * mask.width + end]
+                rgb = bytearray(len(coverage) * 3)
+                rgb[0::3], rgb[1::3], rgb[2::3] = (coverage.translate(red), coverage.translate(green),
+                                                   coverage.translate(blue))
+                self.blit(left + start, top + row, end - start, 1, rgb)
 
     def qr(self, x: int, y: int, modules: list, scale: int, dark=BG, light=INK) -> None:
         dark_px, light_px = bytes(dark) * scale, bytes(light) * scale

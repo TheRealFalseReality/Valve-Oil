@@ -1,0 +1,349 @@
+"""The VO screen's loop: which screen shows, the frame around it, touches, and redraws.
+
+Each redraw composes the whole frame from one snapshot of the printer's state, then writes only the rectangles that
+differ from the frame on the panel (touch_ui.changed_rectangles), with no lock held. Redraws that the printer's status
+asks for come at most twice a second; a tap redraws at once.
+"""
+from __future__ import annotations
+
+import os
+import select
+import time
+from dataclasses import dataclass, field
+from typing import Callable, Dict, List, Optional
+
+from installer.runtime import touch_ui
+from installer.runtime.touch_canvas import (AMBER, BG, CRIMSON, INK, INK_2, INK_3, LINE, Canvas, load_assets, mix)
+
+from . import box as qidi_box
+from .controls import Controls, Refused
+from .fmt import clock
+from .job import Job, read_job
+from .session import State
+from .ui import AMBER_TINT, HEIGHT, LEFT, RAIL, RIGHT, WIDTH, Action, Painter, Target
+
+STATUS_REDRAW = 0.5  # seconds between redraws the printer's status asks for
+TOAST_SECONDS = 4.0
+TAP_SLOP = 8
+
+
+@dataclass
+class Context:
+    """What a screen draws from: one snapshot of the printer, and the app to act through."""
+
+    state: State
+    job: Job
+    box: Optional[qidi_box.BoxState]
+    app: "App"
+    now: float
+
+    @property
+    def controls(self) -> Controls:
+        return self.app.controls
+
+    def do(self, action: Callable, *args) -> Action:
+        """A tap's action: `action(state, *args)`, with a refusal shown as a message."""
+        return lambda: self.app.act(lambda: action(self.state, *args))
+
+    def fetch(self, key: str, method: str, params: Optional[dict] = None):
+        return self.app.session.fetch(key, method, params)
+
+
+class Screen:
+    """A screen: the rail item it lights, its title, and what it draws in the main area."""
+
+    nav = "home"
+    temps = True  # the top bar shows the heaters' temperatures
+
+    def title(self, ctx: Context) -> str:
+        return ""
+
+    def bar(self, p: Painter, ctx: Context, right: float) -> float:
+        """What the top bar shows left of the clock, drawn right to left from `right`; where it starts."""
+        return _temps(p, ctx, right) if self.temps and ctx.state.ready else right
+
+    def draw(self, p: Painter, ctx: Context) -> None:
+        raise NotImplementedError
+
+
+@dataclass
+class Toast:
+    text: str
+    until: float
+
+
+@dataclass
+class Frame:
+    canvas: Canvas
+    targets: List[Target] = field(default_factory=list)
+
+
+class App:
+    """`session` is the printer (session.Session); `tabs` makes each rail item's first screen."""
+
+    def __init__(self, session, tabs: Callable[["App"], Dict[str, Screen]], *,
+                 clock_now: Callable[[], float] = time.time, monotonic: Callable[[], float] = time.monotonic):
+        self.session = session
+        self.controls = Controls(session, self.toast)
+        self.now, self.monotonic = clock_now, monotonic
+        self.tabs = tabs(self)
+        self.tab = "home"
+        self.stack: List[Screen] = []
+        self.toasts: List[Toast] = []
+        self.frame: Optional[Frame] = None
+        self.lists = qidi_box.Lists()
+
+    # ---- navigation ----
+
+    @property
+    def screen(self) -> Screen:
+        return self.stack[-1] if self.stack else self.tabs[self.tab]
+
+    def switch(self, tab: str) -> None:
+        self.tab, self.stack = tab, []
+
+    def push(self, screen: Screen) -> None:
+        self.stack.append(screen)
+
+    def back(self) -> None:
+        if self.stack:
+            self.stack.pop()
+
+    def toast(self, text: str) -> None:
+        self.toasts = [toast for toast in self.toasts if toast.text != text][-1:] + [
+            Toast(text, self.monotonic() + TOAST_SECONDS)]
+
+    def act(self, action: Callable[[], None]) -> None:
+        try:
+            action()
+        except Refused as refusal:
+            self.toast(str(refusal))
+
+    def confirm(self, title: str, body: str, label: str, action: Action, *, keep: str = "Back") -> None:
+        """Ask first, as Valve Oil UI's confirm dialogs do; `action` runs only on the confirming tap."""
+        self.push(Confirm(title, body, label, action, keep))
+
+    # ---- composing ----
+
+    def context(self, state: State) -> Context:
+        job = read_job(state.status)
+        box = None
+        if state.ready and (qidi_box.box_count_of(state.status) > 0 or state.model.box_controller):
+            box = qidi_box.derive(state.status, state.model, self.box_lists(state), klippy_ready=True)
+        return Context(state, job, box, self, self.now())
+
+    def box_lists(self, state: State) -> qidi_box.Lists:
+        """QIDI's filament lists, read through Moonraker's file API once per Klipper start."""
+        legacy = self.session.fetch_file("lists:legacy", "config", qidi_box.LEGACY_LIST_PATH)
+        database = None
+        if state.model is not None and state.model.box_controller:
+            text = self.session.fetch_file("lists:database", "config", qidi_box.DATABASE_PATH)
+            database = qidi_box.parse_filament_database(text) if isinstance(text, str) else None
+        return qidi_box.Lists(qidi_box.parse_filament_list(legacy) if isinstance(legacy, str) else None, database)
+
+    def compose(self, state: State) -> Frame:
+        ctx = self.context(state)
+        canvas = Canvas(WIDTH, HEIGHT, BG, load_assets())
+        p = Painter(canvas)
+        screen = self.screen
+        if not state.ready and not isinstance(screen, Confirm):
+            screen = Waiting()
+        _rail(p, self, ctx)
+        _top_bar(p, self, screen, ctx)
+        screen.draw(p, ctx)
+        self._draw_toast(p)
+        return Frame(canvas, p.targets)
+
+    def _draw_toast(self, p: Painter) -> None:
+        now = self.monotonic()
+        self.toasts = [toast for toast in self.toasts if toast.until > now]
+        if not self.toasts:
+            return
+        text = self.toasts[-1].text
+        width = min(RIGHT - LEFT, p.font("body").measure(text) + 40)
+        x, y = LEFT + (RIGHT - LEFT - width) / 2, 340
+        fill = mix(CRIMSON, BG, 0.25)
+        p.card(x, y, width, 48, fill=fill, border=CRIMSON, radius=12)
+        p.line(x + width / 2, y, 48, text, "body", INK, fill, width=width - 32, align="center")
+
+    def next_toast_change(self) -> Optional[float]:
+        return min((toast.until for toast in self.toasts), default=None)
+
+    # ---- touches ----
+
+    def target_at(self, x: int, y: int) -> Optional[int]:
+        if self.frame is None:
+            return None
+        return touch_ui.hit({index: [target.rect] for index, target in enumerate(self.frame.targets)}, x, y, TAP_SLOP)
+
+    def tapped(self, index: int) -> None:
+        if self.frame is not None and 0 <= index < len(self.frame.targets):
+            self.frame.targets[index].action()
+
+
+class Confirm(Screen):
+    """A question before an action that can't be undone, such as cancelling a print."""
+
+    temps = False
+
+    def __init__(self, title: str, body: str, label: str, action: Action, keep: str):
+        self._title, self.body, self.label, self.action, self.keep = title, body, label, action, keep
+
+    def title(self, ctx: Context) -> str:
+        return self._title
+
+    def draw(self, p: Painter, ctx: Context) -> None:
+        from installer.runtime.touch_canvas import wrap
+
+        font = p.font("body")
+        for index, line in enumerate(wrap([(self.body, font, INK_2, 0.0)], RIGHT - LEFT)):
+            for offset, text, line_font, color, spacing in line:
+                p.c.text(LEFT + offset, 90 + index * 26, text, line_font, color, BG, spacing)
+
+        def confirmed() -> None:
+            ctx.app.back()
+            self.action()
+
+        y = HEIGHT - 16 - 58
+        p.button(LEFT, y, 220, 58, self.keep, ctx.app.back)
+        p.button(RIGHT - 300, y, 300, 58, self.label, lambda: ctx.app.act(confirmed), kind="danger")
+
+
+class Waiting(Screen):
+    """Until Moonraker answers and Klipper is ready."""
+
+    temps = False
+
+    def title(self, ctx: Context) -> str:
+        if not ctx.state.connected:
+            return "Connecting to Moonraker…"
+        return "Klipper is starting…" if ctx.state.klippy in ("startup", "ready") else "Klipper isn't ready"
+
+    def draw(self, p: Painter, ctx: Context) -> None:
+        if ctx.state.message:
+            p.line(LEFT, 80, 30, ctx.state.message.splitlines()[0], "body", INK_2, BG, width=RIGHT - LEFT)
+
+
+# ---- the frame ----------------------------------------------------------------------------------------------------
+
+NAV = (("home", "Home", "home"), ("files", "Files", "files"), ("box", "Box", "box"), ("control", "Control", "move"))
+
+
+def _rail(p: Painter, app: App, ctx: Context) -> None:
+    p.c.fill(RAIL - 1, 0, 1, HEIGHT, LINE)
+    p.c.sprite("mark", (RAIL - 21) // 2, 10)
+    y = 58
+    for tab, label, icon in NAV:
+        if tab == "box" and ctx.box is None:
+            continue
+        on = app.screen.nav == tab
+        fill = AMBER_TINT if on else BG
+        if on:
+            p.c.round_rect(7, y, 66, 66, 14, fill)
+        color = AMBER if on else INK_3
+        p.icon(icon, 26, 27, y + 9, color, fill)
+        p.line(40, y + 40, 18, label, "vo_nav", color, fill, align="center")
+        p.tap(0, y, RAIL, 66, (lambda chosen: lambda: app.switch(chosen))(tab))
+        y += 70
+
+
+def _top_bar(p: Painter, app: App, screen: Screen, ctx: Context) -> None:
+    x = LEFT
+    if app.stack:
+        p.square(x, 11, 42, 42, "left", 24, app.back, bg=BG)
+        x += 52
+    right = screen.bar(p, ctx, RIGHT - p.line(RIGHT, 12, 40, clock(ctx.now), "chip", INK_2, BG, align="right") - 14)
+    p.line(x, 12, 40, screen.title(ctx), "title_small", INK, BG, width=right - x - 10)
+
+
+def _temps(p: Painter, ctx: Context, right: float) -> float:
+    """The heaters' temperatures, right to left from `right`; amber while a heater has a target."""
+    for heater in reversed(ctx.state.model.heaters):
+        status = ctx.state.status.get(heater.obj, {})
+        temperature = status.get("temperature")
+        text = f"{round(temperature)}°" if isinstance(temperature, (int, float)) else "—"
+        color = AMBER if (status.get("target") or 0) > 0 else INK_2
+        width = p.font("chip").measure(text)
+        p.line(right - width, 12, 40, text, "chip", color, BG)
+        p.icon(heater.icon, 18, right - width - 23, 23, color if color == AMBER else INK_3, BG)
+        right -= width + 23 + 14
+    return right
+
+
+# ---- the panel ----------------------------------------------------------------------------------------------------
+
+class Display:
+    """The framebuffer and the touchscreen, opened as touch_ui.open() opens them."""
+
+    def __init__(self, panel: touch_ui.Panel, touch: Optional[touch_ui.Touch]):
+        self.panel, self.touch = panel, touch
+
+    @classmethod
+    def open(cls) -> "Display":
+        """A panel of a size the VO screen doesn't draw for fails, so QIDI's app takes the screen instead."""
+        panel = touch_ui.Panel.open()
+        if panel.geometry.upright != (WIDTH, HEIGHT):
+            panel.close()
+            raise OSError(f"the VO screen draws for an 800x480 panel, not {panel.geometry.upright[0]}x"
+                          f"{panel.geometry.upright[1]}")
+        path = touch_ui.find_touchscreen()
+        if path is None:
+            panel.close()
+            raise OSError("no touchscreen input device found")
+        return cls(panel, touch_ui.Touch(path, panel.geometry))
+
+    def show(self, frame: Frame, previous: Optional[Frame]) -> None:
+        if previous is None:
+            self.panel.write(frame.canvas, 0, 0, WIDTH, HEIGHT)
+            return
+        for rectangle in touch_ui.changed_rectangles(previous.canvas.pixels, frame.canvas.pixels):
+            self.panel.write(frame.canvas, *rectangle)
+
+    def close(self) -> None:
+        if self.touch is not None:
+            self.touch.close()
+        self.panel.close()
+
+
+def run(app: App, display: Display, wake_fd: int) -> None:
+    """Draw and take touches until the process is stopped. `wake_fd` is readable when the printer's state changed."""
+    pressed: Optional[int] = None
+    dirty, last_draw, minute = True, 0.0, -1
+    while True:
+        now = app.monotonic()
+        due = last_draw + STATUS_REDRAW
+        if dirty and now >= due:
+            frame = app.compose(app.session.state())
+            display.show(frame, app.frame)
+            app.frame, dirty, last_draw, minute = frame, False, now, int(app.now() // 60)
+        ready, _, _ = select.select([display.touch.fd, wake_fd], [], [], _timeout(app, now, due if dirty else None))
+        if wake_fd in ready:
+            os.read(wake_fd, 4096)
+            dirty = True
+        if display.touch.fd in ready:
+            for action, x, y in display.touch.events():
+                target = app.target_at(x, y)
+                if action == "press":
+                    pressed = target
+                elif pressed is not None and target == pressed:
+                    pressed = None
+                    app.tapped(target)
+                    dirty, last_draw = True, 0.0
+                else:
+                    pressed = None
+        toast = app.next_toast_change()
+        if (toast is not None and app.monotonic() >= toast) or int(app.now() // 60) != minute:
+            dirty = True
+
+
+def _timeout(app: App, now: float, due: Optional[float]) -> float:
+    """Until the next redraw that is due, the next toast to leave, or the clock's next minute."""
+    wall = app.now()
+    deadlines = [60 - wall % 60]
+    if due is not None:
+        deadlines.append(max(0.0, due - now))
+    toast = app.next_toast_change()
+    if toast is not None:
+        deadlines.append(max(0.0, toast - now))
+    return min(deadlines)
+
