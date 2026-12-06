@@ -11,22 +11,18 @@ as QIDI's makerbase-automount rule switches that mounter off. The Box monitor (b
 installer/system/vo_qidi_block.py, run as root by vo-qidi-block.service, keeps the printer from reaching QIDI and the
 third-party services QIDI's software uses, whichever app is on disk.
 
-Each installed file but the block carries the reviewed app builds it acts for, so with any other app on disk (after a
-QIDI firmware update, until Valve Oil installs again) the app keeps its duties and these do nothing.
+While Valve Oil is installed, its patch is on QIDI's app, so these always do the app's duties.
 """
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
 from .errors import InstallerError
-from .qidiclient_firmware_popup import BUILDS
 
 SYSTEM = Path(__file__).resolve().parents[1] / "system"
 LIB = "/usr/local/lib"
-DATA_LINE = "APP_BUILDS = None\n"
 
 UNIT = "vo-qidi-agent.service"
 UNIT_FILE = f"/etc/systemd/system/{UNIT}"
@@ -55,7 +51,6 @@ class Payload:
     operation: str
     name: str  # the file's name in installer/system and /usr/local/lib, without .py
     marker: str
-    data_line: str | None = None  # the line the installer fills with the reviewed app builds
 
     @property
     def file(self) -> str:
@@ -66,13 +61,13 @@ class Payload:
         return SYSTEM / f"{self.name}.py"
 
 
-AGENT = Payload("qidi_agent", "vo_qidi_agent", "# vo:qidi-agent\n", DATA_LINE)
+AGENT = Payload("qidi_agent", "vo_qidi_agent", "# vo:qidi-agent\n")
 HELPERS = (
     Payload("qidi_agent_errors", "vo_qidi_errors", "# vo:qidi-errors\n"),
     Payload("qidi_agent_files", "vo_qidi_files", "# vo:qidi-files\n"),
     Payload("qidi_agent_lan", "vo_qidi_lan", "# vo:qidi-lan\n"),
 )
-USB_MOUNT = Payload("usb_mount", "vo_usb_mount", "# vo:usb-mount\n", DATA_LINE)
+USB_MOUNT = Payload("usb_mount", "vo_usb_mount", "# vo:usb-mount\n")
 BLOCK = Payload("qidi_block", "vo_qidi_block", "# vo:qidi-block\n")
 PAYLOADS = (AGENT, *HELPERS, USB_MOUNT, BLOCK)
 PAYLOAD_BY_OPERATION = {payload.operation: payload for payload in PAYLOADS}
@@ -149,13 +144,6 @@ MAKERBASE_RULE_CONTENT = MAKERBASE_RULE_MARKER + """\
 """
 
 
-def app_builds() -> dict[str, dict]:
-    """For each reviewed app build, by file size: where its takeover patch is, as [file offset, patched bytes as
-    hex], and the name it connects to Moonraker as."""
-    return {str(build.size): {"site": [build.agent.offset, build.agent.patched.hex()], "name": build.model}
-            for build in BUILDS.values()}
-
-
 @lru_cache(maxsize=None)
 def _bundled(name: str) -> str:
     payload = next(payload for payload in PAYLOADS if payload.name == name)
@@ -165,18 +153,6 @@ def _bundled(name: str) -> str:
         raise InstallerError(f"{payload.source.name} is missing from the package: {exc}") from exc
     if not source.startswith(payload.marker):
         raise InstallerError(f"{payload.source.name} lacks its package marker.")
-    if payload.data_line is not None and source.count(payload.data_line) != 1:
-        raise InstallerError(f"{payload.source.name} lacks its data line.")
-    return source
-
-
-@lru_cache(maxsize=None)
-def installed_source(name: str) -> str:
-    """The installed file: the bundled one with the reviewed app builds in its data line."""
-    payload = next(payload for payload in PAYLOADS if payload.name == name)
-    source = _bundled(name)
-    if payload.data_line is not None:
-        source = source.replace(payload.data_line, f"APP_BUILDS = {json.dumps(app_builds(), sort_keys=True)}\n")
     compile(source, payload.file, "exec")
     return source
 
@@ -191,7 +167,7 @@ def patcher(operation: str):
     """patch(current) for one of this module's files."""
     payload = PAYLOAD_BY_OPERATION.get(operation)
     if payload is not None:
-        return lambda current: _patch_created(current, installed_source(payload.name), payload.marker, payload.file)
+        return lambda current: _patch_created(current, _bundled(payload.name), payload.marker, payload.file)
     content, marker, file = {
         UNIT_OPERATION: (UNIT_CONTENT, UNIT_MARKER, UNIT_FILE),
         USB_UNIT_OPERATION: (USB_UNIT_CONTENT, USB_UNIT_MARKER, USB_UNIT_FILE),

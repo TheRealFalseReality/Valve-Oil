@@ -17,10 +17,8 @@ The app's QIDI cloud work, its P2P remote access, and its decryption of the clou
 patched out of the app and done by nothing: Valve Oil keeps the printer off QIDI's servers. So is the app's pause for a
 spaghetti report from QIDI's AI service, since Valve Oil keeps that service stopped.
 
-APP_BUILDS, filled in at install, says how to tell the patched app and what it is called: {size: {"site": [file
-offset, patched bytes as hex], "name": the app's agent name}}. With any other app on disk, as after a QIDI firmware
-update until Valve Oil installs again, the app does its own duties, so this service connects nothing and checks again
-every APP_CHECK_SECONDS.
+It connects under the app's agent name, which QIDI's firmware manifest gives as its SOC file's name up to "_SOC_"
+(QD_MAX4, QD_PLUS5, S5).
 
 It speaks JSON-RPC to Moonraker over Moonraker's Unix socket, each message ended by ETX (0x03).
 """
@@ -33,15 +31,11 @@ import struct
 import sys
 import time
 
-APP_BUILDS = None
-
 HELPERS = ("vo_qidi_errors", "vo_qidi_files", "vo_qidi_lan")
 SOCKET = "/home/qidi/printer_data/comms/moonraker.sock"
-APP = "/home/qidi/QIDI_Client/bin/qidiclient"
 FIRMWARE_MANIFEST = "/home/qidi/update/firmware_manifest.json"
 PRINTER_DATA = "/home/qidi/printer_data"
 SERIAL_BY_ID = "/dev/serial/by-id"
-APP_CHECK_SECONDS = 30.0
 RECONNECT_SECONDS = 2.0
 CALL_TIMEOUT = 30.0
 ETX = b"\x03"
@@ -74,20 +68,15 @@ def serial_number(cpuinfo="/proc/cpuinfo"):
     return ""
 
 
-def patched_app(app=APP, builds=None):
-    """The APP_BUILDS entry of the touchscreen app when it is a reviewed build with Valve Oil's patch of its duties,
-    else None."""
-    builds = APP_BUILDS if builds is None else builds
+def agent_name(path=FIRMWARE_MANIFEST):
+    """The app's agent name, from the SOC file QIDI's firmware manifest names, or None."""
     try:
-        build = (builds or {}).get(str(os.stat(app).st_size))
-        if build is None:
-            return None
-        offset, patched = build["site"]
-        with open(app, "rb") as handle:
-            data = os.pread(handle.fileno(), len(patched) // 2, offset)
-    except (OSError, KeyError, TypeError, ValueError):
+        with open(path, encoding="utf-8") as handle:
+            soc_file = json.load(handle)["SOC"]["file"]
+    except (OSError, ValueError, KeyError, TypeError):
         return None
-    return build if data == bytes.fromhex(patched) else None
+    name, found, _ = soc_file.partition("_SOC_") if isinstance(soc_file, str) else ("", "", "")
+    return name if found and name else None
 
 
 def is_box(name):
@@ -217,9 +206,8 @@ class Context:
     MoonrakerError.
     """
 
-    def __init__(self, name, *, printer_data=PRINTER_DATA, version=None, app=None):
+    def __init__(self, name, *, printer_data=PRINTER_DATA, version=None):
         self.name = name
-        self.app = app or {}  # the touchscreen app's APP_BUILDS entry
         self.printer_data = printer_data
         self.version = version if version is not None else (firmware_version() or "")
         self.serial_number = serial_number()
@@ -388,14 +376,10 @@ async def _forever(coroutine_function, name):
         await asyncio.sleep(RECONNECT_SECONDS)
 
 
-async def serve(context, *, socket_path=SOCKET, patched=lambda: patched_app() is not None):
+async def serve(context, *, socket_path=SOCKET):
     for task in context._tasks:
         asyncio.ensure_future(_forever(task, getattr(task, "__qualname__", "task")))
     while True:
-        if not patched():
-            LOG.info("the touchscreen app is not Valve Oil's patched build; leaving its duties to it")
-            while not patched():
-                await asyncio.sleep(APP_CHECK_SECONDS)
         try:
             await _connect_once(context, socket_path)
         except (OSError, MoonrakerError, asyncio.TimeoutError) as exc:
@@ -746,21 +730,15 @@ def build(context):
     return context
 
 
-async def _wait_for_patched_app():
-    while True:
-        app = patched_app()
-        if app is not None:
-            return app
-        LOG.info("the touchscreen app is not Valve Oil's patched build; leaving its duties to it")
-        await asyncio.sleep(APP_CHECK_SECONDS)
-
-
 def main():
     logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s", stream=sys.stdout)
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    name = agent_name()
+    if name is None:
+        LOG.error("QIDI's firmware manifest %s doesn't name the printer", FIRMWARE_MANIFEST)
+        return 1
     loop = asyncio.get_event_loop()
-    app = loop.run_until_complete(_wait_for_patched_app())
-    context = build(Context(app["name"], app=app))
+    context = build(Context(name))
     loop.run_until_complete(serve(context))
     return 0
 

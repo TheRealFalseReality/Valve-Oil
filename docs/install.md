@@ -157,7 +157,7 @@ Valve Oil now:
 
 The touchscreen app also no longer reports the printer to QIDI's cloud, checks QIDI's servers for firmware updates, starts QIDI's P2P remote access, pauses a print for QIDI's AI detection, or runs `ntpdate`, which isn't installed on these printers. Nothing pauses for AI detection, since Valve Oil [keeps it off](settings.md#qidis-ai-detection).
 
-This applies to the touchscreen apps of Max 4 firmware `01.01.07.01` and `01.01.07.02`, Plus 5 firmware `01.01.02.01` and `01.01.02.02`, and Smart 5 firmware `01.01.02.01`. With any other app, as after a QIDI firmware update until Valve Oil is installed again, the app does all of this itself and Valve Oil does none of it; the printer is kept off QIDI's servers either way. Uninstall puts QIDI's app back, which takes all of it back. Valve Oil's side logs to `journalctl -u vo-qidi-agent`.
+Uninstall puts QIDI's app back, which takes all of it back. Valve Oil's side logs to `journalctl -u vo-qidi-agent`.
 
 ## Slicer start G-code
 

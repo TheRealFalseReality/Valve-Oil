@@ -47,16 +47,16 @@ class Printer:
             self.events.remove(event)
             event[1]()
 
-    def run(self, *, patched=True, took_over=False):
+    def run(self):
         def restart():
             if self.print_started:
                 raise MONITOR.PrintRunning("a print is running or paused")
             self.restarts += 1
 
         return MONITOR.run(str(self.data), boxes_now=lambda: MONITOR.connected(str(self.by_id)),
-                           patched=lambda: patched, busy=lambda: self.busy, restart=restart,
+                           busy=lambda: self.busy, restart=restart,
                            clock=lambda: self.now, sleep=self.sleep, say=lambda message: None,
-                           took_over=lambda: took_over, by_id=str(self.by_id))
+                           by_id=str(self.by_id))
 
     def record(self) -> dict:
         return json.loads((self.data / MONITOR.RECORD).read_text())["boxes"]
@@ -156,24 +156,18 @@ class BoxConfigTests(unittest.TestCase):
         for path in (backup, *kept):
             path.write_text("[printer]\n")
 
-        # With an app that still does these itself, the monitor leaves them to it.
-        printer.run(took_over=False)
-        self.assertIn("1.0.11", mcu_id.read_text())
-        self.assertTrue(backup.exists())
-
-        # Taken over: the app's exact file for the mainboard connected, and the backups go; Klipper isn't restarted
-        # for it, as the app didn't.
-        restarts = printer.restarts
-        printer.run(took_over=True)
+        # The app's exact file for the mainboard connected, and the backups go. Klipper restarts once, for the Box's
+        # box.cfg, and not for MCU_ID.cfg, as the app didn't.
+        printer.run()
         self.assertEqual(mcu_id.read_text(), f"[mcu]\nserial: {mainboard}\nrestart_method: command\n")
         self.assertFalse(backup.exists())
         self.assertTrue(all(path.exists() for path in kept))
-        self.assertEqual(printer.restarts, restarts)
+        self.assertEqual(printer.restarts, 1)
 
         # Without a mainboard on USB, as on a Smart 5 whose mainboard is on a UART, nothing is touched.
         mainboard.unlink()
         backup.write_text("[printer]\n")
-        printer.run(took_over=True)
+        printer.run()
         self.assertIn("1.0.12", mcu_id.read_text())
         self.assertTrue(backup.exists())
 
@@ -249,14 +243,10 @@ class BoxConfigTests(unittest.TestCase):
                     MONITOR.restart_klipper(moonraker)
                 self.assertEqual(len(restarts), 0 if refused else 1)
 
-    def test_box_cfg_is_left_to_the_app_or_the_operator_when_valve_oil_doesnt_own_it(self):
+    def test_box_cfg_is_left_to_the_operator_when_valve_oil_doesnt_own_it(self):
         # QIDI's firmware package installs a box.cfg of comments, which lists no Box.
         printer = Printer("# [include box1.cfg]\r\n# [include box2.cfg]\r\n# [include box3.cfg]\r\n# [include box4.cfg]")
         printer.plug("AAA")
-        package_file = printer.box_cfg.read_text()
-        # A touchscreen app without Valve Oil's patch keeps writing box.cfg itself.
-        printer.run(patched=False)
-        self.assertEqual((printer.box_cfg.read_text(), printer.restarts), (package_file, 0))
         printer.run()
         self.assertEqual(printer.box_cfg.read_text(), MONITOR.generate([printer.box("AAA")]))
         # A box.cfg in another layout, such as one edited by hand, stays as it is.
