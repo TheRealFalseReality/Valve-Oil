@@ -26,6 +26,15 @@
     "slicer": "Slicer",
     "print_again": "Imprimir de nuevo"
   },
+  "runout": {
+    "title": "{{slot}} se quedó sin filamento",
+    "hint": "Continúa desde otra ranura cargada, o carga una bobina nueva en {{slot}} y continúa desde ella. Reanudar vuelve a intentar {{slot}}.",
+    "continuing": "Cargando {{slot}} y reanudando la impresión…",
+    "same_filament": "Mismo filamento",
+    "refilled": "Bobina nueva",
+    "unknown_filament": "Filamento desconocido",
+    "none_loaded": "Ninguna ranura del Box tiene filamento. Carga una bobina para continuar."
+  },
   "ready": {
     "title": "Lista para imprimir",
     "last_finished": "Última impresión, terminada {{ago}}",

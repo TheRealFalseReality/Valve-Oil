@@ -349,3 +349,22 @@ export function boxHeatLimiters(box: BoxState, boxNumber: number): QidiBoxSlot[]
 export function slotByIndex(box: BoxState, index: number | null | undefined) {
   return index == null ? undefined : box.slots.find((s) => s.index === index)
 }
+
+// ---- continuing a print paused by a Box slot runout (VO_RUNOUT_CONTINUE) ----
+export interface RunoutChoices {
+  ranOut: QidiBoxSlot | null
+  /** A loaded slot holding the same filament as the one that ran out. */
+  suggested: QidiBoxSlot | null
+  /** Every other loaded slot, the refilled one that ran out among them, in slot order. */
+  others: QidiBoxSlot[]
+}
+
+// The filament QIDI's automatic reload matches on: color, filament, and vendor (as qidiBoxReloadGroups).
+const sameFilament = (a: QidiBoxSlot, b: QidiBoxSlot) => !!a.color && !!a.name && a.color === b.color && a.name === b.name && a.vendor === b.vendor
+
+export function runoutChoices(slots: QidiBoxSlot[], runoutSlot: number): RunoutChoices {
+  const ranOut = slots.find((s) => s.index === runoutSlot) ?? null
+  const loaded = slots.filter((s) => s.index !== QIDI_BOX_EXTERNAL_SLOT && s.present)
+  const suggested = (ranOut && loaded.find((s) => s.index !== runoutSlot && sameFilament(ranOut, s))) ?? null
+  return { ranOut, suggested, others: loaded.filter((s) => s !== suggested) }
+}

@@ -432,6 +432,11 @@ class BoxStepper:
         self.stepper = self.extruder_stepper.stepper
         self.enabled = False
 
+    def get_status(self, eventtime=None):
+        # The slot's inlet sensor, r_endstop_state, published as runout_button: 0 with filament at the inlet
+        # (harness, openspec/observations/qidi-box/state-and-commands.md). rfid_state isn't modelled.
+        return {"runout_button": 0 if self.slot in self.vendor.inlets else 1}
+
     def sync_unbind_extruder(self):
         if self.extruder_stepper.synced:
             self.extruder_stepper.sync_to_extruder("")

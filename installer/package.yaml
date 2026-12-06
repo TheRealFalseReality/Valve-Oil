@@ -245,6 +245,7 @@ install:
       - "box_spool_roll.cfg"
       - "box_humidity.cfg"
       - "box_dry_guard.cfg"
+      - "box_runout_continue.cfg"
       - "print_guard.cfg"
       - "box_circulation.cfg"
       - "box_rfid.cfg"
@@ -322,6 +323,9 @@ install:
     - id: box_dry_guard
       source: "klipper/extras/box_dry_guard.py"
       destination: "klippy/extras/vo_box_dry_guard.py"
+    - id: box_runout_continue
+      source: "klipper/extras/box_runout_continue.py"
+      destination: "klippy/extras/vo_box_runout_continue.py"
     - id: print_guard
       source: "klipper/extras/print_guard.py"
       destination: "klippy/extras/vo_print_guard.py"
