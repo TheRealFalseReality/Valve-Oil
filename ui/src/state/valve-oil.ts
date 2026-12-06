@@ -27,6 +27,7 @@ import {
   voSupportBundle,
   VO_STATUS_RECONNECT_PATIENCE_MS,
   type VoKlipperTree,
+  type VoScreenApp,
   type VoStatus,
   type VoStatusBlocker,
   type VoStatusView,
@@ -72,6 +73,11 @@ export type ValveOilState = {
   klipperError: string
   /** Why the printer refused the switch, when it said. */
   klipperBlockedBy: VoStatusBlocker[]
+  /** The touchscreen app a switch is being asked for, until the printer answers. */
+  screenRequest: VoScreenApp | null
+  screenError: string
+  /** Why the printer refused the touchscreen switch, when it said. */
+  screenBlockedBy: VoStatusBlocker[]
 }
 
 // The same keys as the Fluidd fork's section: both are served from the printer's one origin, so a result closed in
@@ -141,6 +147,9 @@ export const valveOil = createStore<ValveOilState>({
   klipperRequest: null,
   klipperError: '',
   klipperBlockedBy: [],
+  screenRequest: null,
+  screenError: '',
+  screenBlockedBy: [],
 })
 
 const patch = (changes: Partial<ValveOilState>) => valveOil.set((s) => ({ ...s, ...changes }))
@@ -426,6 +435,35 @@ export async function switchKlipper(use: VoKlipperTree) {
 }
 
 export const clearKlipperError = () => patch({ klipperError: '', klipperBlockedBy: [] })
+
+/**
+ * Puts the chosen app on the touchscreen. The printer starts the installer's switch as a job, which stops the app that
+ * runs, records the choice, and starts the chosen one; the status says while it runs and how it ended.
+ */
+export async function switchScreen(use: VoScreenApp) {
+  if (screenSwitchDisabled(valveOil.get())) return
+  patch({ screenRequest: use, screenError: '', screenBlockedBy: [] })
+  try {
+    const job = parseVoStatusJob(await request('/screen', 'POST', undefined, { use }))
+    const status = valveOil.get().status
+    if (job && status) patch({ status: { ...status, job } })
+  } catch (e) {
+    patch({
+      screenError: errorText(e),
+      screenBlockedBy: e instanceof VoStatusRequestError && e.status === 409 ? e.blockedBy : [],
+    })
+  } finally {
+    patch({ screenRequest: null })
+  }
+  poll()
+}
+
+export const clearScreenError = () => patch({ screenError: '', screenBlockedBy: [] })
+
+/** A touchscreen switch is running. */
+export const screenSwitching = (s: ValveOilState) => s.status?.job?.kind === 'screen' && s.status.job.state === 'running'
+
+export const screenSwitchDisabled = (s: ValveOilState) => s.status?.screen == null || s.screenRequest != null || screenSwitching(s) || reconnecting(s)
 
 export const klipperSwitchDisabled = (s: ValveOilState) => s.status?.klipper == null || s.klipperRequest != null || reconnecting(s)
 
