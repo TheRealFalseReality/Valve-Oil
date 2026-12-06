@@ -10,6 +10,7 @@ import { fmtLength } from '../components/Panels'
 import { TuneDialog } from '../components/printing/TunePanel'
 import { ExcludeObjectsButton } from '../components/printing/ExcludeObjects'
 import { PauseAtLayerButton } from '../components/printing/PauseAtLayer'
+import { RunoutContinue } from '../components/printing/RunoutContinue'
 import { CameraDeck } from '../components/home-deck/CameraDeck'
 import { MacrosDeck } from '../components/home-deck/Deck'
 import { OutputsDeck } from '../components/home-deck/OutputsCard'
@@ -17,10 +18,12 @@ import { BoxDeck } from '../components/home-deck/BoxDeck'
 import { ExternalSpoolDeck } from '../components/home-deck/ExternalSpoolDeck'
 import { ToolheadCard } from '../components/home-deck/ToolheadCard'
 import { TempsCard } from '../components/home-deck/TempsCard'
+import { PhoneFoldTitle, usePhoneFold } from '../components/home-deck/fold'
 import { attempt } from '../components/toast'
 import { client, onKlippyReady, runGcode, useConnected } from '../state/printer'
 import { useBoxPresent } from '../state/box'
 import { jobProgress, remainingSeconds, useJob, useResuming } from '../state/job'
+import { useRunout } from '../state/runout'
 import { fileHistory, thumbnailUrl, useFileMeta, useFiles, useGcodesFile, useHistory, type HistoryJob } from '../state/files'
 import { discardPowerLoss, resumeAllowedNow, resumePowerLoss, usePowerLossOffer, type PowerLossOffer } from '../state/power-loss'
 import { displayName, fmtAgo, fmtDuration, fmtEta } from '../lib/format'
@@ -113,6 +116,7 @@ export function JobCard() {
   const [resumeSent, setResumeSent] = useState(false)
   const reported = useResuming()
   const resuming = job.state === 'paused' ? (reported ?? (resumeSent ? { heating: false, target: 0 } : null)) : null
+  const runout = useRunout()
   const resume = async () => {
     if (resuming) return
     setResumeSent(true)
@@ -173,6 +177,7 @@ export function JobCard() {
         </div>
       </div>
       {job.message && job.state !== 'printing' && !resuming && <div className={`rounded-lg px-3 py-2 text-ink ${job.state === 'error' ? 'tone-bad' : 'tone-warn'}`}>{job.message}</div>}
+      {runout && <RunoutContinue runout={runout} resuming={!!resuming} />}
       {!finished ? (
         <>
           <div className="flex items-end justify-between gap-3">
@@ -195,7 +200,7 @@ export function JobCard() {
             <Stat label={t('home.job.done_at')} value={fmtEta(remaining)} />
             <Stat label={t('home.job.elapsed')} value={fmtDuration(job.totalDuration)} />
           </div>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="flex flex-wrap gap-2 [&>button]:flex-auto">
             {resuming ? (
               <button className="btn btn-primary btn-lg px-2!" disabled>
                 <Loader2 size={14} className="spin" /> {t('home.job.resuming_button')}
@@ -354,20 +359,27 @@ export function RecentFiles({ jobs, className = '' }: { jobs: HistoryJob[] | nul
     if (files) saveLocal(RECENT_ROWS_KEY, String(recent.length))
   }, [files, recent.length])
   const reserved = files ? undefined : Math.min(Number(readLocal(RECENT_ROWS_KEY)) || 0, 20) * RECENT_ROW_PX
+  const fold = usePhoneFold('recent')
   return (
-    <section className={`card grow ${className}`}>
+    <section className={fold.open ? `card grow ${className}` : 'card folded'}>
       <h3 className="card-title">
-        <Folder size={14} /> {t('home.recent.title')}
-        <a href={href('files')} className="aside inline-flex items-center gap-1">
-          {t('home.recent.all')} <ChevronRight size={13} />
-        </a>
+        <PhoneFoldTitle fold={fold}>
+          <Folder size={14} /> {t('home.recent.title')}
+        </PhoneFoldTitle>
+        {fold.open && (
+          <a href={href('files')} className="aside inline-flex items-center gap-1">
+            {t('home.recent.all')} <ChevronRight size={13} />
+          </a>
+        )}
       </h3>
-      <div className="grow-body -mx-1.5 max-wide:max-h-[340px] max-wide:overflow-auto" style={reserved ? { minHeight: Math.min(reserved, 340) } : undefined}>
-        {recent.map((f) => (
-          <FileRow key={f.path} path={f.path} last={f.history?.last} count={f.history?.count ?? 0} onOpen={() => setOpen(f.path)} />
-        ))}
-        {files && files.length === 0 && <div className="px-1.5 text-ink-3">{t('home.recent.none')}</div>}
-      </div>
+      {fold.open && (
+        <div className="grow-body -mx-1.5 max-wide:max-h-[340px] max-wide:overflow-auto" style={reserved ? { minHeight: Math.min(reserved, 340) } : undefined}>
+          {recent.map((f) => (
+            <FileRow key={f.path} path={f.path} last={f.history?.last} count={f.history?.count ?? 0} onOpen={() => setOpen(f.path)} />
+          ))}
+          {files && files.length === 0 && <div className="px-1.5 text-ink-3">{t('home.recent.none')}</div>}
+        </div>
+      )}
       {open && <PrintDialog filename={open} onClose={() => setOpen(null)} />}
     </section>
   )

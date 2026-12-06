@@ -9,7 +9,8 @@ from dataclasses import replace
 
 from . import earlier_names
 from .addons_cli import maybe_update_installed_addons
-from . import boot_logo, boot_path, errors, klipper_cfg, klipper_tree, messages, patches, progress, safety, update_window
+from . import (boot_logo, boot_path, camera, errors, klipper_cfg, klipper_tree, messages, patches, printer_disruption,
+               progress, safety, update_window)
 from .auto_update import (
     LOCK_HELD_ENV,
     adopt_legacy_enrollment,
@@ -46,6 +47,7 @@ from .compatibility import (
 from .config_transaction import FileChangePlan, apply_file_change_plan
 from .errors import (
     HaltedKlipperDidNotStartError,
+    InstallerError,
     KlipperNotReadyError,
     NewInstallKlipperNotReadyError,
     PreviousPackageValidationError,
@@ -90,7 +92,6 @@ from .source_patches import (
 )
 from .process_restart import (
     ProcessRestartError,
-    firmware_restart_url,
     read_printer_info,
     request_klipper_restart,
     restart_entries,
@@ -402,10 +403,11 @@ def run_install(
         )
     finally:
         if held and klipper_tree.release_hold(paths.printer_data_root):
-            # The next start is Valve Oil's Klipper again, with what this run installed.
+            # The next start is Valve Oil's Klipper again, with what this run installed. Never during a print: the
+            # next start, whenever it comes, still picks Valve Oil's Klipper.
             try:
                 request_klipper_restart(paths, urlopen=urlopen)
-            except ProcessRestartError:
+            except InstallerError:
                 pass
     return result
 
@@ -454,7 +456,7 @@ def _hold_valve_oil_klipper(*, paths, reporter, urlopen, sleep=time.sleep, attem
 
 
 def _request_firmware_restart(paths, *, urlopen) -> None:
-    request = urllib.request.Request(firmware_restart_url(paths.moonraker_url), data=b"", method="POST")
+    request = urllib.request.Request(printer_disruption.firmware_restart_url(paths), data=b"", method="POST")
     try:
         with urlopen(request, timeout=10) as response:
             response.read()
@@ -744,7 +746,7 @@ def _execute_install(
             reporter=reporter,
             state=state,
             state_path=state_path,
-            input_stream=None,  # the AI detection answer is in system_options (install_flow.py)
+            input_stream=None,  # the install asked its questions before it started (install_flow.py)
             cli_options=system_options,
             environ=environ,
             auto_update_child=environ.get(LOCK_HELD_ENV) == "1",
@@ -770,7 +772,7 @@ def _execute_install(
                 # The failed process loaded the files that were just put back; start one with the files on disk.
                 try:
                     request_klipper_restart(paths, urlopen=urlopen)
-                except ProcessRestartError:
+                except InstallerError:
                     pass
         else:
             # Once the state is committed, Valve Oil's files stay installed: the system changes and boot logo that
@@ -801,6 +803,7 @@ def _execute_install(
     # The update check runs the bundle in the printer user's home; it is this one from now on.
     settle_installed_bundle(paths, environ)
     apply_auto_update_answer(paths=paths, reporter=reporter, answer=auto_updates, environ=environ)
+    camera.after_install(paths, reporter=reporter, urlopen=urlopen)
     progress.step(progress.RESTART_KLIPPER, reporter)
     if klipper_halted:
         pass  # restarted on the installed files before anything else changed
@@ -896,10 +899,12 @@ def _collect_install_patch_results(
     for patch in _active_install_patches(manifest, detected_firmware):
         path = paths.printer_data_root / patch.file
         text = klipper_cfg.read_text(path)
-        resolved = klipper_cfg.resolve_unique_option(text, patch.section, patch.option)
+        current = klipper_cfg.option_value(
+            text, patch.section, patch.option, absent_ok=patches.expects_absent(patch)
+        )
         results.append(
             patches.classify_install_patch(
-                resolved.value, patch, detected_firmware, prior_state
+                current, patch, detected_firmware, prior_state
             )
         )
     for patch in _active_install_section_patches(manifest, detected_firmware):
@@ -935,7 +940,8 @@ def _build_install_file_changes(*, paths: RuntimePaths, manifest: Manifest, patc
             file_plan.replace_text(
                 path,
                 klipper_cfg.set_option_value(
-                    text, result.section, result.option, result.desired
+                    text, result.section, result.option, result.desired,
+                    add_missing=patches.expects_absent(result),
                 ),
             )
     for ensure_line in manifest.install.ensure_lines:

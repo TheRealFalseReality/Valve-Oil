@@ -39,7 +39,14 @@
     "open_issue": "Open an issue",
     "support_error": "The support bundle couldn't be downloaded: {{error}}",
     "last_checked": "Last checked for updates {{time}}",
-    "checking": "Checking…"
+    "checking": "Checking…",
+    "check_now": "Check now",
+    "checking_now": "Checking for updates…",
+    "never_checked": "Not checked for updates yet",
+    "check_now_failed": "The check for updates didn't finish.",
+    "check_now_failed_message": "The check for updates didn't finish: {{message}}",
+    "check_now_blocked": "The check couldn't start. {{reasons}}",
+    "check_now_error": "The check couldn't be started: {{error}}"
   },
   "window": {
     "title": "Update window",
@@ -99,6 +106,7 @@
     "code": {
       "run_in_progress": "Available once the running update finishes.",
       "installer_busy": "Valve Oil is checking for updates or installing. Available once it finishes.",
+      "check_running": "Valve Oil is checking for updates. Available once the check finishes.",
       "printing": "A print is running or paused. Available once it finishes.",
       "heaters_on": "A heater is on. Available once every heater is off.",
       "printer_state_unknown": "Klipper hasn't said whether the printer is idle. Available once it's ready.",
@@ -240,7 +248,7 @@
     "title": "Uninstall Valve Oil",
     "sub": "Puts QIDI's Fluidd, Klipper and Moonraker files, and touchscreen app back, and removes Valve Oil UI. The firmware stays as it is.",
     "button": "Uninstall",
-    "confirm": "Uninstall Valve Oil from this printer? It puts back everything Valve Oil changed in QIDI's files: QIDI's Fluidd, Klipper and Moonraker files, and QIDI's touchscreen app, which offers QIDI's firmware updates again. It removes Valve Oil UI, this page included, and turns automatic updates off. The QIDI firmware and the board firmware stay as they are. Klipper and Moonraker restart while it runs, so the printer can't be used for a few minutes.",
+    "confirm": "Uninstall Valve Oil from this printer? It puts back everything Valve Oil changed in QIDI's files: QIDI's Fluidd, Klipper and Moonraker files, and QIDI's touchscreen app, which offers QIDI's firmware updates again. It removes Valve Oil UI, this page included, and turns automatic updates off. It also puts QIDI's firmware back on the toolhead board (THR), the mainboard, and the USB Boxes that run Valve Oil's. The QIDI firmware version stays as it is. Klipper and Moonraker restart several times while it runs, so the printer can't be used for up to ten minutes. Keep it powered on until it finishes.",
     "undo_optimizations": "Also undo the OS optimizations",
     "undo_optimizations_sub": "Puts back QIDI's settings for swap, the CPU, storage, package sources, and the services Valve Oil turned off. If that needs a restart, the printer restarts when the uninstall finishes.",
     "running_title": "Uninstalling Valve Oil",

@@ -10,8 +10,8 @@
 //
 // Kept free of Vue and the store: Valve Oil UI ports this file and its spec.
 //
-// Valve Oil UI: the status's klipper block (which Klipper runs, and switching between QIDI's and Valve Oil's) was
-// added here first; the Fluidd fork doesn't have it yet.
+// Valve Oil UI: the status's klipper block (which Klipper runs, and switching between QIDI's and Valve Oil's), and
+// check.running and check_now (Check now), were added here first; the Fluidd fork doesn't have them.
 //
 // Valve Oil UI: the few texts this file writes itself, rather than passing on the printer's, are looked up with t()
 // when they're used. The service's own text (messages, step labels) is English and is shown as it arrives.
@@ -184,6 +184,22 @@ export interface VoStatusUpdateNow {
   blocked_by: VoStatusBlocker[];
 }
 
+export type VoCheckNowState = 'running' | 'done' | 'failed'
+
+/** The update check Check now started last. */
+export interface VoCheckNowLast {
+  /** done: it published what it found, which check holds; failed: it ended without, for error's reason. */
+  state: VoCheckNowState;
+  started_at: string | null;
+  finished_at: string | null;
+  error: string | null;
+}
+
+/** Whether Check now would start an update check now, in Update now's shape, and the check it started last. */
+export interface VoStatusCheckNow extends VoStatusUpdateNow {
+  last: VoCheckNowLast | null;
+}
+
 /** A Klipper tree: Valve Oil's (upstream Klipper with QIDI's changes, chosen by default where installed) or QIDI's. */
 export type VoKlipperTree = 'valve_oil' | 'qidi'
 
@@ -251,7 +267,11 @@ export interface VoStatus {
     message: string;
     /** When the next automatic check is due. */
     next_at: string | null;
+    /** An update check runs now, the timer's or Check now's; false from a service that doesn't say. */
+    running: boolean;
   };
+  /** Check now; null from a service without it. */
+  check_now: VoStatusCheckNow | null;
   pending: VoStatusPending[];
   boards: VoStatusBoard[];
   run: VoStatusRun | null;
@@ -389,6 +409,19 @@ export interface VoStatusView {
   updateNow: VoUpdateNowView;
   /** The prefilled support issue, offered with the support bundle; null when the printer can't make the bundle. */
   supportIssueUrl: string | null;
+  /** Check now: null when the printer doesn't offer it. */
+  checkNow: VoCheckNowView | null;
+}
+
+export interface VoCheckNowView {
+  /** An update check runs now. */
+  checking: boolean;
+  /** Whether Check now can start one now. */
+  allowed: boolean;
+  /** Why it can't, other than a check running already. */
+  blockedBy: VoStatusBlocker[];
+  /** Why the last check Check now started ended without finding out what's waiting; null when it didn't. */
+  failed: string | null;
 }
 
 /** What to do after a status request fails. */
@@ -424,6 +457,7 @@ const MAX_ISSUE_URL = 8000
 export const VO_UPDATE_NOW_BLOCKERS: readonly string[] = [
   'run_in_progress',
   'installer_busy',
+  'check_running',
   'printing',
   'heaters_on',
   'printer_state_unknown',
@@ -690,6 +724,30 @@ const parseUpdateNow = (value: unknown): VoStatusUpdateNow | null => (
     : null
 )
 
+const CHECK_NOW_STATES: VoCheckNowState[] = ['running', 'done', 'failed']
+
+const parseCheckNowLast = (value: unknown): VoCheckNowLast | null => (
+  isRecord(value) && CHECK_NOW_STATES.includes(value.state as VoCheckNowState)
+    ? {
+        state: value.state as VoCheckNowState,
+        started_at: optionalText(value.started_at),
+        finished_at: optionalText(value.finished_at),
+        error: optionalText(value.error)
+      }
+    : null
+)
+
+const parseCheckNow = (value: unknown): VoStatusCheckNow | null => {
+  const allowed = parseUpdateNow(value)
+
+  return allowed && isRecord(value) ? { ...allowed, last: parseCheckNowLast(value.last) } : null
+}
+
+/** Reads the check a Check now request started. */
+export const parseVoCheckNowAnswer = (value: unknown): VoStatusCheckNow | null => (
+  isRecord(value) ? parseCheckNow(value.check_now) : null
+)
+
 const parseBoard = (value: Record<string, unknown>): VoStatusBoard | null => {
   const id = optionalText(value.id)
 
@@ -809,8 +867,10 @@ export const parseVoStatus = (value: unknown): VoStatus | null => {
       at: optionalText(check.at),
       result: check.result === 'ok' || check.result === 'failed' ? check.result : null,
       message: text(check.message),
-      next_at: optionalText(check.next_at)
+      next_at: optionalText(check.next_at),
+      running: check.running === true || parseCheckNowLast(record(value.check_now).last)?.state === 'running'
     },
+    check_now: parseCheckNow(value.check_now),
     pending: records(value.pending)
       .map(parsePending)
       .filter((item): item is VoStatusPending => item != null),
@@ -1085,7 +1145,27 @@ export const voStatusView = (status: VoStatus, now: number = Date.now()): VoStat
     updating,
     update,
     updateNow: updateNowView(status, update),
-    supportIssueUrl: status.support_issue_url
+    supportIssueUrl: status.support_issue_url,
+    checkNow: checkNowView(status)
+  }
+}
+
+const checkNowView = (status: VoStatus): VoCheckNowView | null => {
+  const checkNow = status.check_now
+
+  if (checkNow == null) {
+    return null
+  }
+
+  const last = checkNow.last
+  // A check published since, such as the timer's, says what's waiting again; timestamps are ISO 8601 UTC to the second.
+  const since = last?.started_at != null && status.check.at != null && status.check.at >= last.started_at
+
+  return {
+    checking: status.check.running,
+    allowed: checkNow.allowed && !status.check.running,
+    blockedBy: checkNow.blocked_by.filter(blocker => blocker.code !== 'check_running'),
+    failed: last?.state === 'failed' && !since ? last.error ?? '' : null
   }
 }
 
@@ -1127,7 +1207,7 @@ export const voStatusPollInterval = (status: VoStatus | null, reconnecting = fal
     return VO_STATUS_POLL_RECONNECT_MS
   }
 
-  return status?.busy
+  return status?.busy || status?.check.running
     ? VO_STATUS_POLL_BUSY_MS
     : VO_STATUS_POLL_IDLE_MS
 }

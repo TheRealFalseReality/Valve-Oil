@@ -10,12 +10,10 @@ Boxes are flashed in the same run.
 from __future__ import annotations
 
 import importlib.util
-import json
 from functools import lru_cache
 from pathlib import Path
 
 from .errors import InstallerError
-from .qidiclient_firmware_popup import BUILDS
 
 MONITOR_OPERATION = "box_monitor"
 UNIT_OPERATION = "box_monitor_unit"
@@ -28,8 +26,6 @@ MONITOR_PAYLOAD = Path(__file__).resolve().parents[1] / "system/vo_box_monitor.p
 MONITOR_MARKER = "# vo:box-monitor\n"
 UNIT_MARKER = "# vo:box-monitor-unit\n"
 RULE_MARKER = "# vo:box-monitor-rule\n"
-# The monitor's data line, which the installed copy carries the reviewed app builds in.
-DATA_LINE = "APP_BUILDS = None\n"
 
 # Runs once at boot, for a Box removed while the printer was off, and whenever the udev rule starts it. Starting it while
 # it runs does nothing; it reads the Boxes again before it writes. It waits for installer runs and board operations,
@@ -55,15 +51,12 @@ WantedBy=multi-user.target
 # as a Box by the same test.
 _START = 'RUN+="/bin/systemctl --no-block start ' + UNIT + '"'
 RULE_CONTENT = RULE_MARKER + f"""\
-# Starts Valve Oil's Box monitor when a USB QIDI Box connects or disconnects. Installed by Valve Oil.
+# Starts Valve Oil's Box monitor when a USB QIDI Box connects or disconnects, or the mainboard connects. Installed by Valve Oil.
 ACTION=="add|remove", SUBSYSTEM=="tty", ENV{{ID_VENDOR}}=="Klipper", ENV{{ID_MODEL}}=="02.03*", {_START}
 ACTION=="add|remove", SUBSYSTEM=="tty", ENV{{ID_VENDOR}}=="Klipper", ENV{{ID_MODEL}}=="*QIDI_BOX_V*", {_START}
+ACTION=="add", SUBSYSTEM=="tty", ENV{{ID_VENDOR}}=="Klipper", ENV{{ID_MODEL}}=="02.01*", {_START}
+ACTION=="add", SUBSYSTEM=="tty", ENV{{ID_VENDOR}}=="Klipper", ENV{{ID_MODEL}}=="*QIDI_MAIN_*", {_START}
 """
-
-
-def app_builds() -> dict[str, list]:
-    """Where each reviewed app build has its Box detector patch: file size to (offset, patched bytes in hex)."""
-    return {str(build.size): [build.detector.offset, build.detector.patched.hex()] for build in BUILDS.values()}
 
 
 @lru_cache(maxsize=1)
@@ -72,19 +65,8 @@ def _payload() -> str:
         source = MONITOR_PAYLOAD.read_text(encoding="utf-8")
     except OSError as exc:
         raise InstallerError(f"The Box monitor is missing from the package: {exc}") from exc
-    if not source.startswith(MONITOR_MARKER) or source.count(DATA_LINE) != 1:
-        raise InstallerError("The Box monitor lacks its package marker or data line.")
-    return source
-
-
-def monitor_source() -> str:
-    """The installed monitor: the bundled monitor with the reviewed app builds in it."""
-    return _with_builds(json.dumps(app_builds(), sort_keys=True))
-
-
-@lru_cache(maxsize=4)
-def _with_builds(builds: str) -> str:
-    source = _payload().replace(DATA_LINE, f"APP_BUILDS = {builds}\n")
+    if not source.startswith(MONITOR_MARKER):
+        raise InstallerError("The Box monitor lacks its package marker.")
     compile(source, "vo_box_monitor.py", "exec")
     return source
 
@@ -105,7 +87,7 @@ def _patch_created(current: str, desired: str, marker: str, name: str) -> str:
 
 
 def patch_monitor(current: str) -> str:
-    return _patch_created(current, monitor_source(), MONITOR_MARKER, MONITOR_FILE)
+    return _patch_created(current, _payload(), MONITOR_MARKER, MONITOR_FILE)
 
 
 def patch_unit(current: str) -> str:

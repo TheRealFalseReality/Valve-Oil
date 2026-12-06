@@ -2,3 +2,6 @@
 flowchart TD
   path["cooling"]
   M106 --> branch_exhaust_fan_leaves_chamber_heater_on["exhaust_fan_leaves_chamber_heater_on"]
+  M106 --> branch_polar_cooler_held_off_for_this_print["polar_cooler_held_off_for_this_print"]
+  VO_M1004 --> branch_polar_cooler_flush_uses_this_prints_choice["polar_cooler_flush_uses_this_prints_choice"]
+  branch_polar_cooler_flush_uses_this_prints_choice --> M106["M106"]

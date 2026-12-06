@@ -24,7 +24,9 @@ The fake Moonraker (`dev/fake-moonraker.mjs`) models a Max 4 on firmware 01.01.0
 | `box-busy` | A Box load running |
 | `box-failed` | A Box unload paused on `QDE_004_008` |
 | `stranded` | Filament stuck between the hub and the toolhead |
+| `external-box` | Two Boxes, the hub clear, and the external spool's filament at the toolhead while QIDI still records 1B as loaded |
 | `no-box` | No QIDI Box, the external spool loaded; a load waits 8 seconds for filament at the toolhead |
+| `runout` | The `printing` print paused because 1C, T2's slot, ran out; 2D holds the same filament. `VO_RUNOUT_CONTINUE` continues from a loaded slot after heating and loading for 8 seconds, `VO_RUNOUT_FAIL` makes the next one fail as a load QIDI couldn't finish, and `VO_RUNOUT_REFILL` puts a new spool in 1C. Resume with 1C still empty stays paused on `QDE_004_005` |
 
 `VO_BOX_RFID_WRITE` and `VO_BOX_RFID_TEST` write and scan made-up spool tags: 1A holds a QIDI tag, 1D (an empty slot, so the Box turns its spool) and 2C blank tags, 2A Elegoo data, and 2D a locked tag; 1B and 1C have none.
 
@@ -47,11 +49,13 @@ It also stands in for Valve Oil's status service at `/vo-status/api`, which feed
 | `reinstall` | Valve Oil's installed files are missing or changed, so the installed release waits to be installed again |
 | `dev` | A dev prerelease whose update check failed, which the screen leaves out |
 | `absent` | No status service (404), as on a printer without it |
+| `check-finds` | Nothing waiting; **Check now** finds a Valve Oil release after 4 seconds |
+| `check-fails` | The next **Check now** ends after 4 seconds without checking, as when another installer run holds the lock |
 | `uninstall-fails` | The next **Uninstall** stops partway with its output. Any other scenario's uninstall runs for about 15 seconds, with the service gone for 6 of them, then answers the status service and `version.json` with Fluidd's page, as nginx does once Valve Oil UI is removed |
 
-Every scenario sends `update_now`, `check.next_at`, `job.run_id`, `run.firmware_update` and `run.can_continue`, `pending[].reinstall`, and `boards[].waiting_for_firmware_update`, `release.channel` and `release.commit`, and `support.issue_url` as the service does, answers `GET /vo-status/api/support-bundle` with an empty zip, and the printer warnings Klipper would report for it (with **Details** and **Open a support issue** links).
+Every scenario sends `update_now`, `check.next_at`, `check.running` and `check_now` (**Check now** runs for 4 seconds and publishes a check), `job.run_id`, `run.firmware_update` and `run.can_continue`, `pending[].reinstall`, and `boards[].waiting_for_firmware_update`, `release.channel` and `release.commit`, and `support.issue_url` as the service does, answers `GET /vo-status/api/support-bundle` with an empty zip, and the printer warnings Klipper would report for it (with **Details** and **Open a support issue** links).
 
-Switch at runtime from the console with `VO_UPDATES NAME=<scenario>`. **Update now** runs the same simulated update from any of them. `npm run dev` proxies `/vo-status`, `/vo-addons`, and `/vo-screen` to `VO_PRINTER` (default `http://localhost:7125`), so point both at the same place, for example `VO_PRINTER=http://192.168.1.166 npm run dev` with `?moonraker=192.168.1.166`.
+Switch at runtime from the console with `VO_UPDATES NAME=<scenario>`. **Update now** runs the same simulated update from any of them. `npm run dev` proxies `/vo-status`, `/vo-addons`, and `/vo-remote-screen` to `VO_PRINTER` (default `http://localhost:7125`), so point both at the same place, for example `VO_PRINTER=http://192.168.1.166 npm run dev` with `?moonraker=192.168.1.166`.
 
 The fake is split by feature: `dev/fake-moonraker.mjs` is the core (printer state, the Box, Valve Oil's status service, scenarios) and each `dev/fake/*.mjs` adds one screen's methods, G-code, routes, and objects (see `dev/fake/README.md`). Their options:
 
@@ -63,14 +67,16 @@ The fake is split by feature: `dev/fake-moonraker.mjs` is the core (printer stat
 | `--addons <state>`, `VO_ADDONS NAME=<state>` | The add-ons service: `none`, `installed`, `linking`, `busy`, `foreign`, `failed`, `absent` |
 | `--diagnostics <scenario>`, `VO_DIAGNOSTICS NAME=<scenario>` | System → Diagnostics' fault check (`/vo-status/api/diagnostics`): `found` (the default: a Box step clock the installed release fixes and a QIDI error code), `clean`, `partial` (only the newest part of a large log read), `failed`, `idle` (no check run yet), `absent` (404, an older Valve Oil). A check runs for about 3 seconds |
 | `--lan-mode 0\|1\|none` | QIDI's LAN only mode off, on, or missing |
+| `--wifi <scenario>`, `VO_WIFI NAME=<scenario>` | Settings → Network (`/vo-status/api/wifi`) and Settings → Password (`/vo-status/api/password`): `wifi` (the default: on Wi-Fi, networks with a colon and quotes in their names), `ethernet` (on Ethernet, Wi-Fi not connected), `no-adapter`, `root-refused` (the scan and a password change fail as `systemd-run` can't start them as root), `absent` (404, an older Valve Oil). A scan runs for about 3 seconds and is refused during a print. A join takes about 5 seconds, and every network's password is `valve-oil-1`. Neighbours turns out to be out of range and ☕ Kitchen never answers. On Wi-Fi the printer stops answering the Wi-Fi requests while it joins, as a page that reaches it over Wi-Fi loses it. The `qidi` password starts as `qiditech`, and a change takes about a second |
 | `--klipper <state>`, `VO_KLIPPER_STATE NAME=<state>` | Which Klipper runs, for **Settings → Klipper**: `off` (QIDI's, the default), `on` (Valve Oil's), `fallback` (Valve Oil's chosen, QIDI's running with the printer warning; trying again fails again), `not-installed`, `absent` (a status service without it). Switching, from the screen or with `VO_KLIPPER USE=VALVE_OIL\|QIDI`, restarts Klipper for 4 seconds and is refused during a print |
-| `--spoolman` | Loads Moonraker's `spoolman` component with made-up spools |
+| `--spoolman` | Loads Moonraker's `spoolman` component with made-up spools. Without this flag, connect it from **Settings → Add-ons** using `http://127.0.0.1:7125/spoolman` (or your fake's port). Any other address simulates an unreachable server. |
+| `VO_SPOOLMAN_TAG SLOT=<n> [TAG=<name>]` | A QIDI read of a slot's spool tag, as vo_box_rfid reports it, for the Spoolman card's slot spools. A tag the fake hasn't given a spool clears the slot's spool and lists it as a new spool; `a1` and `b1` are 1A's and 1B's tags |
 | `--power-loss [layer]`, `VO_POWER_LOSS [LAYER=32] [FILE=<path>]` | A print cut off by a power cut, for Home's **Print interrupted**: the printer starts idle with an interrupted job on top of history and QIDI's recorded layer (32 unless given). The command cuts the power at any time, stopping a running print and restarting Klipper. **Resume print** (`printer.print.power_off_print`) prints the file from that layer, and **Discard** (`server.history.update.one_job_id`) marks the job cancelled |
 | `VO_KLIPPY_SHUTDOWN [SECONDS=30]` | Shuts Klipper down for a while, for the stop screen |
 | `--install ssh\|usb\|automatic`, `VO_INSTALL ORIGIN=<origin>` | Runs an install's steps, as the installer publishes them, for the Updates screen's steps, the banner, and the installer logs |
 | `--install-fail <step>`, `--install-interrupt <step>`, `VO_INSTALL FAIL=<step>` or `INTERRUPT=<step>` | Stops that install at that step (1-based), failed or interrupted |
 
-The G-code files it serves are generated: OrcaSlicer-style `.gcode` and QIDI Studio-style `.gcode.3mf`, with objects, feature types, retractions, fan changes, and a tool change, and the printing scenario moves through the file. It also has a `config` folder, logs, history, a job queue, timelapse videos, cameras, services, the touchscreen stream at `/vo-screen/ws`, bed meshes, and the add-ons service.
+The G-code files it serves are generated: OrcaSlicer-style `.gcode` and QIDI Studio-style `.gcode.3mf`, with objects, feature types, retractions, fan changes, and a tool change, and the printing scenario moves through the file. It also has a `config` folder, logs, history, a job queue, timelapse videos, cameras, services, the touchscreen stream at `/vo-remote-screen/ws`, bed meshes, and the add-ons service.
 
 `npm run build` writes `dist/`, which the fake serves at `http://localhost:7125/valve-oil/`, the same layout as the printer.
 

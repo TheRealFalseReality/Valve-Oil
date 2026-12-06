@@ -18,14 +18,45 @@
         "start": "{% set p = params.P|default(0)|int %}"
       },
       "must_include_order": [
-        "{% if p == 3 and printer[\"fan_generic chamber_circulation_fan\"] is defined %}",
-        "printer.vo_chamber_exhaust_guard.stopped",
-        "SET_FAN_SPEED FAN=chamber_circulation_fan SPEED={speed}"
+        "{%- if p == 3 and printer[\"fan_generic chamber_circulation_fan\"] is defined -%}",
+        "_VO_EXHAUST_FAN SPEED={speed}"
       ],
       "must_not_include": [
         "SET_HEATER_TEMPERATURE",
         "M141",
         "TURN_OFF_HEATERS"
+      ]
+    },
+    {
+      "name": "polar_cooler_held_off_for_this_print",
+      "source_macro": "M106",
+      "condition": "P4 on a printer with the polar cooler pin; the polar cooler was turned off for this print in Valve Oil UI's print dialog, so the print file's M106 P4 S255 leaves it off and M106 P4 S0 still turns it off",
+      "slice": {
+        "start": "{%- if p == 4 and printer[\"output_pin polar_cooler\"] is defined -%}"
+      },
+      "must_include_order": [
+        "{%- if on and printer.vo_print_choice.polar_cooler == 0 -%}",
+        "M118 Polar cooler left off, as chosen for this print",
+        "{%- else -%}",
+        "SET_PIN PIN=polar_cooler VALUE={1 if on else 0}"
+      ],
+      "must_not_include": [
+        "SAVE_VARIABLE"
+      ]
+    },
+    {
+      "name": "polar_cooler_flush_uses_this_prints_choice",
+      "source_macro": "VO_M1004",
+      "condition": "the Box flush's polar cooler step: the choice made for this print, else enable_polar_cooler",
+      "slice": {
+        "start": "{% set chosen = printer.vo_print_choice.polar_cooler %}"
+      },
+      "must_include_order": [
+        "printer.save_variables.variables.enable_polar_cooler|default(0) if chosen is none else chosen",
+        "M106 P4 S{polar_cooler}"
+      ],
+      "must_not_include": [
+        "SAVE_VARIABLE"
       ]
     }
   ],

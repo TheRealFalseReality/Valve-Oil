@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A fake Moonraker for developing Valve Oil UI without a printer.
 //
-//   node dev/fake-moonraker.mjs [--port 7125] [--scenario printing|idle|box-busy|box-failed|stranded|no-box]
+//   node dev/fake-moonraker.mjs [--port 7125] [--scenario printing|idle|box-busy|box-failed|stranded|external-box|no-box|runout]
 //                               [--updates none|release-off|firmware-printing|boards|running|failed|interrupted|refused|
 //                                          firmware-failed|firmware-rescue|closed-loop|thr-waiting|reinstall|dev|absent|
 //                                          uninstall-fails]
@@ -259,6 +259,11 @@ function applyScenario(name) {
   } else if (name === 'stranded') {
     vars().slot_sync = 'slot-1'
     st['filament_switch_sensor filament_switch_sensor'].filament_detected = false
+  } else if (name === 'external-box') {
+    // The external spool fed by hand after 1B's load: filament at the toolhead, the hub clear, QIDI still naming 1B.
+    vars().slot_sync = 'slot-1'
+    st.multi_color_controller.box.b_endstop_state = 1
+    st['filament_switch_sensor filament_switch_sensor'].filament_detected = true
   } else if (name === 'no-box') {
     // The external spool loaded to the toolhead, as the Home card's external spool shows it.
     Object.assign(vars(), { box_count: 0, enable_box: 0, slot_sync: 'slot16', last_load_slot: 'slot16' })
@@ -505,6 +510,7 @@ const fake = {
   voStatus: (fn) => voStatusHooks.push(fn),
   /** Stops Klipper and has it ready again after `seconds`, as a service restart does. */
   restartKlipper: (seconds) => klipperRestart(seconds),
+  closeMoonrakerSockets: () => { for (const ws of clients) ws.close(1012) },
   /** G-code commands with their help text, for gcode.commands and printer.gcode.help. */
   commands: (map) => Object.assign(extraCommands, map),
   /** configfile.settings sections. */
@@ -803,7 +809,7 @@ setInterval(() => {
 // Pick a starting state with --updates, or switch at runtime with `VO_UPDATES NAME=<scenario>`. Update now runs a
 // simulated update; with QIDI or board firmware waiting it takes Moonraker and this API away for a while, as the real
 // one restarts them.
-const UPDATE_SCENARIOS = ['none', 'release-off', 'firmware-printing', 'boards', 'running', 'failed', 'interrupted', 'refused', 'firmware-failed', 'firmware-rescue', 'closed-loop', 'thr-waiting', 'reinstall', 'dev', 'absent', 'uninstall-fails']
+const UPDATE_SCENARIOS = ['none', 'release-off', 'firmware-printing', 'boards', 'running', 'failed', 'interrupted', 'refused', 'firmware-failed', 'firmware-rescue', 'closed-loop', 'thr-waiting', 'reinstall', 'dev', 'absent', 'uninstall-fails', 'check-finds', 'check-fails']
 const ISSUE_URL =
   'https://github.com/thelegendtubaguy/valve-oil/issues/new?template=printer-support.yml&title=Box+1+bootloader+not+supported&printer=QIDI+Max+4&firmware=01.01.07.01&board=box1'
 // vo_status.py support_issue_url: the bug report form with what the printer knows filled in.
@@ -821,6 +827,7 @@ const BLOCKERS = {
   last_run_failed: "the last attempt didn't finish",
   run_in_progress: 'another update is still running',
   installer_busy: 'another installer run is in progress',
+  check_running: 'an update check is running',
   // As the service names the rescue to run, for the mainboard write the firmware-rescue scenario leaves unverified.
   recovery_required: "a mainboard firmware write wasn't verified; run ./mainboard-firmware.sh rescue first",
 }
@@ -897,6 +904,11 @@ function applyUpdates(name) {
     // Uninstall: the next one stops partway (uninstall-fails); once one finishes, Valve Oil UI and the service are gone.
     failUninstall: false,
     uninstalled: false,
+    // Check now (vo_status.py CheckNow): the check it started last, and what the next one finds (check-finds) or
+    // whether it ends without publishing (check-fails).
+    checkNow: null,
+    checkFinds: name === 'check-finds',
+    checkFails: name === 'check-fails',
   }
   const release = { kind: 'release', version: '26.11.12.1', current: '26.11.11.3', board: null, reinstall: false }
   const firmware = { kind: 'firmware', version: '01.01.07.01', current: '01.01.06.02', board: null, reinstall: false }
@@ -1035,15 +1047,19 @@ function voStatusBody() {
   if (vo.recovery) blockers.push('recovery_required')
   if (vo.run?.state === 'failed') blockers.push('last_run_failed')
   const running = vo.run?.state === 'running' || vo.job?.state === 'running'
+  const checking = vo.checkNow?.state === 'running'
   // vo_status.py _update_now: every reason POST api/update-now would refuse, read live.
-  const refusal = [running ? 'run_in_progress' : Date.now() < vo.installerBusyUntil ? 'installer_busy' : null, ...live, vo.recovery ? 'recovery_required' : null].filter(Boolean)
+  const refusal = [running ? 'run_in_progress' : Date.now() < vo.installerBusyUntil ? 'installer_busy' : checking ? 'check_running' : null, ...live, vo.recovery ? 'recovery_required' : null].filter(Boolean)
+  // vo_status.py _check_now: a check running, an update running, or the installer lock held.
+  const checkRefusal = [checking ? 'check_running' : null, running ? 'run_in_progress' : Date.now() < vo.installerBusyUntil ? 'installer_busy' : null].filter(Boolean)
   return {
     schema: 1,
     updated_at: iso(60),
     release: { installed: vo.release, channel: vo.channel, commit: vo.commit },
     printer: { id: 'max4', name: 'QIDI Max 4', firmware: vo.firmware, target_firmware: vo.target },
     auto_update: { enabled: vo.auto, experimental: vo.experimental, installed_build: 'a'.repeat(64), available_build: vo.experimental === vo.checkedExperimental ? (vo.experimental ? 'b' : 'a').repeat(64) : null, source_checked: vo.experimental == null ? null : vo.experimental === vo.checkedExperimental, scheduled: true, window: vo.window, timezone: vo.timezone, timezone_source: vo.timezoneSource, in_window: !outside },
-    check: { ...vo.check, next_at: nextCheck() },
+    check: { ...vo.check, next_at: nextCheck(), running: checking },
+    check_now: { allowed: checkRefusal.length === 0, blocked_by: checkRefusal.map((code) => ({ code, message: BLOCKERS[code] })), last: vo.checkNow },
     pending: vo.pending.map((item) => ({ ...item, blocked_by: vo.auto ? [...blockers.map((code) => ({ code, message: BLOCKERS[code] })), ...(outside ? [voWindowBlocker()] : [])] : [] })),
     boards: vo.boards,
     run: vo.run && { firmware_update: false, can_continue: false, ...vo.run, job: undefined },
@@ -1064,6 +1080,27 @@ const UNINSTALL_BLOCKERS = { ...BLOCKERS, firmware_update_pending: "a QIDI firmw
 function voUninstallOffer(running, live) {
   const codes = [running ? 'run_in_progress' : Date.now() < vo.installerBusyUntil ? 'installer_busy' : null, ...live, vo.continueFirmware ? 'firmware_update_pending' : null, vo.recovery ? 'recovery_required' : null].filter(Boolean)
   return { allowed: codes.length === 0, blocked_by: codes.map((code) => ({ code, message: UNINSTALL_BLOCKERS[code] })) }
+}
+
+// installer/runtime/cli.py auto-update --run --check-only, run by the status service's Check now: it publishes what's
+// waiting after a few seconds and installs nothing, whether or not automatic updates are on.
+function startCheck() {
+  const generation = voGeneration
+  vo.checkNow = { state: 'running', started_at: iso(), finished_at: null, error: null }
+  setTimeout(() => {
+    if (generation !== voGeneration) return
+    if (vo.checkFails) {
+      vo.checkFails = false
+      Object.assign(vo.checkNow, { state: 'failed', finished_at: iso(), error: 'Update check skipped because another installer run is in progress; the next check runs after it.' })
+      return
+    }
+    if (vo.checkFinds && !vo.pending.some((item) => item.kind === 'release')) vo.pending = [...vo.pending, { kind: 'release', version: '26.11.12.1', current: vo.release, board: null, reinstall: false }]
+    vo.check = { at: iso(), result: 'ok', message: '' }
+    vo.checkedExperimental = vo.experimental
+    Object.assign(vo.checkNow, { state: 'done', finished_at: iso() })
+    voWarnings()
+  }, 4000)
+  return { ...vo.checkNow }
 }
 
 // installer/runtime/uninstall.py, run by the status service: Moonraker and the service restart partway, and Valve Oil
@@ -1303,6 +1340,13 @@ async function statusApi(req, res, path) {
     if (blocked.length) return send(409, { error: `Update now can't start: ${blocked.map((b) => b.message).join('; ')}.`, blocked_by: blocked })
     const job = startUpdate()
     return send(202, { job: { ...job, log: [...job.log], message: job.log.at(-1), run_id: null } })
+  }
+  if (route === 'check-now') {
+    if (Object.keys(body).length) return send(400, { error: 'Check now takes no options.' })
+    const blocked = voStatus().check_now.blocked_by
+    if (blocked.length) return send(409, { error: `The update check can't start: ${blocked.map((b) => b.message).join('; ')}.`, blocked_by: blocked })
+    const last = startCheck()
+    return send(202, { check_now: { allowed: false, blocked_by: [{ code: 'check_running', message: BLOCKERS.check_running }], last } })
   }
   if (route === 'uninstall') {
     const keys = Object.keys(body)

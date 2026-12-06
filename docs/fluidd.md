@@ -8,10 +8,10 @@ QIDI no longer updates the Fluidd that ships with its printers, version 1.30.5 o
 
 ## What the installer does
 
-- **Installs the build in `~/vo-fluidd`** and has the printer's web server serve it instead of QIDI's `~/fluidd`, which is left untouched. Updates replace the whole build.
+- **Installs the build in `~/vo-fluidd`** and serves it instead of QIDI's `~/fluidd`, which is left untouched. Updates replace the whole build. See [Fluidd and the web server](under-the-hood.md#fluidd-and-the-web-server).
 - **Your settings, macros, and dashboard layout carry over,** because both versions keep them in the same place on the printer.
 - **To check which one you're using,** look at the footer of any Fluidd page. This project's build reads `fluidd: v` followed by its version, `-vo-`, and a commit ID.
-- **After installing,** close every Fluidd tab and open Fluidd again. After that, open tabs switch to a newly installed version by themselves within a few minutes, or as soon as the tab is shown again.
+- **After installing,** close every Fluidd tab and open Fluidd again. After that, open tabs switch to a new version by themselves.
 
 If the installer doesn't recognize QIDI's web server configuration for Fluidd, it leaves it alone and QIDI's Fluidd stays in use, with the fixes earlier versions made to its Box card.
 
@@ -19,7 +19,7 @@ If the installer doesn't recognize QIDI's web server configuration for Fluidd, i
 
 ## Printer screen
 
-The installer adds a small `vo-remote-screen` service that streams the printer's touchscreen to Fluidd's **Printer screen** card. It does no work until the card is expanded and only sends a new image when the screen changes. Only devices that can already use Fluidd can see the screen.
+The installer adds a small `vo-remote-screen` service that streams the printer's touchscreen to Fluidd's **Printer screen** card, and to Valve Oil UI's. It does no work until the card is expanded. Only devices that can already use Fluidd can see the screen.
 
 If the installer doesn't recognize the printer's web server configuration, the card says the screen is unavailable. Uninstall removes the service.
 

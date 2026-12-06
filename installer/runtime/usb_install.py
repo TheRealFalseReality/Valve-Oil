@@ -26,7 +26,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from . import errors, install_flow, install_screen, progress, safety
+from . import errors, install_flow, install_screen, printer_disruption, progress, safety
 from .progress_screen import ProgressScreen, clock_text as _clock
 from .board_firmware import BoardAdmissionError
 from .errors import ActivePrintError, InstallerError, OperationCancelled, PrinterStateError, RollbackFailedError
@@ -305,14 +305,10 @@ class Session:
         return ("Printer", overview.printer_name)
 
     def _settings_questions(self, overview):
-        questions = [install_flow.QUESTIONS[install_flow.AUTO_UPDATES]]
-        if overview.ai_detection_on:
-            questions.append(install_flow.QUESTIONS[install_flow.AI_DETECTION])
-        return tuple(questions)
+        return (install_flow.QUESTIONS[install_flow.AUTO_UPDATES],)
 
     def _settings_text(self, overview) -> str:
-        parts = ["Automatic updates " + ("on" if overview.auto_updates_on else "off"),
-                 "AI detection " + ("on" if overview.ai_detection_on else "off")]
+        parts = ["Automatic updates " + ("on" if overview.auto_updates_on else "off")]
         if overview.box_count:
             parts.append("Box support " + ("on" if overview.box_support_on else "off"))
         return " · ".join(parts)
@@ -335,9 +331,7 @@ class Session:
                 values[question.id] = tapped == "yes"
                 index += 1
                 continue
-            answers = install_flow.Answers(auto_updates=values.get(install_flow.AUTO_UPDATES),
-                                           disable_ai_detection=values.get(install_flow.AI_DETECTION),
-                                           asked=tuple(values))
+            answers = install_flow.Answers(auto_updates=values.get(install_flow.AUTO_UPDATES), asked=tuple(values))
             minutes = self._minutes(overview)
             tapped = self._ask_screen("ready", ("back", "install"),
                                       title="Ready to install" if overview.new_install else "Ready to update",
@@ -391,7 +385,13 @@ class Session:
             if self._not_restarted(boot_path.describe(boot_path.reboot_problems(self.paths, self.env))) == QUIT:
                 return
         password = getattr(self.hold, "password", None) or self.env.get("VO_SUDO_PASSWORD") or ""
-        run_sudo(["systemctl", "reboot"], run=self.run, password=password, timeout=60)
+        try:
+            command = printer_disruption.reboot(self.paths)
+        except InstallerError as exc:
+            # A print running, or a Klipper that doesn't answer: the printer isn't restarted under it.
+            self.reporter.line(exc.message)
+            return
+        run_sudo(command, run=self.run, password=password, timeout=60)
         self.sleep(60)  # the reboot ends this process
 
     def _not_restarted(self, detail: str) -> str:

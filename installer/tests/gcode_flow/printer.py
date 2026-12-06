@@ -42,6 +42,31 @@ sys.modules.setdefault("requests", types.ModuleType("requests"))
 
 import configfile  # noqa: E402  (Klipper's)
 import gcode as klipper_gcode  # noqa: E402  (Klipper's)
+import jinja2  # noqa: E402
+
+_jinja_compile = jinja2.Environment.compile
+_compiled: dict[tuple, object] = {}
+
+
+def _cached_compile(env, source, name=None, filename=None, raw=False, defer_init=False):
+    """Environment.compile, compiling each macro's source once per process instead of once per printer built.
+
+    Each test builds its own printer, which loads every macro and compiles its template, and compiling is most of
+    a flow test's time. The code object doesn't hold the environment: Template.from_code runs it with the one given.
+    """
+    if not isinstance(source, str):
+        return _jinja_compile(env, source, name, filename, raw, defer_init)
+    key = (source, name, filename, raw, defer_init, env.block_start_string, env.block_end_string,
+           env.variable_start_string, env.variable_end_string, env.comment_start_string, env.comment_end_string,
+           env.line_statement_prefix, env.line_comment_prefix, env.trim_blocks, env.lstrip_blocks,
+           env.newline_sequence, env.keep_trailing_newline, env.optimized, env.autoescape, env.is_async,
+           tuple(sorted(env.extensions)))
+    if key not in _compiled:
+        _compiled[key] = _jinja_compile(env, source, name, filename, raw, defer_init)
+    return _compiled[key]
+
+
+jinja2.Environment.compile = _cached_compile
 
 FIRMWARE = {"max4": "01.01.07.02", "plus5": "01.01.02.02", "smart5": "smart5-01.01.02.01"}
 
@@ -184,7 +209,7 @@ class FlowPrinter:
     command_error = klipper_gcode.CommandError
 
     def __init__(self, printer_id: str, *, box: qidi.BoxSetup, variables: dict | None = None,
-                 filament_detected: bool = True, slow_ready: float = 0.):
+                 filament_detected: bool = True, slow_ready: float = 0., saved_meshes: tuple[str, ...] = ()):
         self.printer_id = printer_id
         # The stock firmware installed into, and its QIDI module builds, which pick the stand-ins' behaviour.
         self.firmware = FIRMWARE[printer_id]
@@ -195,6 +220,13 @@ class FlowPrinter:
         self.config_root = self.root / "config"
         box.write_config(self.config_root)
         qidi.write_saved_variables(self.config_root / "saved_variables.cfg", box, variables or {})
+        # Bed meshes saved by name, where SAVE_CONFIG writes them.
+        if saved_meshes:
+            printer_cfg = self.config_root / "printer.cfg"
+            text = printer_cfg.read_text(encoding="utf-8")
+            printer_cfg.unlink()
+            printer_cfg.write_text(text + "".join(f"#*# [bed_mesh {name}]\n#*# version = 1\n"
+                                                  for name in saved_meshes), encoding="utf-8")
         self.box_setup = box
         # Seconds a klippy:ready callback just before QIDI's Box controller's takes, as on a slow start.
         self.slow_ready = slow_ready
@@ -365,6 +397,10 @@ class FlowPrinter:
             elif module == "vo_background_save_config":
                 # Its save runs SAVE_CONFIG's write on a thread; the mesh and offsets it saves aren't read back here.
                 self.gcode.register_command("VO_SAVE_CONFIG_QD", lambda gcmd: None)
+            elif module == "vo_homing_guard":
+                # Homing marks and reports how far each X/Y home moved the toolhead position; it only logs.
+                for command in ("_VO_HOME_SHIFT_MARK", "_VO_HOME_SHIFT_REPORT"):
+                    self.gcode.register_command(command, lambda gcmd: None)
         elif self.vendor.load(config, section):
             pass
         elif module == "printer":
@@ -392,8 +428,10 @@ class FlowPrinter:
             self.add_object(section, hardware.OutputPin(config.getsection(section)))
         elif module == "neopixel":
             self.add_object(section, hardware.Led(config.getsection(section)))
-        elif module == "bed_mesh":
+        elif section == "bed_mesh":
             self.add_object(section, hardware.BedMesh(self, config.getsection(section)))
+        elif module == "bed_mesh":
+            pass  # A saved mesh, which bed_mesh reads.
         elif module == "input_shaper":
             self.add_object(section, hardware.InputShaper(config.getsection(section)))
         elif module in ("tmc2209", "tmc2240"):

@@ -46,7 +46,7 @@ BLOCKERS = {
     "free_space": "there isn't enough free space on the printer",
     "mirror_unreachable": "the firmware download couldn't be reached",
     "package_unverified": "the firmware download didn't match its pinned checksum",
-    "sudo_password": "the update needs sudo with QIDI's default password, as automatic updates do",
+    "sudo_password": "sudo needs the qidi password, which isn't QIDI's default; run ./install.sh over SSH and enter it",
     "run_failed": "the update could not be started",
     "board_not_admitted": "a board's bootloader or firmware isn't supported yet",
     "recovery_required": ("an earlier installer or firmware operation needs recovery first; run the Valve Oil installer "
@@ -129,6 +129,7 @@ class PrinterInfo:
     name: str | None = None
     firmware: str | None = None  # the QIDI firmware it runs
     target_firmware: str | None = None  # the QIDI firmware the installed release brings it to
+    ethernet_port: bool | None = None  # package.yaml's ethernet_port; None when the printer isn't known
 
 
 @dataclass(frozen=True)

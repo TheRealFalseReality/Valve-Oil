@@ -6,12 +6,16 @@ Keep `box.cfg` matching the USB QIDI Boxes connected, with each Box keeping its 
 ## Requirements
 
 ### Requirement: Valve Oil writes box.cfg for USB Boxes
-On a printer whose touchscreen app is a reviewed build, Valve Oil SHALL stop the app from writing `box.cfg` or restarting Klipper for the Boxes, and SHALL write `box.cfg` itself in QIDI's layout for the USB Boxes connected.
+Valve Oil SHALL stop the touchscreen app from writing `box.cfg` or `MCU_ID.cfg` or restarting Klipper for the Boxes, and SHALL write `box.cfg` itself in QIDI's layout for the USB Boxes connected and `MCU_ID.cfg` in the app's form for the mainboard connected.
 
 #### Scenario: The touchscreen app starts or sees a Box
 - **WHEN** the patched app starts, or a USB Box connects or disconnects
-- **THEN** the app writes no `box.cfg`, saves no `box_count` for the hotplug, and restarts no Klipper for the Boxes
-- **AND** it still shows the Boxes' firmware versions and notices and updates `MCU_ID.cfg` when the mainboard reconnects
+- **THEN** the app writes no `box.cfg` or `MCU_ID.cfg`, saves no `box_count`, and restarts no Klipper for the Boxes
+- **AND** it still shows the Boxes' firmware versions and notices
+
+#### Scenario: Mainboard name changes
+- **WHEN** the mainboard's `/dev/serial/by-id` name differs from `MCU_ID.cfg`, as after a mainboard flash
+- **THEN** Valve Oil rewrites `MCU_ID.cfg` in the app's form and removes `SAVE_CONFIG`'s `printer-*.cfg` backups, as the app does, and leaves Klipper running; Klipper reads the new name at its next start
 
 #### Scenario: The set of Boxes changes
 - **WHEN** a USB Box connects or disconnects and the Box list then stays the same for 5 seconds
@@ -23,8 +27,8 @@ On a printer whose touchscreen app is a reviewed build, Valve Oil SHALL stop the
 - **THEN** Valve Oil leaves it as it is and restarts nothing
 
 #### Scenario: Unreviewed touchscreen app
-- **WHEN** the touchscreen app is not a reviewed build
-- **THEN** the app keeps managing `box.cfg` and Valve Oil's monitor writes nothing
+- **WHEN** Valve Oil is installed and the touchscreen app on disk isn't a reviewed build, or isn't running, as with the VO screen on the touchscreen
+- **THEN** Valve Oil's monitor still writes `box.cfg` and `MCU_ID.cfg`
 
 ### Requirement: Box numbers stay with each Box
 Each USB Box SHALL keep its number, and so its slots, wherever it is plugged in, from a record Valve Oil keeps on the printer.
@@ -52,6 +56,7 @@ Valve Oil SHALL restart Klipper for a Box change only while no print runs or is 
 - **WHEN** a Box change waits while a print runs or a heater is on
 - **THEN** `box.cfg` and Klipper are left as they are and a printer warning says the Box change applies once the printer is idle
 - **AND** the change is written and Klipper restarted once the printer is idle
+- **AND** a print that starts after `box.cfg` was written holds Klipper's restart until no print is running
 
 #### Scenario: A board operation runs
 - **WHEN** Valve Oil holds the installer lock or a board recovery record exists

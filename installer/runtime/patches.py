@@ -14,6 +14,7 @@ UNINSTALL_REVERTED = "reverted"
 UNINSTALL_NOOP_EXPECTED = "noop_expected"
 USER_MODIFIED = "user_modified"
 SECTION_DELETED = "__VO_SECTION_DELETED__"
+OPTION_ABSENT = klipper_cfg.OPTION_ABSENT
 _SECTION_HASH = re.compile(r"[0-9a-f]{64}")
 
 
@@ -30,6 +31,14 @@ def stock_section_text(stock_root: Path, file: str, section: str, normalized_sha
     except (OSError, klipper_cfg.TargetResolutionError):
         return None
     return text if klipper_cfg.normalized_section_sha256(text) == normalized_sha256 else None
+
+
+def expects_absent(entry) -> bool:
+    """Whether a set_options patch, or its ledger entry, is for an option QIDI's config doesn't have."""
+    variants = getattr(entry, "variants", None)
+    if variants is not None:
+        return any(getattr(variant, "expected", None) == OPTION_ABSENT for variant in variants)
+    return getattr(entry, "expected", None) == OPTION_ABSENT
 
 
 def classify_install_patch(current: str, patch: PatchSpec, firmware_version: str, prior_state=None) -> PatchResult:
@@ -70,8 +79,9 @@ def _above_maximum(current: str, maximum: float | None) -> bool:
 
 
 def _prior_managed_value(current: str, prior_state, patch: PatchSpec) -> bool:
-    # Values earlier releases set. The Plus 5 had 565 mm/s probing travel before its 400 mm/s limit, and the error
-    # macro was OPTIMIZED_CANCEL_PRINT_ON_ERROR before 26.11.18.2.
+    # Values earlier releases set. The Plus 5 had 565 mm/s probing travel before its 400 mm/s limit, the error
+    # macro was OPTIMIZED_CANCEL_PRINT_ON_ERROR before 26.11.18.2, and the Plus 5 and Smart 5 extruder ran at 0.6 A
+    # from 26.11.23.3 to 26.11.29.1.
     prior_values = {
         "stepper_x_homing_speed": ("100",),
         "stepper_y_homing_speed": ("100",),
@@ -80,6 +90,7 @@ def _prior_managed_value(current: str, prior_state, patch: PatchSpec) -> bool:
         "z_tilt_speed": ("600", "565"),
         "bed_mesh_speed": ("600", "565"),
         "virtual_sdcard_on_error_gcode": ("OPTIMIZED_CANCEL_PRINT_ON_ERROR",),
+        "extruder_run_current": ("0.6",),
     }.get(patch.id, ())
     if current not in prior_values or prior_state is None:
         return False

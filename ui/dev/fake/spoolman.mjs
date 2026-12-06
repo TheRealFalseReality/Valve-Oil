@@ -9,7 +9,11 @@
 //
 // `VO_SPOOLMAN CONNECTED=0` and `=1` take Spoolman away and back at runtime. While printing, the active spool uses
 // about a gram every 10 s. vo_spoolman is there either way; with --spoolman, 1A, 1B, 2A, and the external spool
-// start with spools, and 1B is loaded.
+// start with spools, and 1B is loaded. 1A's and 1B's spools have tags.
+//
+// `VO_SPOOLMAN_TAG SLOT=<n> TAG=<name>` stands in for vo_box_rfid's report of QIDI's read of a slot, as when a spool is
+// inserted; without TAG the read found none. A new tag clears the slot's spool and lists it as needing one, a tag
+// given a spool brings it to the slot, and the tags `a1` and `b1` are 1A's and 1B's.
 
 const EXTERNAL_SLOT = 16
 const label = (slot) => (slot === EXTERNAL_SLOT ? 'External spool' : `${Math.floor(slot / 4) + 1}${'ABCD'[slot % 4]}`)
@@ -107,12 +111,15 @@ function view(s) {
 
 export function install(fake) {
   const { args, set, broadcast, pushConsole, rpcError } = fake
-  const enabled = 'spoolman' in args
+  let enabled = 'spoolman' in args
   const mode = typeof args.spoolman === 'string' && !args.spoolman.startsWith('--') ? args.spoolman : 'live'
   let reachable = mode !== 'offline'
   let active = null
   // vo_spoolman's saved spools by slot, kept in the saved variable the module uses.
   let slots = enabled ? { slot0: 1, slot1: 2, slot4: 5, slot16: 9 } : {}
+  // vo_spoolman_tags: the spool each tag belongs to, and the tag last read in each slot ('' for none).
+  let links = enabled ? { a1: 1, b1: 2 } : {}
+  let slotTags = enabled ? { slot0: 'a1', slot1: 'b1' } : {}
   let synced = null
   const sockets = new Set()
   const st = () => fake.state.status
@@ -124,9 +131,22 @@ export function install(fake) {
     const m = /^slot(\d+)$/.exec(String(v.last_load_slot ?? 'slot16'))
     return m && Number(m[1]) <= EXTERNAL_SLOT ? Number(m[1]) : null
   }
+  const needsSpool = () =>
+    Object.keys(slots).length || Object.keys(links).length
+      ? Object.keys(slotTags)
+          .filter((k) => slotTags[k] && !(slotTags[k] in links) && !(k in slots))
+          .sort((a, b) => Number(a.slice(4)) - Number(b.slice(4)))
+      : []
   const moduleStatus = () => {
     const slot = loadedSlot()
-    return { loaded_slot: slot == null ? null : `slot${slot}`, spools: { ...slots } }
+    return { loaded_slot: slot == null ? null : `slot${slot}`, spools: { ...slots }, needs_spool: needsSpool() }
+  }
+  // A spool is in one slot at a time: giving it to a slot takes it off the others, whose labels are returned.
+  function give(next, key, spool) {
+    const moved = Object.keys(next).filter((k) => k !== key && next[k] === spool)
+    for (const k of moved) delete next[k]
+    next[key] = spool
+    return moved.map((k) => label(Number(k.slice(4))))
   }
 
   function setActive(id) {
@@ -140,8 +160,8 @@ export function install(fake) {
     if (!st().save_variables) return
     const status = moduleStatus()
     const prev = st().vo_spoolman
-    if (!prev || prev.loaded_slot !== status.loaded_slot || JSON.stringify(prev.spools) !== JSON.stringify(status.spools)) set('vo_spoolman', status)
-    if (!enabled || !Object.keys(slots).length || status.loaded_slot == null) return (synced = null)
+    if (!prev || JSON.stringify(prev) !== JSON.stringify(status)) set('vo_spoolman', status)
+    if (!enabled || !(Object.keys(slots).length || Object.keys(links).length) || status.loaded_slot == null) return (synced = null)
     const key = `${status.loaded_slot}:${slots[status.loaded_slot] ?? 0}`
     if (synced === key) return
     synced = key
@@ -151,23 +171,30 @@ export function install(fake) {
 
   function save(next) {
     slots = next
-    set('save_variables', { variables: { ...vars(), vo_spoolman_spools: { ...slots } } })
+    set('save_variables', { variables: { ...vars(), vo_spoolman_spools: { ...slots }, vo_spoolman_tags: { links: { ...links }, slots: { ...slotTags } } } })
     sync()
   }
 
   fake.status((status) => {
     status.save_variables.variables.vo_spoolman_spools = { ...slots }
-    status.vo_spoolman = { loaded_slot: null, spools: { ...slots } }
+    status.save_variables.variables.vo_spoolman_tags = { links: { ...links }, slots: { ...slotTags } }
+    status.vo_spoolman = { loaded_slot: null, spools: { ...slots }, needs_spool: needsSpool() }
     queueMicrotask(sync)
   })
 
-  fake.commands({ VO_SPOOLMAN_SLOT: 'Set or list the Spoolman spool for each QIDI Box slot', ...(enabled ? { VO_SPOOLMAN: 'Fake: take Spoolman away (CONNECTED=0) or back' } : {}) })
+  fake.commands({
+    VO_SPOOLMAN_SLOT: 'Set or list the Spoolman spool for each QIDI Box slot',
+    VO_SPOOLMAN_TAG: "Fake: a QIDI read of a slot's spool tag (SLOT=, TAG= or none)",
+    ...(enabled ? { VO_SPOOLMAN: 'Fake: take Spoolman away (CONNECTED=0) or back' } : {}),
+  })
 
   fake.gcode(async (C, p) => {
     if (C === 'VO_SPOOLMAN_SLOT') {
       if (p.RESET === '1') {
+        links = {}
+        slotTags = {}
         save({})
-        pushConsole("// Spoolman: cleared every slot's spool. The active spool no longer follows the loaded slot.")
+        pushConsole("// Spoolman: cleared every slot's spool and every tag's spool. The active spool no longer follows the loaded slot.")
         return true
       }
       if (p.SPOOL == null) {
@@ -188,10 +215,43 @@ export function install(fake) {
       if (p.SLOT != null && !(Number.isInteger(slot) && slot >= 0 && slot <= EXTERNAL_SLOT)) throw rpcError(`Error on 'VO_SPOOLMAN_SLOT': SLOT must be between 0 and 16`)
       if (slot == null) throw rpcError('Spoolman: no slot is recorded as loaded; name one with SLOT=')
       const next = { ...slots }
-      if (spool) next[`slot${slot}`] = spool
-      else delete next[`slot${slot}`]
+      const key = `slot${slot}`
+      let moved = []
+      if (spool) {
+        moved = give(next, key, spool)
+        if (slotTags[key]) {
+          for (const tag of Object.keys(links)) if (links[tag] === spool) delete links[tag]
+          links[slotTags[key]] = spool
+        }
+      } else delete next[key]
       save(next)
-      pushConsole(spool ? `// Spoolman: ${label(slot)} is spool ${spool}.` : `// Spoolman: ${label(slot)} has no spool.`)
+      pushConsole(spool ? `// Spoolman: ${label(slot)} is spool ${spool}${moved.length ? `; taken off ${moved.join(', ')}` : ''}.` : `// Spoolman: ${label(slot)} has no spool.`)
+      return true
+    }
+    if (C === 'VO_SPOOLMAN_TAG') {
+      const slot = Number(p.SLOT)
+      if (!(Number.isInteger(slot) && slot >= 0 && slot < EXTERNAL_SLOT)) throw rpcError(`Error on 'VO_SPOOLMAN_TAG': SLOT must be between 0 and 15`)
+      const key = `slot${slot}`
+      const tag = p.TAG ?? ''
+      const previous = slotTags[key]
+      const next = { ...slots }
+      if (tag) for (const k of Object.keys(slotTags)) if (slotTags[k] === tag) slotTags[k] = ''
+      slotTags[key] = tag
+      let message = null
+      if (!tag) {
+        // A read with no tag changes no spool.
+      } else if (tag in links) {
+        if (next[key] !== links[tag]) {
+          const moved = give(next, key, links[tag])
+          message = `Spoolman: ${label(slot)} is spool ${links[tag]}, from its tag${moved.length ? `; taken off ${moved.join(', ')}` : ''}.`
+        }
+      } else if (tag === previous && key in next) links[tag] = next[key]
+      else if (key in next) {
+        message = `Spoolman: ${label(slot)} has a spool with a new tag, so it's no longer spool ${next[key]}. Choose its spool with Change spool, or VO_SPOOLMAN_SLOT SLOT=${slot} SPOOL=<id>.`
+        delete next[key]
+      } else if (Object.keys(next).length || Object.keys(links).length) message = `Spoolman: ${label(slot)} has a spool with a new tag. Choose its spool with Change spool, or VO_SPOOLMAN_SLOT SLOT=${slot} SPOOL=<id>.`
+      save(next)
+      if (message) pushConsole(`// ${message}`)
       return true
     }
     if (C === 'VO_SPOOLMAN' && enabled) {
@@ -204,20 +264,44 @@ export function install(fake) {
     return false
   })
 
-  if (!enabled) return
-
   const port = Number(args.port ?? 7125)
-  const server = `http://127.0.0.1:${port}/spoolman`
+  const demo = `http://127.0.0.1:${port}/spoolman`
+  let server = enabled ? demo : null
+
+  fake.http(async (req, res, path) => {
+    const setup = '/vo-addons/api/addons/spoolman'
+    if (path !== setup && path !== `${setup}/configure`) return false
+    const printerBusy = ['printing', 'paused'].includes(st().print_stats?.state) || st().idle_timeout?.state === 'Printing'
+    const send = (code, body) => {
+      res.writeHead(code, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify(body))
+      return true
+    }
+    if (req.method === 'POST' && path !== setup) {
+      if (req.headers['x-valve-oil'] !== 'addons') return send(403, { error: 'Missing X-Valve-Oil header.' })
+      if (printerBusy) return send(409, { error: 'Spoolman can be configured only while the printer is idle.' })
+      let raw = ''
+      for await (const chunk of req) raw += chunk
+      let body
+      try { body = JSON.parse(raw) } catch { return send(400, { error: 'Expected a JSON request.' }) }
+      if (body?.previous !== server) return send(409, { error: 'The saved address changed.' })
+      if (body?.server !== demo || !reachable) return send(502, { error: "The printer couldn't reach Spoolman at that address." })
+      enabled = true
+      server = demo
+      fake.closeMoonrakerSockets()
+    } else if (req.method !== 'GET' || path !== setup) return send(405, { error: 'Method not allowed.' })
+    return send(200, { server, connected: enabled && reachable, printer_busy: printerBusy })
+  })
 
   fake.wrap('server.info', async (p, ws, next) => {
     const info = await next(p, ws)
-    return { ...info, components: [...info.components, 'spoolman'] }
+    return enabled ? { ...info, components: [...info.components, 'spoolman'] } : info
   })
   fake.wrap('server.config', async (p, ws, next) => {
     const r = await Promise.resolve()
       .then(() => next(p, ws))
       .catch(() => ({ config: {}, orig: {}, files: [] }))
-    return { ...r, config: { ...r.config, spoolman: { server, sync_rate: 5 } } }
+    return enabled ? { ...r, config: { ...r.config, spoolman: { server, sync_rate: 5 } } } : r
   })
 
   const proxyError = (status_code, message) => ({ response: null, error: { status_code, message } })
@@ -264,7 +348,7 @@ export function install(fake) {
     if (mode === 'cors') res.removeHeader('Access-Control-Allow-Origin')
     if (path === '/spoolman/api/v1/info') {
       res.writeHead(200, { 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ version: '0.22.1' }))
+      res.end(JSON.stringify({ version: '0.22.1', db_type: 'sqlite' }))
       return true
     }
     const id = /\/spool\/show\/(\d+)$/.exec(path)?.[1]

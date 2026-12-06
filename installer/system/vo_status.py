@@ -26,10 +26,26 @@ API, under nginx's /vo-status/ prefix (schema 1; see STATUS_SCHEMA):
   POST api/klipper      {"use": "valve_oil"|"qidi", "source": "ui"|"console" (optional, "ui")}; records which Klipper
                         the launcher starts and restarts Klipper through Moonraker a moment after answering 202 with
                         {"klipper": ...}, or answers 409 with {"error", "blocked_by"} when it can't switch now
+  POST api/check-now    {}; starts the installed bundle's update check, which only checks and publishes whether or not
+                        automatic updates are on, and answers 202 with {"check_now": ...}, or 409 with {"error",
+                        "blocked_by"} when check_now.allowed is false
+  GET  api/wifi         the printer's network links and the last Wi-Fi scan (see the Wi-Fi body below)
+  POST api/wifi-scan    {}; starts a Wi-Fi scan and answers 202 with the Wi-Fi body, or 409 with {"error", "blocked_by"}
+                        when scan_allowed is false
+  POST api/wifi-join    {"ssid": "<a network in the last scan>", "password": "<password>" (not for an open network)};
+                        starts joining it and answers 202 with the Wi-Fi body, 400 for a network the last scan didn't
+                        see, an enterprise or WEP network, or a missing or impossible password, or 409 with {"error",
+                        "blocked_by"} when scan_allowed is false. The password goes into no answer or log.
+  POST api/password     {"current": "<password>", "new": "<password>"}; changes the printer user's (qidi's) password
+                        once the current one checks out, and answers 200 with {"changed": true}, or with {"error",
+                        "code"}: 400 weak_password (shorter than 8 characters, QIDI's default, or with a colon or a
+                        control character), 403 wrong_password, 409 password_change_running, 500 failed. The password
+                        goes into no log, status, or support bundle.
 POSTs need the X-Valve-Oil: status header and a JSON body, and a same-origin Origin when a browser sends one.
 
 The status: {schema, updated_at, release: {installed, channel, commit}, printer: {id, name, firmware, target_firmware},
-auto_update: {enabled, experimental, installed_build, available_build, source_checked, scheduled, window: {start, end} | null, timezone, timezone_source, in_window}, check: {at, result, message, next_at}, pending: [{kind, version, current, board,
+auto_update: {enabled, experimental, installed_build, available_build, source_checked, scheduled, window: {start, end} | null, timezone, timezone_source, in_window}, check: {at, result, message, next_at, running},
+check_now: {allowed, blocked_by: [{code, message}], last: {state, started_at, finished_at, error} | null}, pending: [{kind, version, current, board,
 reinstall, source_change, blocked_by: [{code, message}]}], boards: [{id, state, name, firmware, build, pinned, bootloader, report,
 detail, checked_at, issue_url, waiting_for_firmware_update}], run: {id, kind, state, step, step_label, started_at,
 finished_at, message, resumed, firmware_update, can_continue} | null, job: {id, kind, state, started_at, finished_at,
@@ -49,6 +65,11 @@ switch: {to, allowed, blocked_by: [{code, message}]}}}.
   set ("lookup" at install from the printer's internet address, "browser", or "operator" over SSH). in_window: whether
   now is inside it (true without one). installer/runtime/update_window.py owns the file.
 - check.next_at: when the timer runs the next check (ISO 8601 UTC), or null when it isn't scheduled or can't be read.
+  check.running: an update check runs now, the timer's or one Check now started.
+- check_now: whether POST api/check-now would start a check now, and if not, every reason: check_running,
+  run_in_progress, installer_busy, installer_missing. A print doesn't stop it, as the check changes nothing. last: the
+  check Check now started last; "done" once it published what it found, which check then holds, and "failed", with the
+  check's own last line or why it stopped, when it ended without publishing.
 - pending[].reinstall: true for a release item that installs the installed release again, because its installed state
   is missing or has drifted (as after QIDI's firmware package emptied the config folder); version is then the
   installed release. A release item no newer than the installed release is otherwise left out, as it is installed.
@@ -67,10 +88,11 @@ switch: {to, allowed, blocked_by: [{code, message}]}}}.
   has begun; run is that run while it is the latest. An uninstall runs no status run; a running one makes busy true,
   and once it succeeds this service is gone.
 - update_now: whether POST api/update-now would start a run now, and if not, every reason, read live: run_in_progress
-  (an update runs), installer_busy (another installer run holds its lock, such as the hourly check), printing,
+  (an update runs), installer_busy (another installer run holds its lock, such as the hourly check), check_running
+  (an update check runs, holding the installer lock shared), printing,
   heaters_on, printer_state_unknown, recovery_required (its message says what to run), installer_missing.
 - uninstall: whether POST api/uninstall would start one now, and if not, every reason, read live: run_in_progress,
-  installer_busy, printing, heaters_on, printer_state_unknown, firmware_update_pending, recovery_required, and
+  installer_busy, check_running, printing, heaters_on, printer_state_unknown, firmware_update_pending, recovery_required, and
   installer_missing. A Klipper halted on an error doesn't stop it, as uninstalling may be what lets Klipper start.
 - boards[].issue_url: a prefilled link to this project's support form; one too long to pass on is replaced by the bare
   form.
@@ -86,19 +108,45 @@ switch: {to, allowed, blocked_by: [{code, message}]}}}.
   printer_state_unknown (Moonraker didn't answer), run_in_progress, installer_busy, and, only towards Valve Oil's,
   firmware_update_pending, recovery_required, and valve_oil_unavailable. Choosing QIDI's needs only no print and no
   installer run, so it works while Klipper isn't ready.
+
+The Wi-Fi body (GET api/wifi): {adapter, wifi: {present, up, address}, ethernet: {present, up, address}, scan: {state,
+started_at, finished_at, error, current: {ssid, frequency, signal, security} | null, networks: [{ssid, frequency,
+signal, security, current}]}, join: {state, ssid, started_at, finished_at, outcome, error, address}, scan_allowed,
+blocked_by: [{code, message}]}.
+- adapter: the printer has a Wi-Fi interface (wlan0). wifi and ethernet: whether each interface is up, and its IPv4
+  address, read without privilege. An interface whose only address is one it gave itself (169.254.x.x, when no
+  network answered) is not connected. Ethernet is not present on a printer with no Ethernet port an operator can
+  reach, such as the Smart 5, whose board's port is inside the case.
+- scan: the last scan, kept until this service restarts; state is "idle" before any, then "scanning", "done", or
+  "failed" with error. current is the network wlan0 was on when the scan ran. security is "open", "wep", "wpa", or
+  "enterprise". No password and no access point's hardware address is returned.
+- join: the last join, kept until this service restarts; state is "idle" before any, then "joining", "joined", or
+  "failed". The printer stays on its network until the new one connects and has an address, and is put back on it
+  when the join fails. A join that works also turns the touchscreen's Wi-Fi switch on. outcome is "joined", "wrong_password", "not_found", "timed_out", "no_address" (connected but
+  given no address), or "failed", with error saying why; address is the printer's address on the joined network.
+- scan_allowed and blocked_by: whether POST api/wifi-scan or api/wifi-join would start now, and if not, every reason:
+  scan_running, join_running, no_wifi_adapter, printing, printer_state_unknown. Wi-Fi is never touched while a print
+  runs.
 """
 
 from __future__ import annotations
 
+import fcntl
+import ipaddress
 import json
 import os
+import pwd
 import re
 import shutil
+import signal
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
@@ -186,6 +234,8 @@ KLIPPER_CHOICE_FILE = PRINTER_DATA / ".vo_klipper.json"
 KLIPPER_STATUS_FILE = PRINTER_DATA / ".vo_klipper_status.json"
 KLIPPER_READY_FILE = PRINTER_DATA / ".vo_klipper_ready.json"
 KLIPPER_LAUNCHER = Path("/usr/local/lib/vo_klipper_launch.py")
+# Read for the printer's state when Moonraker doesn't answer, so a stalled Moonraker doesn't hold Uninstall (issue #489).
+KLIPPER_API_SOCKET = PRINTER_DATA / "comms/klippy.sock"
 KLIPPER_PYTHON = HOME / "klippy-env/bin/python"
 # installer/runtime/klipper_tree.py TREE_ROOT.
 KLIPPER_TREE = HOME / "vo-klipper"
@@ -251,6 +301,73 @@ UNINSTALL_BLOCKERS = {
     **UPDATE_NOW_BLOCKERS,
     "firmware_update_pending": "a QIDI firmware update hasn't finished; finish it with Update now or ./install.sh first",
 }
+# Check now: the installed bundle's update check, asked for from Valve Oil UI. --check-only makes it only check and
+# publish what is waiting, whether or not automatic updates are on (installer/runtime/cli.py). It runs at the lowest
+# priority, in its own session, so it outlives a restart of this service, and is stopped after CHECK_TIME_LIMIT.
+CHECK_NOW = (sys.executable or "/usr/bin/python3", "-I", "-S", str(BUNDLE / "installer/runtime/bootstrap.py"), "auto-update",
+             "--run", "--check-only", "--plain")
+CHECK_TIME_LIMIT = 300
+CHECK_FILE = STATE_DIR / "check.json"
+CHECK_LOG = STATE_DIR / "check.log"
+CHECK_STOPPED = "The check stopped before it finished."
+CHECK_TIMED_OUT = "The check didn't finish within 5 minutes and was stopped."
+CHECK_NOW_BLOCKERS = {"check_running": "an update check is running", **UPDATE_NOW_BLOCKERS}
+# The timer's check: its oneshot service is "activating" while it runs.
+CHECK_SERVICE_OBJECT = "/org/freedesktop/systemd1/unit/vo_2dauto_2dupdate_2eservice"
+CHECK_STATE_CACHE_SECONDS = 3.0
+# Wi-Fi. QIDI's firmware runs wpa_supplicant on wlan0 (makerbase-wlan0.service), and its touchscreen app scans and joins
+# through wpa_supplicant's control socket. installer/runtime/wifi_scan.py asks the same socket, as root (as_root), for
+# the network wlan0 is on and the networks it sees. It changes no network setting. installer/runtime/wifi_join.py
+# joins a network through the same socket, keeping the printer on its network until the new one works; it reads the
+# request, password included, from its input.
+WIFI_INTERFACE = "wlan0"
+ETHERNET_INTERFACE = "eth0"
+NET_CLASS = Path("/sys/class/net")
+WIFI_SCAN = (sys.executable or "/usr/bin/python3", "-I", "-S", str(BUNDLE / "installer/runtime/wifi_scan.py"))
+WIFI_SCAN_TIMEOUT = 45
+WIFI_JOIN = (sys.executable or "/usr/bin/python3", "-I", "-S", str(BUNDLE / "installer/runtime/wifi_join.py"))
+# Longer than the join's own waits: connecting twice, an address each time, and putting the old network back.
+WIFI_JOIN_TIMEOUT = 300
+WIFI_JOIN_OUTCOMES = ("joined", "wrong_password", "not_found", "timed_out", "no_address", "failed")
+# QIDI's touchscreen app keeps its Wi-Fi switch in QIDI Moonraker's config table (general.wlan) and turns Wi-Fi off,
+# at once and at every start, while it isn't "1". A join is the operator choosing Wi-Fi, so once the joined network is
+# network 0 the switch is turned on, as the touchscreen's own switch does; the app then turns network 0 on.
+QIDI_WIFI_SWITCH = {"section": "general", "key": "wlan", "value": "1"}
+MAX_NETWORKS = 60
+MAX_SSID = 64
+WIFI_SECURITY = ("open", "wep", "wpa", "enterprise")
+ROOT_REFUSED = ("systemd-run couldn't start it as root; QIDI's firmware lets the qidi user do that without a "
+                "password, unless that was changed on this printer.")
+# The password change (change_password). sudo -v checks the current password, as sudo asks the qidi user for its own;
+# chpasswd, run as root (as_root), sets the new one. Both read it from standard input, so it is on no command line and
+# in no environment.
+PASSWORD_MIN = 8
+PASSWORD_MAX = 128
+PASSWORD_TIMEOUT = 30
+QIDI_DEFAULT_PASSWORD = "qiditech"
+WIFI_BLOCKERS = {
+    "scan_running": "a Wi-Fi scan is running",
+    "join_running": "a Wi-Fi network is being joined",
+    "no_wifi_adapter": "this printer has no Wi-Fi adapter",
+    "printing": LIVE_BLOCKERS["printing"],
+    "printer_state_unknown": "Klipper didn't report whether a print is running",
+}
+
+
+# What needs root starts as root through systemd-run, which QIDI's firmware lets qidi use without a password
+# (openspec/observations/qidi-platform.md, "The qidi password and root"), so it works whatever the qidi password is.
+# --wait and --pipe keep the run's output and exit status here, as if it were this service's child; KillMode=process
+# leaves what the run starts to outlive it running. An installer run started as root keeps a root helper and switches
+# to qidi (installer/runtime/bootstrap.py).
+SYSTEMD_RUN = ("systemd-run", "--quiet", "--wait", "--pipe", "--collect", "--property=KillMode=process")
+AS_ROOT_REFUSED = ("Access denied", "Interactive authentication required", "Failed to start transient")
+
+
+def as_root(command, *, cwd: Path | None = None, env: dict[str, str] | None = None) -> list[str]:
+    """`command` started as root through systemd-run, in `cwd` with `env` added to systemd's environment."""
+    options = [f"--working-directory={cwd}"] if cwd is not None else []
+    options += [f"--setenv={name}={value}" for name, value in (env or {}).items()]
+    return [*SYSTEMD_RUN, *options, *command]
 
 
 def log(message: str) -> None:
@@ -451,14 +568,491 @@ def run_diagnostics(since: str, installed: str | None) -> dict:
     return result
 
 
+class CheckNow:
+    """The update check Check now started last: one at a time, its output kept in CHECK_LOG.
+
+    It runs in its own session, as a job does, so it outlives a restart of this service, which follows it again. It is
+    done once it published what it found, which the status file's check then holds; otherwise it failed, with its own
+    last line as the reason, such as another installer run holding the lock."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        check = self._read()
+        if check.get("state") == "running":
+            if self._alive(check):
+                threading.Thread(target=self._watch, args=(check["id"], check.get("pid"), check.get("started")),
+                                 daemon=True).start()
+            else:
+                # It ended while this service was away, or the printer restarted under it: done if it published.
+                self._finish(check["id"])
+
+    def current(self) -> dict | None:
+        check = self._read()
+        if not check:
+            return None
+        state = check.get("state")
+        if state == "running" and not self._alive(check):
+            state = "failed"
+        return {"state": state, "started_at": _text(check.get("started_at")),
+                "finished_at": _text(check.get("finished_at")), "error": _text(check.get("error"))}
+
+    def running(self) -> bool:
+        check = self._read()
+        return check.get("state") == "running" and self._alive(check)
+
+    def start(self, blocked: list[dict]) -> dict:
+        with self._lock:
+            if self.running():
+                blocked = [{"code": "check_running", "message": CHECK_NOW_BLOCKERS["check_running"]}]
+            if blocked:
+                raise Conflict("The update check can't start: " + "; ".join(item["message"] for item in blocked) + ".",
+                               blocked)
+            STATE_DIR.mkdir(parents=True, exist_ok=True)
+            check_id = uuid.uuid4().hex
+            try:
+                with CHECK_LOG.open("w", encoding="utf-8") as output:
+                    process = start_check(output)
+            except OSError as exc:
+                log(f"Update check failed to start: {exc}")
+                raise RequestError(HTTPStatus.INTERNAL_SERVER_ERROR, "The update check could not be started.") from exc
+            self._write({"id": check_id, "state": "running", "started_at": _now(), "started": time.time(),
+                         "finished_at": None, "error": None, "pid": process.pid, "boot_id": _boot_id(),
+                         "previous": _published_check()})
+            threading.Thread(target=self._wait, args=(check_id, process), daemon=True).start()
+            log("Started an update check")
+        return self.current()
+
+    def _wait(self, check_id: str, process: subprocess.Popen) -> None:
+        try:
+            process.wait(timeout=CHECK_TIME_LIMIT)
+        except subprocess.TimeoutExpired:
+            stop_process_group(process.pid)
+            process.wait()
+            self._finish(check_id, CHECK_TIMED_OUT)
+            return
+        self._finish(check_id)
+
+    def _watch(self, check_id: str, pid, started) -> None:
+        # A check started before this service restarted isn't our child; poll until its process is gone.
+        while _alive(pid):
+            if isinstance(started, (int, float)) and time.time() - started > CHECK_TIME_LIMIT:
+                stop_process_group(pid)
+                self._finish(check_id, CHECK_TIMED_OUT)
+                return
+            time.sleep(1.0)
+        self._finish(check_id)
+
+    def _finish(self, check_id: str, reason: str | None = None) -> None:
+        with self._lock:
+            check = self._read()
+            if check.get("id") != check_id or check.get("state") != "running":
+                return
+            # Timestamps are to the second, so a check published in the second this one started is told apart by
+            # being another than the one there then.
+            published = _published_check()
+            started = check.get("started_at")
+            done = (reason is None and published is not None and published != check.get("previous")
+                    and isinstance(started, str) and published >= started)
+            last = next((line.strip() for line in reversed(_tail(CHECK_LOG, LOG_LINES)) if line.strip()), "")
+            check.update(state="done" if done else "failed", finished_at=_now(),
+                         error=None if done else reason or _text(last) or CHECK_STOPPED)
+            self._write(check)
+            log(f"Finished an update check: {check['state']}")
+
+    @staticmethod
+    def _alive(check: dict) -> bool:
+        return check.get("boot_id") == _boot_id() and _alive(check.get("pid"))
+
+    def _read(self) -> dict:
+        data = _read_json(CHECK_FILE, limit=MAX_BODY * 4)
+        return data if isinstance(data, dict) and isinstance(data.get("id"), str) else {}
+
+    def _write(self, check: dict) -> None:
+        tmp = CHECK_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(check), encoding="utf-8")
+        tmp.replace(CHECK_FILE)
+
+
+def _published_check() -> str | None:
+    """When the status file's check was published."""
+    return _text(_record(_record(_read_json(STATUS_FILE)).get("check")).get("at"))
+
+
+def start_check(output) -> subprocess.Popen:
+    low = [*(["nice", "-n", "19"] if shutil.which("nice") else []), *(["ionice", "-c", "3"] if shutil.which("ionice") else [])]
+    return subprocess.Popen([*low, *CHECK_NOW], cwd=str(BUNDLE), stdin=subprocess.DEVNULL, stdout=output,
+                            stderr=subprocess.STDOUT, start_new_session=True, env={**os.environ, "PYTHONUNBUFFERED": "1"})
+
+
+def stop_process_group(pid) -> None:
+    """Stop a process this service started in its own session, and anything it started."""
+    if not isinstance(pid, int) or pid <= 0:
+        return
+    for sig, wait in ((signal.SIGTERM, 10.0), (signal.SIGKILL, 0.0)):
+        try:
+            os.killpg(pid, sig)
+        except (ProcessLookupError, PermissionError):
+            return
+        deadline = time.monotonic() + wait
+        while time.monotonic() < deadline and _alive(pid):
+            time.sleep(0.2)
+        if not _alive(pid):
+            return
+
+
+_check_service = {"until": 0.0, "value": False}
+
+
+def timer_check_running() -> bool:
+    """Whether the timer's update check runs now, from systemd's unit properties, which need no privilege."""
+    if not AUTO_UPDATE_TIMER.is_file():
+        return False
+    now = time.monotonic()
+    if now < _check_service["until"]:
+        return _check_service["value"]
+    try:
+        result = subprocess.run(["busctl", "get-property", "org.freedesktop.systemd1", CHECK_SERVICE_OBJECT,
+                                 "org.freedesktop.systemd1.Unit", "ActiveState"], capture_output=True, text=True,
+                                timeout=2.0)
+        value = result.returncode == 0 and result.stdout.split() == ["s", '"activating"']
+    except (OSError, subprocess.SubprocessError):
+        value = False
+    _check_service.update(until=now + CHECK_STATE_CACHE_SECONDS, value=value)
+    return value
+
+
+class WifiError(Exception):
+    pass
+
+
+class Wifi:
+    """Wi-Fi scans for Valve Oil UI: one at a time, the last one kept in memory (see the Wi-Fi body above)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._scan = {"state": "idle", "started_at": None, "finished_at": None, "error": None, "current": None,
+                      "networks": []}
+        self._join = {"state": "idle", "ssid": None, "started_at": None, "finished_at": None, "outcome": None,
+                      "error": None, "address": None}
+
+    def body(self, live: tuple[str, ...] | None = None, *, read_live: bool = True) -> dict:
+        adapter = (NET_CLASS / WIFI_INTERFACE).exists()
+        with self._lock:
+            scan, join = dict(self._scan), dict(self._join)
+        if read_live:
+            live = live_printer()
+        blocked = wifi_blockers(adapter, scan["state"] == "scanning", live, join["state"] == "joining")
+        ethernet = link_body(ETHERNET_INTERFACE) if ethernet_port() else {"present": False, "up": False, "address": None}
+        return {"adapter": adapter, "wifi": link_body(WIFI_INTERFACE), "ethernet": ethernet,
+                "scan": scan, "join": join, "scan_allowed": not blocked, "blocked_by": blocked}
+
+    def start(self) -> dict:
+        adapter = (NET_CLASS / WIFI_INTERFACE).exists()
+        live = live_printer()
+        with self._lock:
+            blocked = wifi_blockers(adapter, self._scan["state"] == "scanning", live, self._join["state"] == "joining")
+            if blocked:
+                raise Conflict("Wi-Fi can't be scanned now: " + "; ".join(item["message"] for item in blocked) + ".",
+                               blocked)
+            self._scan = {**self._scan, "state": "scanning", "started_at": _now(), "finished_at": None, "error": None}
+        body = self.body(live, read_live=False)
+        threading.Thread(target=self._run, daemon=True).start()
+        log("Started a Wi-Fi scan")
+        return body
+
+    def _run(self) -> None:
+        try:
+            found = run_wifi_scan()
+            result = {"state": "done", "error": None, "current": found["current"], "networks": found["networks"]}
+            log(f"Wi-Fi scan found {len(found['networks'])} networks")
+        except WifiError as exc:
+            result = {"state": "failed", "error": str(exc)}
+            log(f"Wi-Fi scan failed: {exc}")
+        with self._lock:
+            self._scan = {**self._scan, **result, "finished_at": _now()}
+
+    def join(self, request: dict) -> dict:
+        """Starts joining a network the last scan saw; the password goes only to the root script's input."""
+        ssid, password = request.get("ssid"), request.get("password")
+        if not set(request) <= {"ssid", "password"} or not isinstance(ssid, str) or not ssid \
+                or not (password is None or isinstance(password, str)):
+            raise RequestError(HTTPStatus.BAD_REQUEST, 'Expected {"ssid": "...", "password": "..."}.')
+        adapter = (NET_CLASS / WIFI_INTERFACE).exists()
+        live = live_printer()
+        with self._lock:
+            blocked = wifi_blockers(adapter, self._scan["state"] == "scanning", live, self._join["state"] == "joining")
+            if blocked:
+                raise Conflict("Wi-Fi can't be joined now: " + "; ".join(item["message"] for item in blocked) + ".",
+                               blocked)
+            network = next((item for item in self._scan["networks"] if item["ssid"] == ssid), None)
+            if network is None:
+                raise RequestError(HTTPStatus.BAD_REQUEST, "The last scan didn't see that network. Scan again.")
+            if network["security"] in ("enterprise", "wep"):
+                raise RequestError(HTTPStatus.BAD_REQUEST, "The printer can't join an enterprise or WEP network.")
+            if network["security"] == "open":
+                password = None
+            elif not password:
+                raise RequestError(HTTPStatus.BAD_REQUEST, "This network needs a password.")
+            elif wifi_password_problem(password):
+                raise RequestError(HTTPStatus.BAD_REQUEST, wifi_password_problem(password))
+            self._join = {"state": "joining", "ssid": ssid, "started_at": _now(), "finished_at": None, "outcome": None,
+                          "error": None, "address": None}
+        body = self.body(live, read_live=False)
+        threading.Thread(target=self._join_run, args=(ssid, password), daemon=True).start()
+        log(f"Joining Wi-Fi network {ssid!r}")
+        return body
+
+    def _join_run(self, ssid: str, password: str | None) -> None:
+        try:
+            found = run_wifi_join(ssid, password)
+        except WifiError as exc:
+            found = {"outcome": "failed", "error": str(exc), "address": None}
+        joined = found["outcome"] == "joined"
+        log(f"Joined Wi-Fi network {ssid!r} at {found['address']}" if joined
+            else f"Wi-Fi network {ssid!r} wasn't joined ({found['outcome']}): {found['error']}")
+        if joined and not turn_qidi_wifi_switch_on():
+            log("QIDI's Wi-Fi switch couldn't be turned on; the touchscreen app turns Wi-Fi off at its next start "
+                "if its switch is off")
+        with self._lock:
+            self._join = {**self._join, "state": "joined" if joined else "failed", "finished_at": _now(), **found}
+            if joined:
+                # The last scan's networks, with the joined one now the one the printer is on.
+                networks = [{**item, "current": item["ssid"] == ssid} for item in self._scan["networks"]]
+                current = next(({key: value for key, value in item.items() if key != "current"}
+                                for item in networks if item["current"]), None)
+                self._scan = {**self._scan, "networks": networks, "current": current}
+
+
+def wifi_password_problem(password: str) -> str | None:
+    """Why `password` can't be a WPA password: 8 to 63 printable ASCII characters, or 64 hexadecimal digits."""
+    if len(password) == 64 and all(c in "0123456789abcdefABCDEF" for c in password):
+        return None
+    if not 8 <= len(password) <= 63 or not all(" " <= c <= "~" for c in password):
+        return "A Wi-Fi password has 8 to 63 characters, letters, digits, spaces, and symbols only."
+    return None
+
+
+def wifi_blockers(adapter: bool, scanning: bool, live: tuple[str, ...] | None, joining: bool = False) -> list[dict]:
+    codes = ["scan_running"] if scanning else []
+    if joining:
+        codes.append("join_running")
+    if not adapter:
+        codes.append("no_wifi_adapter")
+    if live is None or "printer_state_unknown" in live:
+        codes.append("printer_state_unknown")
+    elif "printing" in live:
+        codes.append("printing")
+    return [{"code": code, "message": WIFI_BLOCKERS[code]} for code in codes]
+
+
+def ethernet_port() -> bool:
+    """Whether the printer has an Ethernet port an operator can reach, as the last update check recorded it from
+    package.yaml; true until a check has run."""
+    data = _read_json(STATUS_FILE, limit=MAX_STATUS_BYTES)
+    printer = _record(data.get("printer")) if isinstance(data, dict) and data.get("schema") == STATUS_SCHEMA else {}
+    return printer.get("ethernet_port") is not False
+
+
+def link_body(name: str) -> dict:
+    """Whether the interface is there and connected, and its IPv4 address, read without privilege. A link whose only
+    address is link-local, which the printer gives itself when no network answers, is not connected."""
+    folder = NET_CLASS / name
+    if not folder.exists():
+        return {"present": False, "up": False, "address": None}
+    try:
+        up = (folder / "operstate").read_text(encoding="utf-8").strip() == "up"
+    except OSError:
+        up = False
+    address = interface_address(name) if up else None
+    if address is not None and ipaddress.ip_address(address).is_link_local:
+        up, address = False, None
+    return {"present": True, "up": up, "address": address}
+
+
+def interface_address(name: str) -> str | None:
+    """The interface's IPv4 address (SIOCGIFADDR), or None."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            packed = fcntl.ioctl(sock.fileno(), 0x8915, struct.pack("256s", name.encode("ascii")[:15]))
+    except (OSError, ValueError):
+        return None
+    return socket.inet_ntoa(packed[20:24])
+
+
+def run_wifi_scan() -> dict:
+    """{current, networks} from installer/runtime/wifi_scan.py, run as root (as_root); WifiError when it fails."""
+    if not Path(WIFI_SCAN[-1]).is_file():
+        raise WifiError(UPDATE_NOW_BLOCKERS["installer_missing"] + ".")
+    try:
+        done = subprocess.run(as_root(WIFI_SCAN, cwd=BUNDLE), stdin=subprocess.DEVNULL, capture_output=True,
+                              text=True, timeout=WIFI_SCAN_TIMEOUT, cwd=str(BUNDLE))
+    except subprocess.TimeoutExpired as exc:
+        raise WifiError(f"The scan didn't finish within {WIFI_SCAN_TIMEOUT} seconds.") from exc
+    except OSError as exc:
+        raise WifiError("systemd-run couldn't be run.") from exc
+    try:
+        answer = json.loads(done.stdout or "null")
+    except ValueError:
+        answer = None
+    if done.returncode != 0 or not isinstance(answer, dict) or "error" in answer:
+        if isinstance(answer, dict) and _text(answer.get("error")):
+            raise WifiError(_text(answer.get("error")))
+        if any(text in done.stderr for text in AS_ROOT_REFUSED):
+            raise WifiError(ROOT_REFUSED)
+        raise WifiError("The scan failed.")
+    networks = [network for network in map(_network, _records(answer.get("networks"))) if network][:MAX_NETWORKS]
+    current = _network(_record(answer.get("current")))
+    if current is not None:
+        current.pop("current", None)
+    return {"current": current, "networks": networks}
+
+
+def _qidi_config(action: str, body: dict) -> dict | None:
+    """QIDI Moonraker's answer to a config table request: {"status": "success", "result": {section.key: value}}, or
+    {"status": "error", "message"}; None when there was no answer."""
+    request = urllib.request.Request(f"{MOONRAKER}/server/database/config/{action}", method="POST",
+                                     data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=5.0) as response:
+            answer = json.load(response)
+    except (OSError, ValueError):
+        return None
+    result = answer.get("result") if isinstance(answer, dict) else None
+    return result if isinstance(result, dict) else None
+
+
+def turn_qidi_wifi_switch_on() -> bool:
+    """Turns QIDI's touchscreen Wi-Fi switch on through QIDI Moonraker's config table, unless it's on already, as the
+    app reconnects Wi-Fi on each write; whether it's on. The app takes a switch never set, with no row, as on."""
+    section, key, on = QIDI_WIFI_SWITCH["section"], QIDI_WIFI_SWITCH["key"], QIDI_WIFI_SWITCH["value"]
+    selected = _qidi_config("select", {"section": section, "key": key})
+    if selected is not None:
+        if selected.get("status") == "success" and str(_record(selected.get("result")).get(f"{section}.{key}")) == on:
+            return True
+        if selected.get("status") == "error" and "not found" in (_text(selected.get("message")) or "").lower():
+            return True
+    written = _qidi_config("update", QIDI_WIFI_SWITCH)
+    return written is not None and written.get("status") == "success"
+
+
+def run_wifi_join(ssid: str, password: str | None) -> dict:
+    """{outcome, error, address} from installer/runtime/wifi_join.py, run as root (as_root) with the request on its
+    input; WifiError when it couldn't run. The script carries on if this stops waiting, and puts the old network back
+    when the new one doesn't work."""
+    if not Path(WIFI_JOIN[-1]).is_file():
+        raise WifiError(UPDATE_NOW_BLOCKERS["installer_missing"] + ".")
+    request = json.dumps({"ssid": ssid, "password": password}) + "\n"
+    try:
+        done = subprocess.run(as_root(WIFI_JOIN, cwd=BUNDLE), input=request, capture_output=True, text=True,
+                              timeout=WIFI_JOIN_TIMEOUT, cwd=str(BUNDLE))
+    except subprocess.TimeoutExpired:
+        raise WifiError(f"The join didn't finish within {WIFI_JOIN_TIMEOUT // 60} minutes.") from None
+    except OSError:
+        raise WifiError("systemd-run couldn't be run.") from None
+    try:
+        answer = json.loads(done.stdout or "null")
+    except ValueError:
+        answer = None
+    if isinstance(answer, dict) and answer.get("outcome") in WIFI_JOIN_OUTCOMES:
+        joined = answer["outcome"] == "joined"
+        address = answer.get("address")
+        return {"outcome": answer["outcome"],
+                "error": None if joined else (_text(answer.get("error")) or "The network couldn't be joined."),
+                "address": address if joined and isinstance(address, str) and len(address) <= 15 else None}
+    if isinstance(answer, dict) and _text(answer.get("error")):
+        raise WifiError(_text(answer.get("error")))
+    if any(text in done.stderr for text in AS_ROOT_REFUSED):
+        raise WifiError(ROOT_REFUSED)
+    raise WifiError("The join failed.")
+
+
+def _network(item: dict) -> dict | None:
+    ssid = item.get("ssid")
+    if not isinstance(ssid, str) or not ssid or len(ssid) > MAX_SSID:
+        return None
+    signal_dbm = item.get("signal")
+    frequency = item.get("frequency")
+    return {
+        "ssid": ssid,
+        "signal": signal_dbm if isinstance(signal_dbm, int) and not isinstance(signal_dbm, bool) and -150 <= signal_dbm <= 0 else None,
+        "frequency": frequency if isinstance(frequency, int) and not isinstance(frequency, bool) and 0 < frequency < 100000 else None,
+        "security": item.get("security") if item.get("security") in WIFI_SECURITY else None,
+        "current": item.get("current") is True,
+    }
+
+
+class PasswordError(Exception):
+    def __init__(self, status: HTTPStatus, code: str, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.code = code
+
+
+_password_change = threading.Lock()
+
+
+def password_problem(new: str) -> str | None:
+    """Why `new` can't be the password, or None."""
+    if len(new) < PASSWORD_MIN:
+        return f"The new password needs at least {PASSWORD_MIN} characters."
+    if len(new) > PASSWORD_MAX:
+        return f"The new password can have at most {PASSWORD_MAX} characters."
+    if new == QIDI_DEFAULT_PASSWORD:
+        return "The new password can't be QIDI's default."
+    if ":" in new or not new.isprintable():
+        return "The new password can't have a colon or a control character."
+    return None
+
+
+def change_password(current: str, new: str) -> None:
+    """Change the qidi password to `new` once `current` checks out; PasswordError when it doesn't change.
+
+    Neither password is logged or kept."""
+    problem = password_problem(new)
+    if problem:
+        raise PasswordError(HTTPStatus.BAD_REQUEST, "weak_password", problem)
+    if not _password_change.acquire(blocking=False):
+        raise PasswordError(HTTPStatus.CONFLICT, "password_change_running", "A password change is already running.")
+    try:
+        if not current or not current.isprintable() or not current_password_accepted(current):
+            log("Password change refused: the current password was wrong")
+            raise PasswordError(HTTPStatus.FORBIDDEN, "wrong_password", "The current password is wrong.")
+        user = pwd.getpwuid(os.getuid()).pw_name
+        try:
+            done = subprocess.run(as_root(["chpasswd"]), input=f"{user}:{new}\n", stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.PIPE, text=True, timeout=PASSWORD_TIMEOUT)
+        except (OSError, subprocess.SubprocessError):
+            done = None
+        if done is None or done.returncode != 0:
+            refused = done is not None and any(text in done.stderr for text in AS_ROOT_REFUSED)
+            log("Password change failed" + (": systemd-run refused" if refused else ""))
+            raise PasswordError(HTTPStatus.INTERNAL_SERVER_ERROR, "failed",
+                                ROOT_REFUSED if refused else "The password couldn't be changed.")
+        log(f"Changed the {user} password")
+    finally:
+        _password_change.release()
+
+
+def current_password_accepted(password: str) -> bool:
+    """Whether sudo takes `password` as this user's; -k ignores a sudo ticket this service may hold."""
+    try:
+        done = subprocess.run(["sudo", "-k", "-S", "-p", "", "-v"], input=password + "\n", stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, text=True, timeout=PASSWORD_TIMEOUT)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0
+
+
 JOB_NAMES = {"update_now": "Update now", "uninstall": "Uninstall"}
 JOB_STOPPED = {"update_now": "The update stopped before it finished.",
                "uninstall": "The uninstall stopped before it finished."}
 
 
 def start_job(output, job_id: str, command: tuple[str, ...]) -> subprocess.Popen:
-    # A fixed command line runs in its own session, so it outlives this request and a restart of this service; the
-    # shell only records its exit status.
+    # A fixed command line runs as root (as_root), from its own session, so it outlives this request and a restart of
+    # this service; the shell only records its exit status.
+    command = as_root(command, cwd=BUNDLE, env={JOB_ENV: job_id, "PYTHONUNBUFFERED": "1"})
     return subprocess.Popen(
         ["/bin/sh", "-c", '"$@"; echo $? > "$VO_STATUS_RC"', "sh", *command],
         cwd=str(BUNDLE),
@@ -578,7 +1172,7 @@ def window_blocker(settings: dict) -> dict:
                                                  f"{settings['timezone'] or 'UTC'}"}
 
 
-def status_body(jobs: Jobs) -> dict:
+def status_body(jobs: Jobs, checks: CheckNow | None = None) -> dict:
     """The API's status: the status file, with what can change between checks read live."""
     data = _read_json(STATUS_FILE, limit=MAX_STATUS_BYTES)
     data = data if isinstance(data, dict) and data.get("schema") == STATUS_SCHEMA else {}
@@ -594,6 +1188,7 @@ def status_body(jobs: Jobs) -> dict:
     live = live_printer()
     run_busy = jobs.busy() or _run_active(_record(data.get("run")))
     busy = run_busy or installer_lock_held()
+    checking = bool(checks and checks.running()) or timer_check_running()
     pending = [item for item in map(_pending, _records(data.get("pending")))
                if item is not None and _still_waiting(item, installed)]
     channel, commit = release_build(installed)
@@ -623,7 +1218,9 @@ def status_body(jobs: Jobs) -> dict:
             "result": check.get("result") if check.get("result") in ("ok", "failed") else None,
             "message": _text(check.get("message")) or "",
             "next_at": next_check_at(),
+            "running": checking,
         },
+        "check_now": {**_check_now(run_busy, checking), "last": checks.current() if checks else None},
         "pending": pending,
         "boards": _boards(_records(data.get("boards")), admission, admitted_at),
         "run": _run(data.get("run")),
@@ -631,8 +1228,8 @@ def status_body(jobs: Jobs) -> dict:
         "job": jobs.current(data.get("run")),
         "busy": busy,
         "printer_busy": live is not None and "printing" in live,
-        "update_now": _update_now(run_busy, live),
-        "uninstall": _uninstall(run_busy, live),
+        "update_now": _update_now(run_busy, live, checking),
+        "uninstall": _uninstall(run_busy, live, checking),
         "klipper": klipper_body(live, run_busy),
     }
     body["support"] = {"issue_url": support_issue_url(body)}
@@ -833,6 +1430,10 @@ def _restart_klipper_later() -> None:
     time.sleep(KLIPPER_RESTART_DELAY)
     try:
         restart_klipper()
+    except PrintRunning as exc:
+        _klipper_restart["error"] = f"Klipper wasn't restarted because {exc}; restart Klipper once no print is running to finish switching"
+        log(f"Klipper restart for the switch refused: {exc}")
+        return
     except (OSError, ValueError) as exc:
         _klipper_restart["error"] = "Moonraker didn't restart Klipper; restart Klipper to finish switching"
         log(f"Klipper restart failed: {exc}")
@@ -841,7 +1442,7 @@ def _restart_klipper_later() -> None:
         _klipper_restart["restarting"] = False
     try:
         firmware_restart_if_board_shut_down()
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, PrintRunning) as exc:
         log(f"Klipper firmware restart after the switch failed: {exc}")
 
 
@@ -863,14 +1464,38 @@ def firmware_restart_if_board_shut_down(wait: float = 60.0) -> None:
         if state == "error":
             if "as it is shutdown" in message:
                 log("Klipper: a board is still shut down; firmware restart")
+                ensure_no_print()  # a halted Klipper can't print; checked all the same
                 request = urllib.request.Request(f"{MOONRAKER}/printer/firmware_restart", data=b"", method="POST")
                 with urllib.request.urlopen(request, timeout=30.0) as response:
                     response.read()
             return
 
 
+class PrintRunning(Exception):
+    """A print is running or paused, or its state can't be read, so Klipper isn't restarted under it."""
+
+
+def ensure_no_print() -> None:
+    """Raise PrintRunning unless no print can be running: Klipper isn't ready, or it reports none running, paused, or
+    starting. installer/runtime/printer_disruption.py checks the same before the installer ends a print's services."""
+    if _klipper_state() not in ("ready", None):
+        return
+    try:
+        status = _moonraker_objects(("print_stats", "virtual_sdcard", "pause_resume"))
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise PrintRunning("the print state can't be read") from exc
+    state = _record(status.get("print_stats")).get("state")
+    active = _record(status.get("virtual_sdcard")).get("is_active")
+    if not isinstance(state, str) or not isinstance(active, bool):
+        raise PrintRunning("the print state can't be read")
+    if active or state in ("printing", "paused", "extracting") or _record(status.get("pause_resume")).get("is_paused") is True:
+        raise PrintRunning("a print is running or paused")
+
+
 def restart_klipper() -> None:
-    """Ask Moonraker to restart the Klipper service, as installer/runtime/process_restart.py does."""
+    """Ask Moonraker to restart the Klipper service, as installer/runtime/process_restart.py does, once no print is
+    running: the switch was allowed a moment ago, and a print may have started since."""
+    ensure_no_print()
     request = urllib.request.Request(f"{MOONRAKER}/machine/services/restart", data=b'{"service": "klipper"}',
                                      method="POST", headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(request, timeout=30.0) as response:
@@ -1074,9 +1699,16 @@ def live_printer() -> tuple[str, ...] | None:
 
 
 def _moonraker_objects(names: tuple[str, ...]) -> dict:
+    """Klipper's status of the named objects through Moonraker, or from Klipper's API socket when Moonraker doesn't
+    answer; what Moonraker answers, even an error, stands."""
     query = "&".join(urllib.parse.quote(name, safe="") for name in names)
-    with urllib.request.urlopen(f"{MOONRAKER}/printer/objects/query?{query}", timeout=2.0) as response:
-        status = json.load(response)["result"]["status"]
+    try:
+        with urllib.request.urlopen(f"{MOONRAKER}/printer/objects/query?{query}", timeout=2.0) as response:
+            status = json.load(response)["result"]["status"]
+    except urllib.error.HTTPError:
+        raise
+    except OSError:
+        status = _klipper_api("objects/query", {"objects": {name: None for name in names}})["status"]
     if not isinstance(status, dict):
         raise ValueError("status")
     return status
@@ -1086,8 +1718,43 @@ def _klipper_state() -> str | None:
     try:
         with urllib.request.urlopen(f"{MOONRAKER}/printer/info", timeout=2.0) as response:
             return _text(json.load(response)["result"]["state"])
-    except (OSError, ValueError, KeyError, TypeError):
+    except urllib.error.HTTPError:
         return None
+    except OSError:
+        try:
+            return _text(_klipper_api("info", {}).get("state"))
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def _klipper_api(method: str, params: dict, timeout: float = 2.0) -> dict:
+    """One request on Klipper's API socket, JSON ended by 0x03 as Moonraker sends them; OSError or ValueError when
+    Klipper doesn't answer it."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(timeout)
+        sock.connect(str(KLIPPER_API_SOCKET))
+        sock.sendall(json.dumps({"id": 1, "method": method, "params": params}).encode() + b"\x03")
+        deadline = time.monotonic() + timeout
+        buffer = b""
+        while True:
+            while b"\x03" not in buffer:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(f"Klipper didn't answer {method}")
+                sock.settimeout(remaining)
+                data = sock.recv(65536)
+                if not data:
+                    raise ConnectionError("Klipper closed its API socket")
+                buffer += data
+            raw, buffer = buffer.split(b"\x03", 1)
+            message = json.loads(raw)
+            if isinstance(message, dict) and message.get("id") == 1:
+                result = message.get("result")
+                if not isinstance(result, dict):
+                    raise ValueError(f"Klipper refused {method}")
+                return result
 
 
 def _finite(value) -> float:
@@ -1110,15 +1777,30 @@ def _live_blockers(recorded: list[dict], live: tuple[str, ...] | None, enabled: 
     return [{"code": code, "message": LIVE_BLOCKERS[code]} for code in live] + window + kept
 
 
-def _update_now(busy: bool, live: tuple[str, ...] | None) -> dict:
+def _check_now(busy: bool, checking: bool) -> dict:
+    """Whether POST api/check-now starts a check now: every reason it would refuse."""
+    codes = ["check_running"] if checking else []
+    if busy:
+        codes.append("run_in_progress")
+    elif installer_lock_held():
+        codes.append("installer_busy")
+    if not (BUNDLE / "installer/runtime/bootstrap.py").is_file():
+        codes.append("installer_missing")
+    blocked = [{"code": code, "message": CHECK_NOW_BLOCKERS[code]} for code in codes]
+    return {"allowed": not blocked, "blocked_by": blocked}
+
+
+def _update_now(busy: bool, live: tuple[str, ...] | None, checking: bool = False) -> dict:
     """Whether POST api/update-now starts a run now: every reason it would refuse, or the run would stop at once."""
     codes = []
     if busy:
         codes.append("run_in_progress")
     elif installer_lock_held():
         codes.append("installer_busy")
+    elif checking:
+        codes.append("check_running")
     codes.extend(live if live is not None else ("printer_state_unknown",))
-    blocked = [{"code": code, "message": LIVE_BLOCKERS.get(code) or UPDATE_NOW_BLOCKERS[code]} for code in codes]
+    blocked = [{"code": code, "message": LIVE_BLOCKERS.get(code) or CHECK_NOW_BLOCKERS[code]} for code in codes]
     # While a firmware update is recorded, update now continues it, and only a board's rescue has to come first
     # (installer/runtime/firmware_update.py resume_blocker); its installer step deals with an installer recovery.
     recorded = FIRMWARE_UPDATE_RECORD.exists()
@@ -1131,18 +1813,21 @@ def _update_now(busy: bool, live: tuple[str, ...] | None) -> dict:
     return {"allowed": not blocked, "blocked_by": blocked}
 
 
-def _uninstall(busy: bool, live: tuple[str, ...] | None) -> dict:
+def _uninstall(busy: bool, live: tuple[str, ...] | None, checking: bool = False) -> dict:
     """Whether POST api/uninstall starts one now: every reason it would refuse, or the uninstall would stop at once."""
     codes = []
     if busy:
         codes.append("run_in_progress")
     elif installer_lock_held():
         codes.append("installer_busy")
+    elif checking:
+        codes.append("check_running")
     # The uninstall's own check lets a Klipper halted on an error through (safety.ensure_printer_idle allow_halted).
     codes.extend(code for code in (live if live is not None else ("printer_state_unknown",)) if code != "klipper_not_ready")
     if FIRMWARE_UPDATE_RECORD.exists():
         codes.append("firmware_update_pending")
-    blocked = [{"code": code, "message": LIVE_BLOCKERS.get(code) or UNINSTALL_BLOCKERS[code]} for code in codes]
+    blocked = [{"code": code, "message": LIVE_BLOCKERS.get(code) or UNINSTALL_BLOCKERS.get(code) or CHECK_NOW_BLOCKERS[code]}
+               for code in codes]
     recovery = [message for path, message in RECOVERY_FILES.items() if path.exists()]
     if recovery:
         blocked.append({"code": "recovery_required", "message": "; ".join(recovery)})
@@ -1403,6 +2088,8 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "vo-status"
     jobs: Jobs
     diagnostics: Diagnostics
+    checks: CheckNow
+    wifi: Wifi
     # One support bundle at a time: each reads tens of megabytes of logs.
     bundling = threading.Lock()
 
@@ -1418,12 +2105,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         route = self._route()
         if route == "status":
-            self._send(HTTPStatus.OK, status_body(self.jobs))
+            self._send(HTTPStatus.OK, self._status())
         elif route == "support-bundle":
             self._send_support_bundle()
         elif route == "diagnostics":
             self._send(HTTPStatus.OK, self.diagnostics.current())
-        elif route in ("auto-update", "update-now", "uninstall", "klipper"):
+        elif route == "wifi":
+            self._send(HTTPStatus.OK, self.wifi.body())
+        elif route in ("auto-update", "update-now", "uninstall", "klipper", "check-now", "wifi-scan", "wifi-join",
+                       "password"):
             self._send(HTTPStatus.METHOD_NOT_ALLOWED, {"error": "Use POST."}, allow="POST")
         else:
             self._send(HTTPStatus.NOT_FOUND, {"error": "Not found."})
@@ -1434,11 +2124,11 @@ class Handler(BaseHTTPRequestHandler):
             route = self._route()
             if route == "auto-update":
                 self._auto_update(body)
-                self._send(HTTPStatus.OK, status_body(self.jobs))
+                self._send(HTTPStatus.OK, self._status())
             elif route == "update-now":
                 if body:
                     raise RequestError(HTTPStatus.BAD_REQUEST, "Update now takes no options.")
-                status = status_body(self.jobs)
+                status = self._status()
                 blocked = status["update_now"]["blocked_by"]
                 if blocked:
                     raise Conflict("Update now can't start: " + "; ".join(item["message"] for item in blocked) + ".",
@@ -1449,7 +2139,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not set(body) <= {"keep_system_optimizations"} or not isinstance(keep, bool):
                     raise RequestError(HTTPStatus.BAD_REQUEST,
                                        'Expected {} or {"keep_system_optimizations": true}.')
-                status = status_body(self.jobs)
+                status = self._status()
                 blocked = status["uninstall"]["blocked_by"]
                 if blocked:
                     raise Conflict("Uninstall can't start: " + "; ".join(item["message"] for item in blocked) + ".",
@@ -1466,15 +2156,35 @@ class Handler(BaseHTTPRequestHandler):
             elif route == "diagnostics":
                 if set(body) - {"since"}:
                     raise RequestError(HTTPStatus.BAD_REQUEST, 'Expected {"since": "all"}, "day", or "start".')
-                self._send(HTTPStatus.ACCEPTED, self.diagnostics.start(body.get("since", "all"), status_body(self.jobs)))
-            elif route in ("status", "support-bundle"):
+                self._send(HTTPStatus.ACCEPTED, self.diagnostics.start(body.get("since", "all"), self._status()))
+            elif route == "check-now":
+                if body:
+                    raise RequestError(HTTPStatus.BAD_REQUEST, "Check now takes no options.")
+                last = self.checks.start(self._status()["check_now"]["blocked_by"])
+                running = [{"code": "check_running", "message": CHECK_NOW_BLOCKERS["check_running"]}]
+                self._send(HTTPStatus.ACCEPTED, {"check_now": {"allowed": False, "blocked_by": running, "last": last}})
+            elif route == "wifi-scan":
+                if body:
+                    raise RequestError(HTTPStatus.BAD_REQUEST, "A Wi-Fi scan takes no options.")
+                self._send(HTTPStatus.ACCEPTED, self.wifi.start())
+            elif route == "wifi-join":
+                self._send(HTTPStatus.ACCEPTED, self.wifi.join(body))
+            elif route == "password":
+                current, new = body.get("current"), body.get("new")
+                if set(body) != {"current", "new"} or not isinstance(current, str) or not isinstance(new, str):
+                    raise RequestError(HTTPStatus.BAD_REQUEST, 'Expected {"current": "...", "new": "..."}.')
+                change_password(current, new)
+                self._send(HTTPStatus.OK, {"changed": True})
+            elif route in ("status", "support-bundle", "wifi"):
                 raise RequestError(HTTPStatus.METHOD_NOT_ALLOWED, "Use GET.")
             else:
                 raise RequestError(HTTPStatus.NOT_FOUND, "Not found.")
         except Conflict as exc:
             self._send(HTTPStatus.CONFLICT, {"error": str(exc), "blocked_by": exc.blocked_by})
+        except PasswordError as exc:
+            self._send(exc.status, {"error": str(exc), "code": exc.code})
         except RequestError as exc:
-            allow = {"status": "GET", "support-bundle": "GET"}.get(self._route(), "POST") if exc.status == HTTPStatus.METHOD_NOT_ALLOWED else None
+            allow = {"status": "GET", "support-bundle": "GET", "wifi": "GET"}.get(self._route(), "POST") if exc.status == HTTPStatus.METHOD_NOT_ALLOWED else None
             self._send(exc.status, {"error": str(exc)}, allow=allow)
 
     def _auto_update(self, body: dict) -> None:
@@ -1539,16 +2249,20 @@ class Handler(BaseHTTPRequestHandler):
         # nginx strips its /vo-status/ prefix; the API is exactly api/<name>.
         parts = self.path.split("?", 1)[0].split("/")
         if len(parts) == 3 and parts[0] == "" and parts[1] == "api" and parts[2] in (
-                "status", "auto-update", "update-now", "uninstall", "support-bundle", "diagnostics", "klipper"):
+                "status", "auto-update", "update-now", "uninstall", "support-bundle", "diagnostics", "klipper",
+                "check-now", "wifi", "wifi-scan", "wifi-join", "password"):
             return parts[2]
         return None
+
+    def _status(self) -> dict:
+        return status_body(self.jobs, self.checks)
 
     def _send_support_bundle(self) -> None:
         if not self.bundling.acquire(blocking=False):
             self._send(HTTPStatus.CONFLICT, {"error": "A support bundle is already being made."})
             return
         try:
-            status = status_body(self.jobs)
+            status = self._status()
             try:
                 bundle = support_bundle(status)
             except (OSError, zipfile.BadZipFile) as exc:
@@ -1633,6 +2347,8 @@ def _alive(pid) -> bool:
 def main() -> None:
     Handler.jobs = Jobs()
     Handler.diagnostics = Diagnostics()
+    Handler.checks = CheckNow()
+    Handler.wifi = Wifi()
     server = ThreadingHTTPServer((LISTEN_HOST, LISTEN_PORT), Handler)
     server.daemon_threads = True
     log(f"Listening on {LISTEN_HOST}:{LISTEN_PORT}")

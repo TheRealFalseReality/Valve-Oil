@@ -11,7 +11,7 @@ Contract: `openspec/contracts/gcode-paths/cooling.path.json`
 
 Condition: `any fan command; the exhaust fan is P3`
 
-Source: `installer/klipper/macros/cooling.cfg:14-45`
+Source: `installer/klipper/macros/cooling.cfg:29-50`
 
 Direct visible macro calls in branch slice:
 
@@ -19,15 +19,54 @@ Direct visible macro calls in branch slice:
 
 Ordered invariants:
 
-- `{% if p == 3 and printer["fan_generic chamber_circulation_fan"] is defined %}`
-- `printer.vo_chamber_exhaust_guard.stopped`
-- `SET_FAN_SPEED FAN=chamber_circulation_fan SPEED={speed}`
+- `{%- if p == 3 and printer["fan_generic chamber_circulation_fan"] is defined -%}`
+- `_VO_EXHAUST_FAN SPEED={speed}`
 
 Forbidden patterns:
 
 - `SET_HEATER_TEMPERATURE`
 - `M141`
 - `TURN_OFF_HEATERS`
+
+### polar_cooler_held_off_for_this_print
+
+Condition: `P4 on a printer with the polar cooler pin; the polar cooler was turned off for this print in Valve Oil UI's print dialog, so the print file's M106 P4 S255 leaves it off and M106 P4 S0 still turns it off`
+
+Source: `installer/klipper/macros/cooling.cfg:42-50`
+
+Direct visible macro calls in branch slice:
+
+- none
+
+Ordered invariants:
+
+- `{%- if on and printer.vo_print_choice.polar_cooler == 0 -%}`
+- `M118 Polar cooler left off, as chosen for this print`
+- `{%- else -%}`
+- `SET_PIN PIN=polar_cooler VALUE={1 if on else 0}`
+
+Forbidden patterns:
+
+- `SAVE_VARIABLE`
+
+### polar_cooler_flush_uses_this_prints_choice
+
+Condition: `the Box flush's polar cooler step: the choice made for this print, else enable_polar_cooler`
+
+Source: `installer/klipper/macros/cooling.cfg:54-57`
+
+Direct visible macro calls in branch slice:
+
+- `M106`
+
+Ordered invariants:
+
+- `printer.save_variables.variables.enable_polar_cooler|default(0) if chosen is none else chosen`
+- `M106 P4 S{polar_cooler}`
+
+Forbidden patterns:
+
+- `SAVE_VARIABLE`
 
 ## Macro scope
 

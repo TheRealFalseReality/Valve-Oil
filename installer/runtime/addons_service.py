@@ -21,9 +21,9 @@ LISTEN_PORT = 7131
 SERVER_MARKER = "# vo:addons-server\n"
 UNIT_MARKER = "# vo:addons-unit\n"
 
-# Restarting the unit without the server, before install or after restore, is a clean no-op. The jobs it starts need
-# sudo and write system files, so the unit has no sandboxing; KillMode=process lets a running job finish when the
-# service restarts.
+# Restarting the unit without the server, before install or after restore, is a clean no-op. The jobs it starts run
+# as root through systemd-run and write system files, so the unit has no sandboxing; KillMode=process lets a running
+# job finish when the service restarts.
 UNIT_CONTENT = UNIT_MARKER + f"""\
 # Installs and removes Valve Oil add-ons for Fluidd's Settings page. Installed by Valve Oil.
 [Unit]

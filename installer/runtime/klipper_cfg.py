@@ -11,6 +11,9 @@ OPTION_RE = re.compile(
     r"^(?P<indent>\s*)(?P<key>[A-Za-z0-9_.-]+)(?P<sep>\s*[:=]\s*)(?P<rest>.*?)(?P<newline>\r?\n?)$"
 )
 COMMENT_PREFIXES = ("#", ";")
+# A set_options patch's expected or recorded value for an option its section doesn't have: installing the patch adds
+# the option, and putting the expected value back removes it.
+OPTION_ABSENT = "__VO_OPTION_ABSENT__"
 # Klipper reads everything from this line on as SAVE_CONFIG data, and ignores all of it if anything else follows.
 AUTOSAVE_HEADER = "#*# <---------------------- SAVE_CONFIG ---------------------->"
 
@@ -120,12 +123,55 @@ def resolve_unique_option(text: str, section_name: str, option_name: str) -> Res
 
 
 
-def set_option_value(text: str, section_name: str, option_name: str, desired_value: str) -> str:
+def option_value(text: str, section_name: str, option_name: str, *, absent_ok: bool = False) -> str:
+    """The option's value; OPTION_ABSENT when absent_ok and its section, found once, doesn't have it."""
+    try:
+        return resolve_unique_option(text, section_name, option_name).value
+    except TargetResolutionError as exc:
+        if absent_ok and exc.reason == "missing":
+            resolve_unique_section(text, section_name)
+            return OPTION_ABSENT
+        raise
+
+
+def set_option_value(text: str, section_name: str, option_name: str, desired_value: str, *,
+                     add_missing: bool = False) -> str:
+    """Set the option's value. OPTION_ABSENT removes the option. With add_missing, an option the section doesn't have
+    is added after its last option; otherwise it raises TargetResolutionError("missing")."""
     lines = text.splitlines(keepends=True)
-    resolved = resolve_unique_option(text, section_name, option_name)
-    lines[resolved.line_index] = (
-        f"{resolved.prefix}{desired_value}{resolved.comment_suffix}{resolved.newline}"
-    )
+    try:
+        resolved = resolve_unique_option(text, section_name, option_name)
+    except TargetResolutionError as exc:
+        if exc.reason != "missing":
+            raise
+        if desired_value == OPTION_ABSENT:
+            resolve_unique_section(text, section_name)
+            return text
+        if not add_missing:
+            raise
+        return _add_option(text, section_name, option_name, desired_value)
+    if desired_value == OPTION_ABSENT:
+        del lines[resolved.line_index]
+    else:
+        lines[resolved.line_index] = (
+            f"{resolved.prefix}{desired_value}{resolved.comment_suffix}{resolved.newline}"
+        )
+    return "".join(lines)
+
+
+def _add_option(text: str, section_name: str, option_name: str, value: str) -> str:
+    lines = list(_parsed(text)[0])
+    section = resolve_unique_section(text, section_name)
+    # After the section's last option line or value continuation, ahead of the comments and blank lines that follow.
+    index = section.header_index + 1
+    for line_index in range(section.header_index + 1, section.end_index):
+        stripped = lines[line_index].lstrip()
+        if stripped and not stripped.startswith(COMMENT_PREFIXES):
+            index = line_index + 1
+    newline = "\r\n" if "\r\n" in text else "\n"
+    if index > 0 and not lines[index - 1].endswith("\n"):
+        lines[index - 1] += newline
+    lines.insert(index, f"{option_name}: {value}{newline}")
     return "".join(lines)
 
 

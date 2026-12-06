@@ -152,7 +152,13 @@
     "none_matching": "No matching filament is loaded in the Box.",
     "map_all": "Choose a Box slot for every filament, or turn off the QIDI Box to print from the external spool.",
     "no_toolhead_filament": "No filament is detected at the toolhead. Load the external spool before printing.",
-    "no_slots": "No Box slot has filament loaded."
+    "no_slots": "No Box slot has filament loaded.",
+    "options_sub": "For this print only. Later prints, and prints started from a slicer, use the printer’s settings.",
+    "mesh": "Bed mesh",
+    "mesh_fresh": "Measure the print’s area",
+    "mesh_load": "Load {{name}}",
+    "mesh_missing": "Load {{name}} (not saved)",
+    "polar_cooler": "Polar cooler"
   },
   "upload": {
     "progress": "Uploading {{pct}}%",

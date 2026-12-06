@@ -170,9 +170,10 @@ LATE_COMMAND_STACK = 8
 COMMAND_STALL = 3.
 # Main-loop blocks: how long the loop has to be stuck before its stack is
 # sampled, how often it is sampled then, how often the loop is checked
-# otherwise, and the shortest block reported. Klipper flushes steps when
-# 0.45 s of them are left, so a block from about 0.45 s on can run the
-# motion queue dry.
+# otherwise, and the shortest block reported. Upstream Klipper v0.14 flushes
+# steps when 0.45 s of them are left, so a block from about 0.45 s on can run
+# the motion queue dry; Valve Oil's Klipper keeps 1.95 s and QIDI's 2 s or
+# more, and a block this long still shows what holds the loop.
 BLOCK_SAMPLE_AFTER = 0.1
 BLOCK_SAMPLE_INTERVAL = 0.02
 BLOCK_CHECK_INTERVAL = 0.05

@@ -654,16 +654,26 @@ class ForceMove:
 
 
 class Fan:
-    """fan_generic, heater_fan, controller_fan: a speed, and SET_FAN_SPEED for fan_generic."""
+    """fan_generic, heater_fan, controller_fan: a speed, and SET_FAN_SPEED for fan_generic. Klipper's fan_generic
+    sets its fan (`fan`) with set_speed_from_command, which vo_part_fan calls for M106 and M107; this is both. Each
+    change is noted with the trace entry running when it was made, for part_fan_at_wipes."""
 
     def __init__(self, config, settable):
+        self.printer = config.get_printer()
         self.speed = 0.
+        self.fan = self
+        self.changes = []
         if settable:
-            config.get_printer().lookup_object("gcode").register_mux_command(
+            self.printer.lookup_object("gcode").register_mux_command(
                 "SET_FAN_SPEED", "FAN", config.get_name().split()[-1], self.cmd_SET_FAN_SPEED)
 
     def cmd_SET_FAN_SPEED(self, gcmd):
-        self.speed = gcmd.get_float("SPEED", 0.)
+        self.set_speed_from_command(gcmd.get_float("SPEED", 0.))
+
+    def set_speed_from_command(self, value):
+        self.speed = value
+        trace = self.printer.trace
+        self.changes.append((trace[-1] if trace else None, value))
 
     def get_status(self, eventtime):
         return {"speed": self.speed, "rpm": None}
@@ -748,11 +758,14 @@ def probe_points(printer, points, speed, move_z):
 
 class BedMesh:
     """bed_mesh. BED_MESH_CALIBRATE probes a zigzag grid from mesh_min to mesh_max, or from the MESH_MIN, MESH_MAX,
-    and PROBE_COUNT QIDI's BED_MESH_CALIBRATE macro passes for the printed area, as QIDI's bed_mesh.py does."""
+    and PROBE_COUNT QIDI's BED_MESH_CALIBRATE macro passes for the printed area, as QIDI's bed_mesh.py does. The
+    saved meshes it reports are the [bed_mesh <name>] sections SAVE_CONFIG wrote and the ones calibrated since."""
 
     def __init__(self, printer, config):
         self.printer = printer
         self.profile_name = ""
+        self.profiles = {section.get_name().split(None, 1)[1]: {}
+                         for section in config.get_prefix_sections("bed_mesh ")}
         self.speed = config.getfloat("speed", 50.)
         self.horizontal_move_z = config.getfloat("horizontal_move_z", 5.)
         self.mesh_min = config.getfloatlist("mesh_min", count=2)
@@ -794,10 +807,11 @@ class BedMesh:
         probe_points(self.printer, self.grid(mesh_min, mesh_max, count), self.speed,
                      gcmd.get_float("HORIZONTAL_MOVE_Z", self.horizontal_move_z))
         self.profile_name = gcmd.get("PROFILE", "default")
+        self.profiles[self.profile_name] = {}
 
     def get_status(self, eventtime):
         return {"profile_name": self.profile_name, "mesh_min": (0., 0.), "mesh_max": (0., 0.),
-                "probed_matrix": [[]], "mesh_matrix": [[]], "profiles": {}}
+                "probed_matrix": [[]], "mesh_matrix": [[]], "profiles": dict(self.profiles)}
 
 
 def register_bed_commands(printer, heater):

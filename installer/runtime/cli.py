@@ -65,7 +65,7 @@ DEFAULT_PRINTER_DATA_ROOT = Path("/home/qidi/printer_data")
 USB_ORIGIN_ENV = "VO_USB_INSTALL"  # set by the USB installer for the runs it starts (usb_install.py)
 DEFAULT_FIRMWARE_MANIFEST = Path("/home/qidi/update/firmware_manifest.json")
 DEFAULT_MOONRAKER_URL = "http://127.0.0.1:7125/printer/objects/query?print_stats"
-FIRMWARE_MODES = {"box-firmware", "mainboard-firmware"}
+FIRMWARE_MODES = {"box-firmware", "mainboard-firmware", "thr-firmware"}
 AUTO_UPDATE_SWITCH_MODES = {"enable-auto-updates", "disable-auto-updates", "auto-update-status"}
 # --window not given: the saved window stays as it is.
 _UNCHANGED = object()
@@ -225,8 +225,8 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                 reporter.debug(event="cli.complete", mode=args.mode, return_code=rc, action="firmware-update")
                 return rc
 
-        # A check on a printer that isn't enrolled uses no sudo at all.
-        checking_only = args.mode == "auto-update-check" and not auto_update_enrolled(paths)
+        # A check on a printer that isn't enrolled, or one asked for with --check-only, uses no sudo at all.
+        checking_only = args.mode == "auto-update-check" and (args.check_only or not auto_update_enrolled(paths))
         if not args.dry_run and not (args.mode in FIRMWARE_MODES and args.box_action == "status") and not checking_only:
             repair_installer_ownership(paths, reporter=reporter, environ=env, input_stream=input_stream)
 
@@ -259,6 +259,9 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
             reporter.debug(event="cli.complete", mode=args.mode, return_code=rc)
             return rc
 
+        if args.mode == "thr-firmware" and args.box_action == "status":
+            return thr_firmware.run_thr_firmware(paths=paths, reporter=reporter, action="status", environ=env)
+
         if (not args.dry_run and not checking_only and not in_firmware_update
                 and (paths.printer_data_root / safety.THR_RECOVERY_MARKER).exists()):
             # A THR flash an earlier run left unfinished is finished first, as vo-thr-firmware.service does at boot.
@@ -268,6 +271,14 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                 except InstallerError as exc:
                     reporter.line(exc.message)
         safety.ensure_no_pending_firmware(paths.recovery_sentinel_path)
+
+        if args.mode == "thr-firmware":
+            # After any THR flash an earlier run left unfinished, finished just above.
+            with acquire(paths.lock_path):
+                rc = thr_firmware.run_thr_firmware(paths=paths, reporter=reporter, action=args.box_action,
+                                                   input_stream=input_stream, environ=env)
+            reporter.debug(event="cli.complete", mode=args.mode, return_code=rc)
+            return rc
 
         if args.mode == "complete-host-reboot":
             with acquire(paths.lock_path):
@@ -330,12 +341,16 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                 if channel != selected_update_channel(paths):
                     reporter.line("The update source changed during the check; try again.")
                     return 0
-                enrolled = not checking_only and auto_update_enrolled(paths)
-                if not enrolled:
+                enrolled = auto_update_enrolled(paths)
+                if checking_only or not enrolled:
                     # Only check and publish: no recovery, reconciliation, install, board flash, service change, or
-                    # reboot on a printer whose operator hasn't turned automatic updates on.
-                    result = run_auto_update_check(paths=paths, reporter=reporter, environ=env, enrolled=False,
-                                                   latest=latest)
+                    # reboot on a printer whose operator hasn't turned automatic updates on, or when the operator
+                    # asked for a check (Valve Oil UI's Check now). An enrolled printer's check publishes why the
+                    # waiting work hasn't run, as its automatic run would.
+                    enrolled = enrolled and checking_only
+                    result = run_auto_update_check(
+                        paths=paths, reporter=reporter, environ=env, enrolled=enrolled, act=False,
+                        recovery_required=enrolled and paths.recovery_sentinel_path.exists(), latest=latest)
                     reporter.debug(event="cli.complete", mode=args.mode, return_code=0, action=result.action)
                     return 0
                 try:
@@ -715,8 +730,7 @@ def _install_held(args, hold, *, paths, manifest, reporter, env, input_stream, i
         # The session that started the firmware update asked the questions.
         answers = install_flow.load_pending_answers(paths)
     else:
-        overview = install_flow.plan_install(paths, manifest, environ=env, system_options=options,
-                                             admission=admission)
+        overview = install_flow.plan_install(paths, manifest, environ=env, admission=admission)
         reporter.debug(event="install.overview", printer=overview.printer_id, firmware=overview.firmware,
                        installed=overview.installed_version, firmware_update=overview.firmware_update,
                        questions=",".join(question.id for question in overview.questions))
@@ -725,7 +739,6 @@ def _install_held(args, hold, *, paths, manifest, reporter, env, input_stream, i
             answers = front_end.ask(overview)
         elif input_stream is not None and not args.dry_run:
             answers = install_flow.ask_in_terminal(overview, reporter=reporter, input_stream=input_stream)
-    options = install_flow.system_options_for(answers, options)
     if not args.dry_run:
         progress.begin(install_flow.install_steps(overview), origin=_progress_origin(env), reporter=reporter,
                        from_version=overview.installed_version if overview else None,
@@ -901,10 +914,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "complete-host-reboot",
             "box-firmware",
             "mainboard-firmware",
+            "thr-firmware",
             "usb",
         ],
     )
-    parser.add_argument("box_action", nargs="?", choices=["status", "install", "restore", "rescue"], help="box-firmware or mainboard-firmware action: status, install, restore, or rescue.")
+    parser.add_argument("box_action", nargs="?", choices=["status", "install", "restore", "rescue"], help="box-firmware, mainboard-firmware, or thr-firmware action: status, install, restore, or rescue (box and mainboard only).")
     parser.add_argument("--box", type=int, action="append", metavar="N", help="box-firmware: limit install or restore to Box N (repeatable); rescue needs exactly one.")
     parser.add_argument("-v", "--version", dest="show_version", action="store_true", help="Show the installer package version and exit.")
     parser.add_argument("--plain", action="store_true", help="Use plain text output instead of the rich terminal UI.")
@@ -916,8 +930,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--yes", action="store_true", help="Run non-interactively using default yes-mode choices.")
     # Every install now brings the THR to Valve Oil's firmware; the old opt-in is accepted and does nothing.
     parser.add_argument("--flash-thr-fifo", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--disable-ai-detection", action="store_true", help="Disable the QIDI AI detection backend service when system optimizations run.")
-    parser.add_argument("--keep-ai-detection", action="store_true", help="Keep the QIDI AI detection backend service enabled when system optimizations run.")
+    # Every install now turns QIDI's AI detection off; the old opt-in is accepted and does nothing.
+    parser.add_argument("--disable-ai-detection", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--keep-system-optimizations", action="store_true", help="During uninstall, keep the DNS, APT, qidiclient GIF, Rockchip root-mount, VPN, Bluetooth, and AI service changes.")
     parser.add_argument("--reboot-host", action="store_true", help="Authorize a pending managed host OS reboot after successful uninstall; install reboots without it.")
     parser.add_argument("--require-klipper-idle", action="store_true", help=argparse.SUPPRESS)
@@ -927,6 +941,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--clear-recovery-sentinel", action="store_true", help="Compatibility alias for the clear-recovery-sentinel mode.")
     auto_update_actions = parser.add_mutually_exclusive_group()
     auto_update_actions.add_argument("--run", dest="auto_update_action", action="store_const", const="run", help="Run the update check now (auto-update mode only).")
+    parser.add_argument("--check-only", action="store_true", help="With auto-update --run: only check and show what is waiting, installing nothing even when automatic updates are on.")
     # The check is scheduled by every install; these only turn automatic updates on or off. The -systemd names are
     # what earlier releases documented.
     for flags, action, text in ((("--enable", "--enable-systemd"), "enable", "Turn automatic updates on"),
@@ -960,6 +975,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         args.auto_update_action = args.auto_update_action or "status"
     else:
         args.window = _UNCHANGED
+    if args.check_only and (args.mode != "auto-update" or args.auto_update_action != "run"):
+        parser.error("--check-only goes with auto-update --run.")
     if args.mode == "auto-update":
         if args.auto_update_action == "run":
             args.mode = "auto-update-check"
@@ -983,16 +1000,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("--backup is only supported with restore-backup.")
     if args.yes and args.mode not in {"install", "uninstall", "auto-update-check"}:
         parser.error("--yes is only supported with install, uninstall, and auto-update-check.")
-    if args.disable_ai_detection and args.keep_ai_detection:
-        parser.error("--disable-ai-detection and --keep-ai-detection cannot be combined.")
-    if (args.disable_ai_detection or args.keep_ai_detection) and args.mode not in {"install", "uninstall"}:
-        parser.error("system optimization flags are only supported with install and uninstall.")
+    if args.disable_ai_detection and args.mode not in {"install", "uninstall"}:
+        parser.error("--disable-ai-detection is only supported with install and uninstall.")
     if args.keep_system_optimizations and args.mode != "uninstall":
         parser.error("--keep-system-optimizations is only supported with uninstall.")
     if args.flash_thr_fifo and args.mode != "install":
         parser.error("--flash-thr-fifo is only supported with install.")
     if (args.mode in FIRMWARE_MODES) != (args.box_action is not None):
-        parser.error("box-firmware and mainboard-firmware need one of status, install, restore, or rescue; other modes take no action.")
+        parser.error("box-firmware, mainboard-firmware, and thr-firmware need one of status, install, restore, or rescue; other modes take no action.")
+    if args.mode == "thr-firmware" and args.box_action == "rescue":
+        parser.error("thr-firmware has no rescue: turn the printer off and on, or run ./thr-firmware.sh restore, and an unfinished THR flash is finished first.")
     if args.box and args.mode != "box-firmware":
         parser.error("--box is only supported with box-firmware.")
     if args.reboot_host and args.mode not in {"install", "uninstall"}:
@@ -1020,8 +1037,6 @@ def installer_version(bundle_root: Path) -> str:
 
 def _system_options_from_args(args: argparse.Namespace) -> SystemOptimizationCliOptions:
     return SystemOptimizationCliOptions(
-        disable_ai_detection=args.disable_ai_detection,
-        keep_ai_detection=args.keep_ai_detection,
         keep_system_optimizations=args.keep_system_optimizations,
         reboot_host=args.reboot_host,
     )

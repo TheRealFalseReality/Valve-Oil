@@ -26,6 +26,15 @@
     "slicer": "Slicer",
     "print_again": "Print again"
   },
+  "runout": {
+    "title": "{{slot}} ran out",
+    "hint": "Continue from another loaded slot, or load a new spool into {{slot}} and continue from it. Resume tries {{slot}} again.",
+    "continuing": "Loading {{slot}} and resuming the print…",
+    "same_filament": "Same filament",
+    "refilled": "New spool",
+    "unknown_filament": "Unknown filament",
+    "none_loaded": "No Box slot holds filament. Load a spool to continue."
+  },
   "ready": {
     "title": "Ready to print",
     "last_finished": "Last print, finished {{ago}}",

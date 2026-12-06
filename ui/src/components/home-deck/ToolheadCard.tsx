@@ -1,12 +1,12 @@
 // Mockup B's toolhead card: one position line, then Move, Extrude, and Tune sections that fold to a one-line summary.
 // Which sections start open depends on whether a print is running; a section the user opens or closes stays that way.
 import { useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowUp, ChevronRight, ChevronsDown, ChevronsUp, Ellipsis, House, Move3d, Lock, LockOpen, Pipette, Power, SlidersHorizontal, Snowflake } from 'lucide-react'
+import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, ChevronRight, ChevronsDown, ChevronsUp, Ellipsis, House, Move3d, Lock, LockOpen, Pipette, Power, SlidersHorizontal, Snowflake } from 'lucide-react'
 import { MenuButton, Stepper, confirm } from '../ui'
 import { NumberInput, Slider, jog as jogAxis, send, useHomedAxes, usePercent, useZOffset } from '../control/common'
 import { usePrinting } from '../../state/job'
 import { extrudeGcode, gcode, moveGcode } from '../control/gcode'
-import { Z_SPEED, Z_STEPS, axisSpeed, useClientMacro, useSteppersOn, useToolItems } from '../control/Move'
+import { Z_SPEED, Z_STEPS, axisSpeed, useClientMacro, useSteppersOn, useToolItems, useZEnds, useZUp, type ZEnd } from '../control/Move'
 import { BoxTools } from '../box/BoxTools'
 import { printer, useHasCommand, usePrinter } from '../../state/printer'
 import { useUiSetting } from '../settings/fluidd'
@@ -16,6 +16,7 @@ import { readLocal, saveLocal, useStored } from '../../lib/browser'
 import { t } from '../../i18n'
 import { tr } from '../../i18n/rich'
 import { JogWheel, MODES, useMode, type Mode } from './Deck'
+import { PhoneFoldTitle, usePhoneFold } from './fold'
 import './deck.css'
 
 const UNHOMED_XY_SPEED = 50
@@ -29,24 +30,31 @@ export function ToolheadCard({ className = '' }: { className?: string }) {
   const ctx = printing ? 'printing' : 'idle'
   const missing = 'XYZ'.split('').filter((a) => !homed.includes(a.toLowerCase()))
   const [free, setFree] = useMoveUnhomed(printing, missing.length === 0)
+  const fold = usePhoneFold('toolhead')
   return (
-    <section className={`card th ${className}`}>
+    <section className={`card th ${fold.open ? '' : 'folded'} ${className}`}>
       <h3 className="card-title">
-        {t('control.toolhead.title')}
-        <span className="aside flex items-center gap-1">
-          <MoreMenu />
-        </span>
+        <PhoneFoldTitle fold={fold}>{t('control.toolhead.title')}</PhoneFoldTitle>
+        {fold.open && (
+          <span className="aside flex items-center gap-1">
+            <MoreMenu />
+          </span>
+        )}
       </h3>
-      <Readout homed={homed} printing={printing} />
-      <Fold id="move" ctx={ctx} title={t('control.screen.tab_move')} icon={<Move3d size={13} />} def locked={printing && t('home.toolhead.locked_pause')} summary={free ? <span className="text-[var(--red)]">{t('home.toolhead.moving_unhomed')}</span> : <MoveSummary />}>
-        <MoveBody homed={homed} free={free} onFree={setFree} />
-      </Fold>
-      <Fold id="extrude" ctx={ctx} title={t('control.extruder.extrude')} icon={<Pipette size={13} />} def={false} locked={printing && t('home.toolhead.locked')} summary={<ExtrudeSummary />}>
-        <ExtrudeBody />
-      </Fold>
-      <Fold id="tune" ctx={ctx} title={t('home.tune.title')} icon={<SlidersHorizontal size={13} />} def={false} summary={<TuneSummary />}>
-        <TuneBody />
-      </Fold>
+      {fold.open && (
+        <>
+          <Readout homed={homed} printing={printing} />
+          <Fold id="move" ctx={ctx} title={t('control.screen.tab_move')} icon={<Move3d size={13} />} def locked={printing && t('home.toolhead.locked_pause')} summary={free ? <span className="text-[var(--red)]">{t('home.toolhead.moving_unhomed')}</span> : <MoveSummary />}>
+            <MoveBody homed={homed} free={free} onFree={setFree} />
+          </Fold>
+          <Fold id="extrude" ctx={ctx} title={t('control.extruder.extrude')} icon={<Pipette size={13} />} def={false} locked={printing && t('home.toolhead.locked')} summary={<ExtrudeSummary />}>
+            <ExtrudeBody />
+          </Fold>
+          <Fold id="tune" ctx={ctx} title={t('home.tune.title')} icon={<SlidersHorizontal size={13} />} def={false} summary={<TuneSummary />}>
+            <TuneBody />
+          </Fold>
+        </>
+      )}
     </section>
   )
 }
@@ -125,11 +133,27 @@ function MoveBody({ homed, free, onFree }: { homed: string; free: boolean; onFre
   // A homed axis jogs as usual, inside its limits; an unhomed one moves only with "Move without homing" on.
   const move = (axis: 'X' | 'Y' | 'Z', d: number) => (homed.includes(axis.toLowerCase()) ? jogAxis(axis, d, axisSpeed(axis), clientMacro) : unhomedMove(axis, d))
   const zHot = free && !homed.includes('z') ? 'hot' : ''
+  // The upper buttons move Z+ (bed down) unless "Invert Z control" is on.
+  const zUp = useZUp()
+  const zCap = (plus: boolean) => (
+    <span className="cap">
+      {t(plus ? 'home.toolhead.bed_down' : 'home.toolhead.bed_up')}
+      <br />({plus ? 'Z+' : 'Z−' /* i18n-ignore: an axis name */})
+    </span>
+  )
+  const zTitle = (d: number) => t(d > 0 ? 'home.toolhead.z_plus' : 'home.toolhead.z_minus', { step: Math.abs(d) })
   const jogZ = (d: number, icon: ReactNode, title: string) => (
     <button className={zHot} disabled={!can('z')} onClick={() => move('Z', d)} title={title}>
       {icon} {Math.abs(d)}
     </button>
   )
+  const ends = useZEnds()
+  const zEnd = (end: ZEnd, icon: ReactNode) =>
+    end && (
+      <button className="end" disabled={end.disabled} onClick={end.go} title={end.title} aria-label={end.title}>
+        {icon} Z {end.z}
+      </button>
+    )
   return (
     <div className="grid gap-3">
       <div className={`th-move ${free ? 'free' : ''}`}>
@@ -172,15 +196,17 @@ function MoveBody({ homed, free, onFree }: { homed: string; free: boolean; onFre
         </div>
         <JogWheel small={small} big={big} canX={can('x')} canY={can('y')} canHome={!printing} onJog={move} onHome={() => tracked('G28 X Y')} hotX={free && !homed.includes('x')} hotY={free && !homed.includes('y')} />
         <div className="zrock" role="group" aria-label={t('control.toolhead.move_z')}>
-          <span className="cap">{t('home.toolhead.bed_down')}</span>
-          {jogZ(big, <ChevronsUp size={15} />, t('home.toolhead.z_plus', { step: big }))}
-          {jogZ(small, <ArrowUp size={14} />, t('home.toolhead.z_plus', { step: small }))}
+          {zCap(zUp > 0)}
+          {zEnd(zUp > 0 ? ends.down : ends.up, <ArrowUpToLine size={14} />)}
+          {jogZ(zUp * big, <ChevronsUp size={15} />, zTitle(zUp * big))}
+          {jogZ(zUp * small, <ArrowUp size={14} />, zTitle(zUp * small))}
           <button className="home" disabled={printing} onClick={() => tracked('G28 Z')} title={t('control.toolhead.home_z')}>
             <House size={14} /> Z
           </button>
-          {jogZ(-small, <ArrowDown size={14} />, t('home.toolhead.z_minus', { step: small }))}
-          {jogZ(-big, <ChevronsDown size={15} />, t('home.toolhead.z_minus', { step: big }))}
-          <span className="cap">{t('home.toolhead.bed_up')}</span>
+          {jogZ(-zUp * small, <ArrowDown size={14} />, zTitle(-zUp * small))}
+          {jogZ(-zUp * big, <ChevronsDown size={15} />, zTitle(-zUp * big))}
+          {zEnd(zUp > 0 ? ends.up : ends.down, <ArrowDownToLine size={14} />)}
+          {zCap(zUp < 0)}
         </div>
       </div>
     </div>

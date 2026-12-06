@@ -7,7 +7,7 @@ package:
   # moves to this id (earlier_names).
   id: valve-oil
   display_name: Valve Oil
-  version: "26.11.30.1"
+  version: "26.12.06.1"
 # Each firmware version belongs to exactly one printer; patch variants are keyed by firmware version.
 # target_firmware is the QIDI firmware this release brings the printer to: its newest listed firmware, downloaded only
 # from this project's mirror release and checked against the archive's size and SHA-256. Every other listed firmware
@@ -151,6 +151,8 @@ printers:
   # keys carry the printer id. The firmware manifest's SOC file name tells the two apart.
   - id: smart5
     display_name: QIDI Smart 5
+    # Its board's Ethernet port is inside the case, with no socket on the outside.
+    ethernet_port: false
     soc_file_prefix: S5_SOC_
     firmware_key_prefix: "smart5-"
     stock_snapshots: stock/qidi-smart5-defaults/firmwares
@@ -245,6 +247,7 @@ install:
       - "box_spool_roll.cfg"
       - "box_humidity.cfg"
       - "box_dry_guard.cfg"
+      - "box_runout_continue.cfg"
       - "print_guard.cfg"
       - "box_circulation.cfg"
       - "box_rfid.cfg"
@@ -322,9 +325,18 @@ install:
     - id: box_dry_guard
       source: "klipper/extras/box_dry_guard.py"
       destination: "klippy/extras/vo_box_dry_guard.py"
+    - id: box_runout_continue
+      source: "klipper/extras/box_runout_continue.py"
+      destination: "klippy/extras/vo_box_runout_continue.py"
     - id: print_guard
       source: "klipper/extras/print_guard.py"
       destination: "klippy/extras/vo_print_guard.py"
+    - id: part_fan
+      source: "klipper/extras/part_fan.py"
+      destination: "klippy/extras/vo_part_fan.py"
+    - id: bed_mesh_fade
+      source: "klipper/extras/bed_mesh_fade.py"
+      destination: "klippy/extras/vo_bed_mesh_fade.py"
     - id: box_circulation
       source: "klipper/extras/box_circulation.py"
       destination: "klippy/extras/vo_box_circulation.py"
@@ -340,6 +352,9 @@ install:
     - id: cold_cut
       source: "klipper/extras/cold_cut.py"
       destination: "klippy/extras/vo_cold_cut.py"
+    - id: clear_nozzle
+      source: "klipper/extras/clear_nozzle.py"
+      destination: "klippy/extras/vo_clear_nozzle.py"
     - id: box485_monitor
       source: "klipper/extras/box485_monitor.py"
       destination: "klippy/extras/vo_box485_monitor.py"
@@ -385,6 +400,9 @@ install:
     - id: prime_handoff
       source: "klipper/extras/prime_handoff.py"
       destination: "klippy/extras/vo_prime_handoff.py"
+    - id: print_choice
+      source: "klipper/extras/print_choice.py"
+      destination: "klippy/extras/vo_print_choice.py"
     - id: klipper_switch
       source: "klipper/extras/klipper_switch.py"
       destination: "klippy/extras/vo_klipper.py"
@@ -638,7 +656,8 @@ patches:
 
     # At 0.857 A the Plus 5's extruder driver gave overheat warnings in a hot chamber (issue #417). The Max 4 runs
     # the same extruder gearing at 0.428 A, and Plus 5 Box loads and unloads ran cleanly at 0.428 A. The Smart 5
-    # ships the same 0.857 A.
+    # ships the same 0.857 A. 26.11.23.3 to 26.11.29.1 set 0.6 A, and installer/runtime/patches.py moves that to
+    # 0.7 A, which leaves the extruder more torque for retractions and Box loads.
     - id: extruder_run_current
       file: "config/printer.cfg"
       section: "tmc2209 extruder"
@@ -646,7 +665,7 @@ patches:
       variants:
         - firmwares: ["01.01.02.01", "01.01.02.02", "smart5-01.01.02.01"]
           expected: "0.857"
-          desired: "0.6"
+          desired: "0.7"
 
     - id: timelapse_take_frame_verbose
       file: "config/timelapse.cfg"
@@ -758,6 +777,17 @@ patches:
         - firmwares: ["01.01.06.04", "01.01.06.05", "01.01.07.01", "01.01.07.02"]
           expected: "PA-CF"
           desired: "PA6-CF"
+
+    # With no stream viewer, ustreamer captures about one frame a second instead of 10 to 15. Capture costs the USB
+    # camera driver's kernel worker 10 to 17% of a core at 720p and 1080p, nobody watching (camera.py).
+    - id: crowsnest_slowdown
+      file: "config/crowsnest.conf"
+      section: "cam 1"
+      option: "custom_flags"
+      variants:
+        - firmwares: ["01.01.06.03", "01.01.06.04", "01.01.06.05", "01.01.07.01", "01.01.07.02", "01.01.02.01", "01.01.02.02", "smart5-01.01.02.01"]
+          expected: null
+          desired: "--slowdown"
 
   delete_sections:
     - id: filament_switch_sensor
@@ -894,10 +924,7 @@ system_optimizations:
     disable:
       - xl2tpd
       - bluetooth
-    optional_disable:
-      - id: algo_app
-        service: algo_app.service
-        prompt: Would you like us to disable QIDI AI detection features?
+      - algo_app.service
   qidiclient_static_gifs:
     archive: system/qidiclient-static-gifs.tar.gz
     sha256: 616c11226addbc09c9d4dc83b0e1d359f15e2f4c1d84c1d8bb008f841d616fce
@@ -914,10 +941,10 @@ system_optimizations:
     service_worker: /home/qidi/fluidd/sw.js
   # The project's Fluidd fork release; the bundle builder downloads and verifies it.
   fluidd_build:
-    version: v1.37.7-vo-be0bd96
-    url: https://github.com/thelegendtubaguy/fluidd/releases/download/v1.37.7-vo-be0bd96/fluidd.zip
+    version: v1.37.7-vo-bc3da53
+    url: https://github.com/thelegendtubaguy/fluidd/releases/download/v1.37.7-vo-bc3da53/fluidd.zip
     archive: system/fluidd.zip
-    sha256: 19adf69b165d7fee68d37b8520a73730b23a26fcb1d1048dbf43de12cda8f78f
+    sha256: 066f04e1c344098d91292a683625b4d0dda87931f8bca42db214cee876ca5c0f
   # Valve Oil UI; the bundle builder builds it from source and adds the archive's sha256 to the bundled manifest.
   valve_oil_ui:
     source: ui

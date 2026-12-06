@@ -61,6 +61,9 @@ class Printer(harness.Host):
         status = {'print_stats': {'state': self.state}, 'webhooks': {'state': 'ready'},
                   'idle_timeout': {'state': self.idle_state}, 'heaters': {'available_heaters': list(self.targets)}}
         status.update({name: {'target': value} for name, value in self.targets.items()})
+        thr = self.manifest['thr']
+        status['mcu THR'] = {'mcu_version': thr['patched_version'] if protocol.digest(self.image) == thr['patched_sha256']
+                             else thr['stock_version']}
         return io.BytesIO(json.dumps({'result': {'status': status}}).encode())
 
     def tool(self, command, **kwargs):
@@ -95,6 +98,7 @@ class Printer(harness.Host):
             if self.failure == 'transfer':
                 return result(1)
             if self.failure == 'fell-back':
+                self.image = self.stock  # the tool wrote QIDI's image instead
                 return result(protocol.FELL_BACK)
             if self.failure == 'end-unconfirmed-stock':
                 return result(protocol.END_UNCONFIRMED)
@@ -478,3 +482,146 @@ class ThrFirmwareFlowTests(unittest.TestCase):
                          thr_firmware.FLASHED)
         self.assertEqual((printer.transfers, set(printer.states.values())), (1, {'inactive'}))
         self.assertFalse((paths.printer_data_root / THR_RECOVERY_MARKER).exists())
+
+
+class ThrFirmwareScriptTests(ThrFirmwareFlowTests.__base__):
+    """thr-firmware.sh: what an operator runs to check the THR, put QIDI's firmware back, or Valve Oil's on again."""
+
+    fixture = ThrFirmwareFlowTests.fixture
+    patched_profiles = ThrFirmwareFlowTests.patched_profiles
+
+    def script(self, paths, printer, reporter, action, answer='FLASH\n', **kwargs):
+        with self.patched_profiles(printer):
+            return thr_firmware.run_thr_firmware(paths=paths, reporter=reporter, action=action,
+                                                 input_stream=io.StringIO(answer), **harness.seams(printer), **kwargs)
+
+    def backups(self, paths):
+        return paths.printer_data_root / thr_firmware.BACKUP_DIRECTORY
+
+    def installed(self, paths):
+        from installer.runtime.board_firmware import admission_path
+        admission_path(paths).write_text('{}')
+
+    def test_restore_puts_qidi_image_back_from_the_backup_an_install_kept(self):
+        for installed in (False, True):
+            with self.subTest(installed=installed):
+                paths, printer, reporter = self.fixture()
+                if installed:
+                    self.installed(paths)
+                # An install flashed Valve Oil's image and kept QIDI's in its backup.
+                with self.patched_profiles(printer):
+                    thr_firmware.flash_thr_firmware(paths=paths, reporter=reporter, **harness.seams(printer))
+                self.assertEqual(protocol.digest(printer.image), printer.manifest['thr']['patched_sha256'])
+                shaper = paths.printer_data_root / 'logs/vo_input_shaper_thr_flash.json'
+                shaper.unlink(missing_ok=True)
+                self.assertEqual(self.script(paths, printer, reporter, 'restore'), 0)
+                self.assertEqual(printer.image, printer.stock)
+                self.assertEqual(printer.transfers, 2)
+                # The transfer's fallback is QIDI's image too, and its bootloader the board's own.
+                self.assertEqual(printer.transfer_backups[-1], printer.manifest['thr']['stock_sha256'])
+                self.assertTrue(printer.recovery_requested)
+                self.assertEqual(printer.states, printer.original)
+                self.assertFalse((paths.printer_data_root / THR_RECOVERY_MARKER).exists())
+                evidence = json.loads(sorted(self.backups(paths).glob('thr-*/verification.json'),
+                                             key=lambda path: path.stat().st_mtime_ns)[-1].read_text())
+                self.assertEqual(evidence['application_sha256'], printer.manifest['thr']['stock_sha256'])
+                # Valve Oil's boot rescue stays only where Valve Oil is installed, with Fluidd's calibration warning.
+                unit = thr_firmware.SYSTEMD_DIR / thr_firmware.RESCUE_UNIT
+                self.assertEqual((unit.exists(), thr_firmware.GENERATOR.exists(), thr_firmware.CATCH_SCRIPT.exists()),
+                                 (installed,) * 3)
+                self.assertEqual(thr_firmware.RESCUE_UNIT in printer.enabled, installed)
+                self.assertEqual(shaper.exists(), installed)
+                # Run again, it reads the board (the earlier fix reported QIDI's version too) and writes nothing.
+                self.assertEqual(self.script(paths, printer, reporter, 'status'), 0)
+                self.assertEqual(self.script(paths, printer, reporter, 'restore'), 0)
+                self.assertEqual((printer.transfers, printer.states), (2, printer.original))
+
+    def test_restore_takes_qidi_image_from_update_and_never_writes_without_it(self):
+        paths, printer, reporter = self.fixture(patched=True)
+        with self.assertRaises(thr_firmware.ThrFirmwareError):
+            self.script(paths, printer, reporter, 'restore')
+        self.assertEqual((printer.transfers, printer.states), (0, printer.original))
+        self.assertFalse((paths.printer_data_root / THR_RECOVERY_MARKER).exists())
+        update = paths.printer_data_root.parent / 'update'
+        update.mkdir()
+        (update / 'QD_MAX4_THR_02.02.01.08_20260303.bin').write_bytes(printer.stock)
+        self.assertEqual(self.script(paths, printer, reporter, 'restore'), 0)
+        self.assertEqual((printer.image, printer.states), (printer.stock, printer.original))
+
+    def test_a_board_reporting_qidis_version_is_read_since_the_earlier_fix_reports_it_too(self):
+        for superseded in (False, True):
+            with self.subTest(superseded=superseded):
+                paths, printer, reporter = self.fixture(superseded=superseded)
+                if superseded:
+                    update = paths.printer_data_root.parent / 'update'
+                    update.mkdir()
+                    (update / 'QD_MAX4_THR_02.02.01.08_20260303.bin').write_bytes(printer.stock)
+                self.assertEqual(self.script(paths, printer, reporter, 'restore'), 0)
+                self.assertEqual((printer.image, printer.transfers), (printer.stock, int(superseded)))
+                self.assertEqual(printer.states, printer.original)
+
+    def test_a_restore_that_falls_back_has_written_qidis_image(self):
+        paths, printer, reporter = self.fixture(patched=True, failure='fell-back')
+        self.qidi_image_in_update(paths, printer)
+        self.assertEqual(self.script(paths, printer, reporter, 'restore'), 0)
+        self.assertEqual((printer.image, printer.states), (printer.stock, printer.original))
+
+    def qidi_image_in_update(self, paths, printer):
+        update = paths.printer_data_root.parent / 'update'
+        update.mkdir()
+        (update / 'QD_MAX4_THR_02.02.01.08_20260303.bin').write_bytes(printer.stock)
+
+    def test_cancelled_unsafe_or_automatic_runs_never_touch_the_printer(self):
+        for case in ('cancel', 'printing', 'chamber-hot', 'automatic'):
+            with self.subTest(case=case):
+                paths, printer, reporter = self.fixture(patched=True)
+                self.qidi_image_in_update(paths, printer)
+                printer.state = 'printing' if case == 'printing' else 'standby'
+                printer.targets['heater_generic chamber'] = 60 if case == 'chamber-hot' else 0
+                if case == 'cancel':
+                    self.assertEqual(self.script(paths, printer, reporter, 'restore', answer='flash\n'), 1)
+                else:
+                    with self.assertRaises(thr_firmware.ThrFirmwareError):
+                        self.script(paths, printer, reporter, 'restore',
+                                    **({'environ': {LOCK_HELD_ENV: '1'}} if case == 'automatic' else {}))
+                self.assertEqual((printer.service_changes, printer.tool_runs, printer.states), (0, 0, printer.original))
+                printer.state, printer.targets['heater_generic chamber'] = 'standby', 0
+                self.assertEqual(self.script(paths, printer, reporter, 'restore'), 0)
+                self.assertEqual(printer.image, printer.stock)
+
+    def test_install_puts_valve_oils_image_back_after_a_restore(self):
+        paths, printer, reporter = self.fixture(patched=True)
+        self.qidi_image_in_update(paths, printer)
+        self.assertEqual(self.script(paths, printer, reporter, 'restore'), 0)
+        self.assertEqual(self.script(paths, printer, reporter, 'install'), 0)
+        self.assertEqual(protocol.digest(printer.image), printer.manifest['thr']['patched_sha256'])
+        transfers = printer.transfers
+        self.assertEqual(self.script(paths, printer, reporter, 'install'), 0)
+        self.assertEqual(printer.transfers, transfers)
+
+    def test_an_unfinished_restore_is_finished_as_a_restore(self):
+        paths, printer, reporter = self.fixture(patched=True, failure='interrupt', rescue='fail')
+        self.qidi_image_in_update(paths, printer)
+        marker = paths.printer_data_root / THR_RECOVERY_MARKER
+        with self.assertRaises(KeyboardInterrupt):
+            self.script(paths, printer, reporter, 'restore')
+        self.assertTrue(json.loads(marker.read_text())['rescue']['restore'])
+        printer.failure, printer.rescue = None, 'patched'
+        with self.patched_profiles(printer):
+            self.assertEqual(thr_firmware.finish_pending(paths=paths, reporter=reporter, **harness.seams(printer)),
+                             thr_firmware.FLASHED)
+        self.assertEqual((printer.image, marker.exists()), (printer.stock, False))
+        # The rescue unit the write needed goes with the next run on a printer without Valve Oil.
+        self.assertTrue((thr_firmware.SYSTEMD_DIR / thr_firmware.RESCUE_UNIT).exists())
+        self.assertEqual(self.script(paths, printer, reporter, 'restore'), 0)
+        self.assertEqual(printer.transfers, 1)
+        self.assertFalse((thr_firmware.SYSTEMD_DIR / thr_firmware.RESCUE_UNIT).exists())
+
+    def test_thr_firmware_takes_status_install_and_restore(self):
+        from installer.runtime.cli import parse_args
+        for action in ('status', 'install', 'restore'):
+            self.assertEqual(parse_args(['thr-firmware', action]).box_action, action)
+        for argv in (['thr-firmware'], ['thr-firmware', 'rescue'], ['thr-firmware', 'restore', '--box', '1']):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                parse_args(argv)

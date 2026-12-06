@@ -8,6 +8,7 @@ from typing import Any, Iterable
 import yaml
 
 from .backup import CONFIG_BACKUP_IGNORED_SYMLINKS
+from .klipper_cfg import OPTION_ABSENT
 from .models import (
     AddonSpec,
     AddonsSpec,
@@ -41,7 +42,6 @@ from .models import (
     SystemValveOilUiSpec,
     SystemFluiddBundleSpec,
     SystemFluiddFilamentConfigSpec,
-    SystemOptionalServiceSpec,
     SystemOptimizationsSpec,
     SystemQidiClientStaticGifsSpec,
     SystemMoonrakerMetadata3mfSpec,
@@ -213,7 +213,7 @@ def parse_manifest(raw: Any) -> Manifest:
             variants=tuple(
                 PatchVariantSpec(
                     firmwares=_require_unique_str_list(variant, "firmwares", non_empty=True),
-                    expected=_require_str(variant, "expected"),
+                    expected=_patch_expected(variant, patch_id),
                     desired=_require_str(variant, "desired"),
                     maximum=_optional_maximum(variant, patch_id),
                 )
@@ -356,6 +356,7 @@ def _parse_printers(raw: dict[str, Any]) -> tuple[PrinterSpec, ...]:
             restore_sets=_parse_restore_sets(item, printer_id, soc_file_prefix, firmware, key_prefix,
                                              target_firmware),
             support=support,
+            ethernet_port=_require_bool(item, "ethernet_port") if "ethernet_port" in item else True,
         )
         ids.add(printer.id)
         prefixes.add(printer.soc_file_prefix)
@@ -759,9 +760,6 @@ def _parse_system_optimizations(raw: dict[str, Any]) -> SystemOptimizationsSpec 
     klipper_print_stats_raw = _require_mapping(system_raw, "klipper_print_stats_manager")
     filament_config_raw = _require_mapping(system_raw, "fluidd_filament_config")
     rockchip_raw = _require_mapping(system_raw, "rockchip_root_sync")
-    optional_raw = services_raw.get("optional_disable", [])
-    if not isinstance(optional_raw, list):
-        raise ManifestValidationError("Expected list at optional_disable.")
 
     return SystemOptimizationsSpec(
         enabled_by_default=_require_bool(system_raw, "enabled_by_default"),
@@ -780,15 +778,6 @@ def _parse_system_optimizations(raw: dict[str, Any]) -> SystemOptimizationsSpec 
         ),
         services=SystemServicesSpec(
             disable=_require_unique_str_list(services_raw, "disable"),
-            optional_disable=tuple(
-                SystemOptionalServiceSpec(
-                    id=_require_str(item, "id"),
-                    service=_require_str(item, "service"),
-                    prompt=_require_str(item, "prompt"),
-                )
-                for item in optional_raw
-                if _ensure_mapping_entry(item, "optional_disable")
-            ),
         ),
         qidiclient_static_gifs=SystemQidiClientStaticGifsSpec(
             archive=_validate_relative_path(
@@ -1085,6 +1074,19 @@ def _require_str(mapping: dict[str, Any], key: str) -> str:
     if not isinstance(value, str) or not value:
         raise ManifestValidationError(f"Expected non-empty string at {key}.")
     return value
+
+
+def _patch_expected(variant: dict[str, Any], patch_id: str) -> str:
+    """A set_options variant's expected value. `expected: null` is an option QIDI's config doesn't have; the patch
+    adds it, and putting the expected value back removes it."""
+    if "expected" in variant and variant["expected"] is None:
+        if "maximum" in variant:
+            raise ManifestValidationError(f"Patch {patch_id} can't have a maximum for an option it adds.")
+        return OPTION_ABSENT
+    expected = _require_str(variant, "expected")
+    if expected == OPTION_ABSENT:
+        raise ManifestValidationError(f"Patch {patch_id} expected value is reserved.")
+    return expected
 
 
 def _optional_maximum(item: dict[str, Any], patch_id: str) -> float | None:

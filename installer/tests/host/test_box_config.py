@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 from installer.runtime import box_config
-from installer.tests.helpers import REPO_ROOT, temp_path
+from installer.tests.helpers import REPO_ROOT, _JsonResponse, moonraker_http, temp_path
 
 MONITOR = box_config.monitor()
 
@@ -25,6 +25,7 @@ class Printer:
         self.by_id.mkdir()
         (self.by_id / "usb-Klipper_QIDI_MAIN_V2_1.0.12_M41N-if00").write_text("")
         self.now, self.events, self.restarts, self.busy = 0.0, [], 0, None
+        self.print_started = False  # a print that started after the monitor's idle check
 
     def box(self, serial: str) -> str:
         return str(self.by_id / f"usb-Klipper_QIDI_BOX_V2_1.2.1_{serial}-if00")
@@ -46,13 +47,16 @@ class Printer:
             self.events.remove(event)
             event[1]()
 
-    def run(self, *, patched=True):
+    def run(self):
         def restart():
+            if self.print_started:
+                raise MONITOR.PrintRunning("a print is running or paused")
             self.restarts += 1
 
         return MONITOR.run(str(self.data), boxes_now=lambda: MONITOR.connected(str(self.by_id)),
-                           patched=lambda: patched, busy=lambda: self.busy, restart=restart,
-                           clock=lambda: self.now, sleep=self.sleep, say=lambda message: None)
+                           busy=lambda: self.busy, restart=restart,
+                           clock=lambda: self.now, sleep=self.sleep, say=lambda message: None,
+                           by_id=str(self.by_id))
 
     def record(self) -> dict:
         return json.loads((self.data / MONITOR.RECORD).read_text())["boxes"]
@@ -140,6 +144,33 @@ class BoxConfigTests(unittest.TestCase):
         printer.run()
         self.assertEqual((printer.box_cfg.read_text(), printer.restarts), ("# No Box Config\n", 4))
 
+    def test_mcu_id_and_save_config_backups_are_kept_as_qidis_app_kept_them(self):
+        printer = Printer("# No Box Config\n")
+        printer.plug("AAA")
+        mainboard = printer.by_id / "usb-Klipper_QIDI_MAIN_V2_1.0.12_M41N-if00"
+        mcu_id = printer.data / "config/MCU_ID.cfg"
+        mcu_id.write_text("[mcu]\nserial: /dev/serial/by-id/usb-Klipper_QIDI_MAIN_V2_1.0.11_M41N-if00\n"
+                          "restart_method: command\n")
+        backup = printer.data / "config/printer-20261120_054123.cfg"
+        kept = [printer.data / "config/printer.cfg", printer.data / "config/my-printer-20261120.cfg"]
+        for path in (backup, *kept):
+            path.write_text("[printer]\n")
+
+        # The app's exact file for the mainboard connected, and the backups go. Klipper restarts once, for the Box's
+        # box.cfg, and not for MCU_ID.cfg, as the app didn't.
+        printer.run()
+        self.assertEqual(mcu_id.read_text(), f"[mcu]\nserial: {mainboard}\nrestart_method: command\n")
+        self.assertFalse(backup.exists())
+        self.assertTrue(all(path.exists() for path in kept))
+        self.assertEqual(printer.restarts, 1)
+
+        # Without a mainboard on USB, as on a Smart 5 whose mainboard is on a UART, nothing is touched.
+        mainboard.unlink()
+        backup.write_text("[printer]\n")
+        printer.run()
+        self.assertIn("1.0.12", mcu_id.read_text())
+        self.assertTrue(backup.exists())
+
     def test_a_box_change_waits_for_an_idle_printer_and_for_board_work(self):
         printer = Printer("# No Box Config\n")
         printer.plug("AAA")
@@ -174,14 +205,48 @@ class BoxConfigTests(unittest.TestCase):
         self.assertGreaterEqual(printer.now, 630)
         self.assertEqual((printer.box_cfg.read_text(), printer.restarts), ("# No Box Config\n", 2))
 
-    def test_box_cfg_is_left_to_the_app_or_the_operator_when_valve_oil_doesnt_own_it(self):
+    def test_a_print_started_after_the_idle_check_holds_klippers_restart_until_it_ends(self):
+        # box.cfg is written once the printer is idle; a print that starts before the restart isn't ended by it.
+        printer = Printer("# No Box Config\n")
+        printer.plug("AAA")
+        printer.print_started = True
+        printer.at(900, lambda: setattr(printer, "print_started", False))
+        printer.run()
+        self.assertGreaterEqual(printer.now, 900)
+        self.assertEqual(printer.restarts, 1)
+        self.assertEqual(printer.box_cfg.read_text(), MONITOR.generate([printer.box("AAA")]))
+
+    def test_klipper_is_restarted_only_when_moonraker_reports_no_print(self):
+        printing = {"print_stats": {"state": "standby"}, "virtual_sdcard": {"is_active": True}}
+        cases = (("ready", printing, True), ("ready", {"print_stats": {"state": "paused"},
+                                                      "virtual_sdcard": {"is_active": False}}, True),
+                 ("ready", {"print_stats": {"state": "standby"}}, True),  # no print state: fails closed
+                 ("ready", {"print_stats": {"state": "standby"}, "virtual_sdcard": {"is_active": False}}, False),
+                 ("shutdown", printing, False))
+        for klippy_state, status, refused in cases:
+            restarts = []
+
+            def urlopen(request, timeout=0):
+                url = getattr(request, "full_url", str(request))
+                if "/machine/services/restart" in url:
+                    restarts.append(url)
+                    return _JsonResponse({"result": "ok"})
+                if "/server/info" in url:
+                    return _JsonResponse({"result": {"klippy_state": klippy_state}})
+                return _JsonResponse({"result": {"status": status}})
+
+            with self.subTest(klippy_state=klippy_state, status=status), moonraker_http(urlopen) as moonraker:
+                if refused:
+                    with self.assertRaises(MONITOR.PrintRunning):
+                        MONITOR.restart_klipper(moonraker)
+                else:
+                    MONITOR.restart_klipper(moonraker)
+                self.assertEqual(len(restarts), 0 if refused else 1)
+
+    def test_box_cfg_is_left_to_the_operator_when_valve_oil_doesnt_own_it(self):
         # QIDI's firmware package installs a box.cfg of comments, which lists no Box.
         printer = Printer("# [include box1.cfg]\r\n# [include box2.cfg]\r\n# [include box3.cfg]\r\n# [include box4.cfg]")
         printer.plug("AAA")
-        package_file = printer.box_cfg.read_text()
-        # A touchscreen app without Valve Oil's patch keeps writing box.cfg itself.
-        printer.run(patched=False)
-        self.assertEqual((printer.box_cfg.read_text(), printer.restarts), (package_file, 0))
         printer.run()
         self.assertEqual(printer.box_cfg.read_text(), MONITOR.generate([printer.box("AAA")]))
         # A box.cfg in another layout, such as one edited by hand, stays as it is.

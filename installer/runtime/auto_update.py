@@ -35,7 +35,7 @@ from .box_enablement import (
     maybe_repair_saved_variables,
     verify_pending_saved_variable_expectations,
 )
-from . import earlier_names, messages, safety, update_window
+from . import earlier_names, messages, printer_disruption, safety, update_window
 from .errors import (
     ActivePrintError,
     FirmwareDetectionError,
@@ -55,7 +55,7 @@ from .state_file import StateValidationError, load_installed_state
 from .naming import (
     has_marker,ARCHIVE_NAME, BUNDLE_ROOT_NAME, CACHE_DIRECTORY, LEGACY_BUNDLE_ROOT_NAME, LEGACY_CACHE_DIRECTORIES,
                      REPOSITORY_URL)
-from .sudo import run_sudo_ignore_failure as _run_sudo_ignore_failure
+from .sudo import run_installer, run_sudo_ignore_failure as _run_sudo_ignore_failure
 
 DEFAULT_ARCHIVE_URL = f"{REPOSITORY_URL}/releases/latest/download/{ARCHIVE_NAME}"
 DEFAULT_CHECKSUM_URL = f"{DEFAULT_ARCHIVE_URL}.sha256"
@@ -109,7 +109,6 @@ ConditionPathExists={INSTALLED_BUNDLE}/auto-update.sh
 
 [Service]
 Type=oneshot
-User=qidi
 WorkingDirectory={INSTALLED_BUNDLE}
 UnsetEnvironment={' '.join(URL_OVERRIDE_ENVIRONMENT)}
 ExecStart={INSTALLED_BUNDLE}/auto-update.sh --run
@@ -226,7 +225,7 @@ def remove_auto_update_units(*, environ: dict[str, str] | None, run: RunFn, pass
             (directory / name).unlink()
         return
     if TIMER_NAME in owned:
-        _run_sudo_ignore_failure(["systemctl", "disable", "--now", TIMER_NAME], run=run, password=password or "")
+        _run_sudo_ignore_failure(printer_disruption.systemctl(None, "disable", "--now", TIMER_NAME), run=run, password=password or "")
     for name in owned:
         _run_sudo_ignore_failure(["rm", "-f", str(directory / name)], run=run, password=password or "")
     _run_sudo_ignore_failure(["systemctl", "daemon-reload"], run=run, password=password or "")
@@ -344,12 +343,15 @@ def run_auto_update_check(
     enrolled: bool | None = None,
     recovery_required: bool = False,
     latest: tuple[str, str | None] | AutoUpdateError | None = None,
+    act: bool = True,
     **seams,
 ) -> AutoUpdateRunResult:
     """One update check: publish what is waiting, then, on an enrolled idle printer, do it.
 
     A printer that is not enrolled is only checked: nothing is installed, reconciled, flashed, stopped, or rebooted,
-    and its checksum state records the latest release. `recovery_required` publishes and stops. `seams` reach
+    and its checksum state records the latest release. With `act` false (a check the operator asked for) an enrolled
+    printer is only checked too, publishing why the waiting work hasn't run, and its checksum state is left for its
+    next automatic run, which decides from it. `recovery_required` publishes and stops. `seams` reach
     update_check (firmware update start and board tools). `latest` is prefetch_latest_release's answer when the caller
     fetched it before taking the installer lock.
     """
@@ -362,7 +364,7 @@ def run_auto_update_check(
         return AutoUpdateRunResult(action="not-installed")
     settings = update_window.load_settings(paths)
     in_window = settings.in_window()
-    if enrolled and not recovery_required and in_window:
+    if act and enrolled and not recovery_required and in_window:
         _complete_pending_activation(paths, reporter=reporter, urlopen=urlopen)
     channel = selected_update_channel(paths)
     try:
@@ -380,7 +382,11 @@ def run_auto_update_check(
     installed_channel = installed_release_channel(paths)
     changed = _release_changed(state, channel=channel, checksum=checksum, latest_version=latest_version,
                                installed_version=installed_version, installed_channel=installed_channel)
-    record_available_build(paths, checksum, channel)
+    # An enrolled printer's next automatic run decides from what the last check recorded (_release_changed), so a check
+    # that only looks records nothing there.
+    records = act or not enrolled
+    if records:
+        record_available_build(paths, checksum, channel)
     refused_version = state.get("refused_version") if state.get("refused_checksum") == checksum else None
     if isinstance(refused_version, str) and version_key(refused_version) is not None:
         # This archive was downloaded and found older than the installed release; discover leaves it out until the
@@ -405,6 +411,9 @@ def run_auto_update_check(
     if not enrolled:
         write_state(paths, checksum, channel=channel)
         reporter.line(messages.AUTO_UPDATE_CHECKED_NOT_ENROLLED)
+        return AutoUpdateRunResult(action="checked", checksum=checksum)
+    if not act:
+        reporter.line(messages.AUTO_UPDATE_CHECKED_ONLY)
         return AutoUpdateRunResult(action="checked", checksum=checksum)
     if recovery_required:
         return AutoUpdateRunResult(action="recovery-required", checksum=checksum)
@@ -659,8 +668,9 @@ def run_latest_installer(
                                                                               installed=installed_version))
         previous_bundle = _replace_bundle(staged_bundle, paths.bundle_root, previous=stage / "previous")
         archive_path.unlink()
-        result = run(
+        result = run_installer(
             ["/bin/sh", str(paths.bundle_root / "install.sh"), "--yes", "--plain"],
+            run=run,
             cwd=str(paths.bundle_root),
             text=True,
             env={**os.environ, **environ, LOCK_HELD_ENV: "1"},

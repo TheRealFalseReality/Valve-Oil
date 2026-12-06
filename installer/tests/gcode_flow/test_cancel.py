@@ -7,6 +7,7 @@ import unittest
 from installer.tests.gcode_flow import checks, slicer
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
 from installer.tests.gcode_flow.qidi import BoxSetup
+from installer.tests.gcode_flow.test_box_flows import LOADED
 from installer.tests.gcode_flow.test_power_loss_resume import WALL_LINES, saved_state, two_parts
 
 PRINT_TEMPERATURE = 250.
@@ -238,7 +239,9 @@ class CancelTests(checks.FlowTestCase):
                 printer.reactor.advance(printer.reactor.monotonic() + 300.)
                 self.assertAlmostEqual(fan.speed, 128 / 255.)
 
-            for command, speed in (("M107", 0.), ("M106 S100", 100 / 255.)):
+            # Fluidd's and Valve Oil UI's fan sliders send SET_FAN_SPEED; the cooldown turned their speed off again.
+            for command, speed in (("M107", 0.), ("M106 S100", 100 / 255.),
+                                   ("SET_FAN_SPEED FAN=cooling_fan SPEED=0.3", .3)):
                 with self.subTest(printer=printer_id, case=f"the operator sends {command}"):
                     printer = self.printer(printer_id)
                     self.stop_while_printing(printer)
@@ -246,6 +249,23 @@ class CancelTests(checks.FlowTestCase):
                     printer.command(command)
                     printer.reactor.advance(printer.reactor.monotonic() + 300.)
                     self.assertAlmostEqual(fan.speed, speed)
+
+    def test_a_box_unload_during_the_cooldown_leaves_the_fan_off_once_cool(self):
+        """vo_box_flow_recovery runs the part fan at full through a heated unload's chute wipe and puts it back after,
+        with SET_FAN_SPEED. Any part fan SET_FAN_SPEED ends the cancel's cooldown now, so without exempting the Box's
+        own fan changes, unloading after a cancel put the fan back to the cooldown's full speed with nothing left to
+        turn it off."""
+        for printer_id in FIRMWARE:
+            for unload in ("UNLOAD_FILAMENT_CONTROL SLOT=0 COLD=0", "UNLOAD_FILAMENT_CONTROL SLOT=0"):
+                with self.subTest(printer=printer_id, unload=unload):
+                    printer = FlowPrinter(printer_id, box=BoxSetup(**LOADED))
+                    self.stop_while_printing(printer)
+                    printer.command(unload)
+                    checks.assert_no_errors(self, printer)
+                    self.assertEqual(printer.lookup_object("fan_generic cooling_fan").speed, 1.)
+                    printer.reactor.advance(printer.reactor.monotonic() + 1200.)
+                    self.assertLess(printer.status("extruder")["temperature"], FAN_OFF_BELOW)
+                    self.assertEqual(printer.lookup_object("fan_generic cooling_fan").speed, 0.)
 
 
 if __name__ == "__main__":

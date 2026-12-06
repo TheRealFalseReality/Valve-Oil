@@ -28,6 +28,7 @@ from installer.runtime import adb_usb_only
 from installer.runtime import cpu_governor
 from installer.runtime import cpu_tuning
 from installer.runtime import box_config as box_monitor
+from installer.runtime import qidi_agent
 from installer.runtime import klipper_chelper, klipper_tree, qidiclient_firmware_popup
 from installer.runtime import moonraker_fixes
 from installer.runtime import restart_on_exit
@@ -82,6 +83,16 @@ from installer.tests.helpers import (
     with_moonraker_speedups,
     with_valve_oil_ui,
 )
+
+
+# The Printer screen block in the Fluidd nginx site as each release that changed it wrote it, named for that release.
+# 26.11.22.3's is the block every release since wrote, up to the one that moved the route to /vo-remote-screen/.
+EARLIER_SCREEN_BLOCKS = sorted((FIXTURES_ROOT / "nginx_screen_blocks").glob("*.conf"))
+
+
+def screen_routes(site: bytes) -> list[bytes]:
+    """The site's Printer screen locations: the route, its Moonraker check, and the earlier names it serves."""
+    return [line.strip() for line in site.split(b"\r\n") if b"screen" in line and b"location" in line]
 
 
 class SystemOptimizationFlowTests(unittest.TestCase):
@@ -139,6 +150,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         check_timer = system_root / auto_update.TIMER_FILE.lstrip("/")
         fixes_module = system_root / moonraker_fixes.MODULE_FILE.lstrip("/")
         fixes_path = system_root / moonraker_fixes.PATH_FILE.lstrip("/")
+        fixes_mqtt = system_root / moonraker_fixes.MQTT_FILE.lstrip("/")
         screen_state = system_root / "systemd" / f"{remote_screen.UNIT}.json"
         asvc = system_root / moonraker_allowed_services.FILE.lstrip("/")
         asvc_before = asvc.read_bytes()
@@ -163,7 +175,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                 dry_run=True,
                 urlopen=moonraker_urlopen(),
                 environ=env,
-                system_options=SystemOptimizationCliOptions(disable_ai_detection=True),
+                system_options=SystemOptimizationCliOptions(),
                 run=host_run,
             )
 
@@ -208,16 +220,17 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                 PlainReporter(io.StringIO()),
                 urlopen=install_urlopen,
                 environ=env,
-                system_options=SystemOptimizationCliOptions(disable_ai_detection=True),
+                system_options=SystemOptimizationCliOptions(),
                 auto_updates=False,
                 run=install_run,
             )
             self.assertEqual(install_idle_checks, 2)
             # Every host change is in place before any service restarts, and each restarts once. Zram swap starts first,
-            # the touchscreen app restarts after Moonraker answers again, and Klipper restarts once for its host and source
-            # changes.
+            # then the block of QIDI's servers, the touchscreen app restarts after Moonraker answers again, and Klipper restarts
+            # once for its host and source changes.
             restarts = [
                 zram_swap.UNIT,
+                qidi_agent.BLOCK_UNIT,
                 "nginx.service",
                 "moonraker.service",
                 "moonraker answered",
@@ -227,6 +240,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                 auto_update.TIMER_NAME,
                 "qidi-client.service",
                 box_monitor.UNIT,
+                qidi_agent.UNIT,
                 "crowsnest.service",
                 cpu_tuning.TUNING_UNIT,
                 cpu_tuning.IRQBALANCE_UNIT,
@@ -253,7 +267,9 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                 self.assertIn(f"Nice={service_priority.NICE[operation]}\n", text)
                 if operation in service_priority.CPU_AFFINITY:
                     self.assertIn(f"CPUAffinity={service_priority.CPU_AFFINITY[operation]}\n", text)
-            # algo_app isn't started to apply them, since AI detection may be off.
+            # QIDI's AI detection is turned off without a question, and algo_app isn't started to apply them.
+            algo_app = system_root / "systemd/algo_app.service.json"
+            self.assertEqual(json.loads(algo_app.read_text(encoding="utf-8"))["enabled"], "disabled")
             self.assertNotIn(service_priority.SERVICES[service_priority.ALGO_APP_OPERATION], service_events)
             # QIDI's tuning script is replaced by one run that pins the interrupts irqbalance now leaves alone.
             for operation, dropin in cpu_tuning.FILES.items():
@@ -334,18 +350,18 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             self.assertIn(qidiclient_firmware_popup.OPERATION, state.system_ledger["restore_preimages"])
             self.assertEqual(qidiclient.read_bytes(), qidiclient_patched)
             self.assertEqual(qidiclient.stat().st_mode & 0o777, 0o755)
-            # Valve Oil's Box monitor takes box.cfg over from the app: the monitor it installs recognizes the patched app.
-            self.assertEqual([path.read_text(encoding="utf-8") for path in monitor_files[1:]],
-                             [box_monitor.UNIT_CONTENT, box_monitor.RULE_CONTENT])
-            installed_monitor = {}
-            exec(compile(monitor_files[0].read_text(encoding="utf-8"), "vo_box_monitor.py", "exec"), installed_monitor)
-            self.assertTrue(installed_monitor["app_patched"](str(qidiclient)))
+            # Valve Oil's Box monitor takes box.cfg over from the app.
+            self.assertEqual([path.read_text(encoding="utf-8") for path in monitor_files],
+                             [box_monitor.MONITOR_PAYLOAD.read_text(encoding="utf-8"), box_monitor.UNIT_CONTENT,
+                              box_monitor.RULE_CONTENT])
             filament_config = manifest.system_optimizations.fluidd_filament_config
             filament_link = printer_root / filament_config.link
             self.assertEqual(os.readlink(filament_link), filament_config.target)
             self.assertIn(FILAMENT_CONFIG_OPERATION, state.system_ledger["restore_preimages"])
+            # The card keeps the layout ID dashboards were saved with, and connects to the Printer screen route.
             self.assertIn(b"VoScreenCard:VoScreenCard", fluidd.read_bytes())
             self.assertIn(b'{id:"vo-screen-card",enabled:!0,collapsed:!0}', fluidd.read_bytes())
+            self.assertIn(b'new URL("vo-remote-screen/ws", window.location.origin + "/")', fluidd.read_bytes())
             self.assertIn(fluidd_patch.QIDIBOX_START.encode(), fluidd.read_bytes())
             self.assertIn(fluidd_patch.QIDIBOX_HIDDEN_PATCHED.encode(), fluidd.read_bytes())
             self.assertIn(b'{id:"vo-qidi-box-card",enabled:!0,collapsed:!1}', fluidd.read_bytes())
@@ -361,8 +377,9 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             self.assertEqual(check_timer.read_text(encoding="utf-8"), auto_update.TIMER_CONTENT)
             self.assertEqual(json.loads((system_root / "systemd" / f"{auto_update.TIMER_NAME}.json").read_text(encoding="utf-8"))["enabled"], "enabled")
             self.assertFalse(auto_update.auto_update_enrolled(paths))
-            # Moonraker's Python imports the fixes module through the path file.
+            # Moonraker's Python imports the fixes module through the path file, and it loads the MQTT component.
             self.assertEqual(fixes_module.read_bytes(), moonraker_fixes.MODULE_PAYLOAD.read_bytes())
+            self.assertEqual(fixes_mqtt.read_bytes(), moonraker_fixes.MQTT_PAYLOAD.read_bytes())
             self.assertEqual(fixes_path.read_text(encoding="utf-8"), moonraker_fixes.PATH_CONTENT)
             self.assertEqual(json.loads(screen_state.read_text(encoding="utf-8"))["enabled"], "enabled")
             # Without a package Fluidd build, nginx keeps serving QIDI's patched bundle.
@@ -532,7 +549,17 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             self.assertEqual(speedups_path.read_text(encoding="utf-8"), moonraker_speedups.PATH_CONTENT)
             self.assertEqual(klipper_speedups_path.read_text(encoding="utf-8"), moonraker_speedups.KLIPPER_PATH_CONTENT)
             self.assertIn(b"\r\n    root /home/qidi/vo-fluidd;\r\n    gzip_static on;\r\n", nginx_site.read_bytes())
-            self.assertIn(b"location /vo-screen/ {\r\n", nginx_site.read_bytes())
+            # The Printer screen route, and its earlier names for the Fluidd builds, QIDI Fluidd cards, and Valve Oil UI
+            # pages that still use them.
+            self.assertEqual(screen_routes(nginx_site.read_bytes()), [
+                b"location /vo-remote-screen/ {",
+                b"location = /vo-remote-screen-auth {",
+                b"location /vo-screen/ {",
+                b"location /tltg-screen/ {",
+            ])
+            self.assertIn(b"        auth_request /vo-remote-screen-auth;\r\n", nginx_site.read_bytes())
+            for earlier in (b"vo-screen", b"tltg-screen"):
+                self.assertIn(b"        rewrite ^/%s/(.*)$ /vo-remote-screen/$1 last;\r\n" % earlier, nginx_site.read_bytes())
             self.assertNotIn(b"\n", nginx_site.read_bytes().replace(b"\r\n", b""))
             self.assertNotIn(b"/valve-oil", nginx_site.read_bytes())
             self.assertEqual((ui / "index.html").read_text(encoding="utf-8"), "someone else's page\n")
@@ -549,8 +576,12 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             speedups_marker.write_text("0" * 64 + "\n", encoding="utf-8")
             screen_server.write_bytes(prior_server)
             reconciled["outcomes"][remote_screen.SERVER_OPERATION]["postflight"]["sha256"] = __import__("hashlib").sha256(prior_server).hexdigest()
-            # A site that an earlier version switched to the build, before it served the build's gzip copies.
-            prior_site = nginx_site.read_bytes().replace(b"    gzip_static on;\r\n", b"", 1)
+            # A site that an earlier version switched to the build, before it served the build's gzip copies and with
+            # the Printer screen at /vo-screen/.
+            current_block = remote_screen.NGINX_BLOCK.replace("\n", "\r\n").encode()
+            prior_block = EARLIER_SCREEN_BLOCKS[-1].read_bytes().replace(b"\n", b"\r\n")
+            self.assertIn(current_block, nginx_site.read_bytes())
+            prior_site = nginx_site.read_bytes().replace(b"    gzip_static on;\r\n", b"", 1).replace(current_block, prior_block, 1)
             nginx_site.write_bytes(prior_site)
             reconciled["outcomes"][remote_screen.NGINX_OPERATION]["postflight"]["sha256"] = __import__("hashlib").sha256(prior_site).hexdigest()
             with self.assertRaises(SystemOptimizationApplyError):
@@ -572,6 +603,17 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             self.assertIn(b"    location ^~ /valve-oil/ {\r\n        alias /home/qidi/vo-valve-oil-ui/;\r\n", nginx_site.read_bytes())
             self.assertIn(b"        alias /home/qidi/vo-valve-oil-ui/index.html;\r\n        add_header Cache-Control \"no-store\";\r\n", nginx_site.read_bytes())
             self.assertNotIn(b"\n", nginx_site.read_bytes().replace(b"\r\n", b""))
+            # An update over each block an earlier release wrote leaves the site as an install of this release makes it.
+            current_site = nginx_site.read_bytes()
+            self.assertIn(current_block, current_site)
+            for earlier in EARLIER_SCREEN_BLOCKS:
+                with self.subTest(earlier=earlier.stem):
+                    earlier_site = current_site.replace(current_block, earlier.read_bytes().replace(b"\n", b"\r\n"), 1)
+                    self.assertNotIn(b"/vo-remote-screen", earlier_site)
+                    nginx_site.write_bytes(earlier_site)
+                    reconciled["outcomes"][remote_screen.NGINX_OPERATION]["postflight"]["sha256"] = hashlib.sha256(earlier_site).hexdigest()
+                    reconciled = reconcile(reconciled)
+                    self.assertEqual(nginx_site.read_bytes(), current_site)
             # A QIDI package that installs another reviewed build of the touchscreen app hands it to the next run, which
             # patches it and keeps that build's QIDI executable, alone, for uninstall.
             qidiclient_before, other_blocked, _ = fake_qidiclient(variant=1)
@@ -659,11 +701,11 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             self.assertFalse((system_root / klipper_tree.LAUNCHER_FILE.lstrip("/")).exists())
             self.assertFalse(any((paths.printer_data_root / name).exists() for name in klipper_tree.STATE_FILES))
             self.assertFalse(any(path.exists() for path in monitor_files))
-            self.assertFalse(installed_monitor["app_patched"](str(qidiclient)))
             self.assertFalse(check_service.exists() or check_timer.exists())
             self.assertEqual(enrolled_when_timer_stopped, [False])
             self.assertFalse(fixes_module.exists())
             self.assertFalse(fixes_path.exists())
+            self.assertFalse(fixes_mqtt.exists())
             self.assertEqual(json.loads(screen_state.read_text(encoding="utf-8"))["enabled"], "disabled")
             for dropin in restart_on_exit.FILES.values():
                 self.assertFalse((system_root / dropin.lstrip("/")).exists())
@@ -672,7 +714,9 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             self.assertFalse((system_root / wifi_wait.RULE_FILE.lstrip("/")).exists())
             for dropin in (*service_priority.FILES.values(), *cpu_tuning.FILES.values()):
                 self.assertFalse((system_root / dropin.lstrip("/")).exists())
-            # Zram swap and the CPU governor are optional OS optimizations, so declining restoration keeps them.
+            # Zram swap, the CPU governor, and QIDI's AI detection turned off are optional OS optimizations, so declining
+            # restoration keeps them.
+            self.assertEqual(json.loads(algo_app.read_text(encoding="utf-8"))["enabled"], "disabled")
             self.assertTrue((zram / zram_swap.MARKER).is_file())
             self.assertEqual((system_root / cpu_governor.FILE.lstrip("/")).read_text(encoding="utf-8"), cpu_governor.CONTENT)
             self.assertEqual(zram_unit.read_text(encoding="utf-8"), zram_swap.UNIT_CONTENT)
@@ -688,38 +732,56 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
         state_path = printer_root / manifest.state_file
         urlopen = moonraker_urlopen(saved_variables_path=paths.config_root / "saved_variables.cfg")
-        # An earlier install that declined the OS optimizations recorded that choice and changed nothing on the host.
+        # An earlier install that declined the OS optimizations and kept QIDI's AI detection on recorded that choice and
+        # changed nothing on the host.
         run_install(paths, manifest, PlainReporter(io.StringIO()), input_stream=None, urlopen=urlopen, environ=env)
         state = load_installed_state(state_path)
-        declined = {**(state.system_ledger or {}), "policy": {"system_optimizations": "disabled", "ai_detection": "unset"}}
+        declined = {**(state.system_ledger or {}), "policy": {"system_optimizations": "disabled", "ai_detection": "keep_enabled"}}
         write_installed_state(state_path, _replace_system_ledger(state, declined))
 
         env[SYSTEM_ROOT_ENV] = str(root)
         host_run = fake_host_run(root)
-        system_optimizations.maybe_reconcile_system_optimizations(
-            paths=paths, manifest=manifest, reporter=PlainReporter(io.StringIO()), environ=env, block_qidi_updates=True,
-            run=host_run, urlopen=urlopen,
-        )
 
-        # An automatic update applies them anyway, leaving AI detection on.
+        def reconcile():
+            system_optimizations.maybe_reconcile_system_optimizations(
+                paths=paths, manifest=manifest, reporter=PlainReporter(io.StringIO()), environ=env, block_qidi_updates=True,
+                run=host_run, urlopen=urlopen,
+            )
+
+        algo_app = root / "systemd/algo_app.service.json"
+
+        def ai_detection():
+            state = json.loads(algo_app.read_text(encoding="utf-8"))
+            return state["enabled"], state["active"]
+
+        reconcile()
+
+        # An automatic update applies them anyway, QIDI's AI detection turned off among them.
         state = load_installed_state(state_path)
-        self.assertEqual(state.system_ledger["policy"], {"system_optimizations": "enabled", "ai_detection": "keep_enabled"})
+        self.assertEqual(state.system_ledger["policy"], {"system_optimizations": "enabled", "ai_detection": "disable"})
         self.assertEqual((root / zram_swap.UNIT_FILE.lstrip("/")).read_text(encoding="utf-8"), zram_swap.UNIT_CONTENT)
         self.assertTrue(paths.host_reboot_marker_path.exists())
         self.assertTrue(paths.reboot_recommended_path.exists())
-        self.assertEqual(json.loads((root / "systemd/algo_app.service.json").read_text(encoding="utf-8"))["enabled"], "enabled")
+        self.assertEqual(ai_detection(), ("disabled", "inactive"))
 
-        # The install asks about AI detection while it runs, and not once it is off.
-        def questions():
-            overview = install_flow.plan_install(paths, manifest, environ=env, run=host_run, urlopen=urlopen)
-            return [question.id for question in overview.questions]
-
-        self.assertIn(install_flow.AI_DETECTION, questions())
-        algo_app = root / "systemd/algo_app.service.json"
-        algo_app.write_text(json.dumps({"exists": True, "service": "algo_app.service", "enabled": "disabled", "active": "inactive"}), encoding="utf-8")
-        self.assertNotIn(install_flow.AI_DETECTION, questions())
+        # A QIDI firmware package enables and starts it again. The install asks nothing about it and says it turns it
+        # off, and the next install or automatic update does.
+        algo_app.write_text(json.dumps({"exists": True, "service": "algo_app.service", "enabled": "enabled", "active": "active"}), encoding="utf-8")
+        overview = install_flow.plan_install(paths, manifest, environ=env, run=host_run, urlopen=urlopen)
+        self.assertEqual([question.id for question in overview.questions], [install_flow.AUTO_UPDATES])
+        self.assertIn(("QIDI AI detection", "Turned off"), install_flow.summary_rows(overview, install_flow.Answers()))
+        reconcile()
+        self.assertEqual(ai_detection(), ("disabled", "inactive"))
         run_install(paths, manifest, PlainReporter(io.StringIO()), urlopen=urlopen, environ=env, run=host_run)
-        self.assertEqual(load_installed_state(state_path).system_ledger["policy"]["system_optimizations"], "enabled")
+        state = load_installed_state(state_path)
+        self.assertEqual(state.system_ledger["policy"], {"system_optimizations": "enabled", "ai_detection": "disable"})
+
+        # Restoring the OS optimizations at uninstall puts it back as the first install found it.
+        system_optimizations.restore_system_optimizations(
+            paths=paths, manifest=manifest, state=state, reporter=PlainReporter(io.StringIO()), input_stream=io.StringIO(),
+            environ=env, include_optional=True, run=host_run, urlopen=urlopen,
+        )
+        self.assertEqual(ai_detection(), ("enabled", "active"))
 
     def test_touchscreen_app_keeps_its_form_without_a_decision_and_is_released_when_replaced(self):
         printer_root = copy_base_runtime(homing_patched=True)

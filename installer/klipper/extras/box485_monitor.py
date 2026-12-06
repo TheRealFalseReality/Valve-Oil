@@ -5,9 +5,11 @@
 # adapter instead of running Klipper over USB. This project has not seen that
 # hardware, so this module detects it and records what it does:
 #
-# - Detection: box485 opening its port, RS-485 devices registering, RS-485 Box
-#   ids in saved variables, USB serial adapters that are not Klipper MCUs, and
-#   a multi_color_controller Box identity other than the USB Box's.
+# - Detection: box485 opening its port, RS-485 devices registering, traffic
+#   on its port, and USB serial adapters that are not Klipper MCUs. RS-485 Box
+#   ids and leases in saved variables go in the report, but don't start the
+#   recording on their own: printers that have never had RS-485 hardware turn
+#   up with them, and the adapter they would need is what counts.
 # - Once detected: every frame box485 sends and receives, QIDI's RS-485 log
 #   lines, and status changes go to printer_data/logs/vo_box485.log, and a
 #   shareable summary to vo_box485_report.json. Device chip ids and adapter
@@ -25,6 +27,15 @@
 # - while no RS-485 hardware has been seen, makes QIDI look for its adapter
 #   every 30 s instead of every 2 s, and looks for RS-485 hardware itself
 #   every minute instead of every 10 s, to keep Klipper's main loop free.
+#
+# The report is rewritten every 10 minutes while recording. Klipper's main
+# loop only reads the printer objects for it; the kernel log, the hashes of
+# QIDI's modules, the JSON, and the file are handled by a worker thread, and
+# the slow parts are cached: the hashes until a module file changes, the
+# kernel log and USB details until the USB serial devices change. Done in the
+# main loop each time, they held it for about 0.45 s, longer than the steps
+# Valve Oil's Klipper kept queued in 26.11.29.1, and the Max 4's X/Y motors
+# slipped (issue #479).
 
 import hashlib
 import json
@@ -78,6 +89,7 @@ FRAME_OVERHEAD = 7
 MAX_PENDING = 4096
 UUID_ACK = 2
 CHIP_ID_BYTES = 12
+BOX_COMMAND = re.compile(r"BOX|485|RACK|BUFFER|HALL|^T_|FILAMENT|UUID|VERSION")
 SAVED_ID_VARIABLE = re.compile(r"^box\d+_mcu_id$")
 SAVED_RS485_VARIABLES = ("box485_leases",)
 HEX_ID = re.compile(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{24}(?![0-9A-Fa-f])")
@@ -172,7 +184,9 @@ class Redactor:
 
     def text(self, value):
         value = str(value)
-        for raw, label in self._ids.items():
+        # A copy: the main loop may add an id while the report's worker thread
+        # redacts.
+        for raw, label in list(self._ids.items()):
             value = re.sub(re.escape(raw), label, value, flags=re.IGNORECASE)
         value = BY_ID_SERIAL_IN_TEXT.sub(
             lambda match: (match.group(1) + self.label(match.group(2))
@@ -190,6 +204,13 @@ class Redactor:
             return path
         head, name = os.path.split(str(path))
         return os.path.join(head, self.device_name(name))
+
+
+def _start_thread(target, *args):
+    thread = threading.Thread(target=target, args=args,
+                              name="vo_box485_report", daemon=True)
+    thread.start()
+    return thread
 
 
 class FrameDecoder:
@@ -415,6 +436,12 @@ class Box485Monitor:
         self._vendor_history = []
         self._last_status = {}
         self._last_report = 0.0
+        self._report_lock = threading.Lock()
+        self._report_thread = None
+        self._vendor_hashes = {}
+        self._usb_devices = (None, [])
+        self._kernel_lines = (None, [])
+        self._commands = (None, [])
         self._names = self._command_names()
         self.gcode = self.printer.lookup_object("gcode")
         self.gcode.register_command(
@@ -643,19 +670,42 @@ class Box485Monitor:
                     pass
                 self._handle = None
 
-    def _write_report(self):
-        report = self._report()
-        text = self.redactor.text(json.dumps(report, indent=2, sort_keys=True,
-                                             default=repr))
-        temporary = self.report_path + ".tmp"
-        try:
-            with open(temporary, "w", encoding="utf-8") as handle:
-                handle.write(text + "\n")
-            os.replace(temporary, self.report_path)
-        except OSError:
-            logging.exception("vo_box485_monitor: report write failed")
+    def _write_report(self, background=False, statuses=None):
+        """Reads the printer objects for the report here, in Klipper's main
+        loop, and leaves the rest to _finish_report: in a worker thread with
+        `background`, or before returning without it, as for VO_RS_BOX_REPORT
+        and at shutdown, where the report must be there when this returns."""
+        report = self._report(statuses)
+        nodes = report.pop("_serial_nodes")
+        # The salt file is made at most once, here rather than in the worker.
+        self.redactor._salt_bytes()
         self._last_report = self.reactor.monotonic()
-        return report
+        thread = self._report_thread
+        if not background:
+            # A report the worker is still writing would land after this one.
+            if thread is not None:
+                thread.join()
+            self._finish_report(report, nodes, refresh=True)
+            return
+        if thread is not None and thread.is_alive():
+            # The next sample writes a newer one.
+            return
+        self._report_thread = _start_thread(
+            self._finish_report, report, nodes, False)
+
+    def _finish_report(self, report, nodes, refresh):
+        with self._report_lock:
+            try:
+                report["vendor_files_sha256"] = self._vendor_files()
+                report["dmesg_usb_serial"] = self._dmesg(nodes, refresh)
+                text = self.redactor.text(json.dumps(
+                    report, indent=2, sort_keys=True, default=repr))
+                temporary = self.report_path + ".tmp"
+                with open(temporary, "w", encoding="utf-8") as handle:
+                    handle.write(text + "\n")
+                os.replace(temporary, self.report_path)
+            except Exception:
+                logging.exception("vo_box485_monitor: report write failed")
 
     # ------------------------------------------------------------ evidence
     def _manager(self):
@@ -707,14 +757,19 @@ class Box485Monitor:
                 nodes.append((None, node, False))
         return nodes
 
-    def _usb_serial_devices(self):
+    def _usb_serial_devices(self, nodes):
+        """The USB serial devices with their sysfs details, read again only
+        when the devices change."""
+        if self._usb_devices[0] == nodes:
+            return [dict(device) for device in self._usb_devices[1]]
         devices = []
-        for name, node, klipper_mcu in self._serial_nodes():
+        for name, node, klipper_mcu in nodes:
             device = {"by_id": self.redactor.device_name(name) if name
                       else None, "node": node, "klipper_mcu": klipper_mcu}
             device.update(self._usb_attributes(node))
             devices.append(device)
-        return devices
+        self._usb_devices = (nodes, devices)
+        return [dict(device) for device in devices]
 
     def _usb_attributes(self, node):
         info = {}
@@ -754,14 +809,9 @@ class Box485Monitor:
                 signals["devices"] = True
         if sum(self._byte_counts.values()):
             signals["traffic"] = True
-        variables = self._variables()
-        saved = sorted(
-            key for key, value in variables.items()
-            if (SAVED_ID_VARIABLE.match(key)
-                or key in SAVED_RS485_VARIABLES)
-            and value not in (None, "", "None", {}, []))
-        if saved:
-            signals["saved_variables"] = saved
+        # RS-485 Box ids and leases in saved variables are no sign: printers
+        # that have only had USB Boxes turn up with them (issue #479). The
+        # report lists them.
         adapters = [self.redactor.device_name(name) if name else node
                     for name, node, klipper_mcu in self._serial_nodes()
                     if not klipper_mcu]
@@ -817,16 +867,34 @@ class Box485Monitor:
                 for key, value in manifest.items()}
 
     def _vendor_files(self):
+        """QIDI's RS-485 modules' hashes. QIDI's modules are about 27 MB
+        together, so each is hashed again only when its file changes."""
         files = {}
         for name in VENDOR_FILES:
             path = os.path.join(self.extras_dir, name)
             try:
-                files[name] = _sha256(path)
+                info = os.stat(path)
             except OSError:
                 files[name] = None
+                continue
+            key = (info.st_ino, info.st_size, info.st_mtime_ns)
+            cached = self._vendor_hashes.get(name)
+            if cached is None or cached[0] != key:
+                try:
+                    cached = (key, _sha256(path))
+                except OSError:
+                    files[name] = None
+                    continue
+                self._vendor_hashes[name] = cached
+            files[name] = cached[1]
         return files
 
-    def _dmesg(self):
+    def _dmesg(self, nodes, refresh):
+        """The kernel's USB serial lines, read again only when the USB serial
+        devices have changed or `refresh` asks for it: dmesg prints the whole
+        kernel log, hundreds of lines, to find a few."""
+        if not refresh and self._kernel_lines[0] == nodes:
+            return list(self._kernel_lines[1])
         try:
             result = subprocess.run(
                 ["dmesg"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -834,30 +902,45 @@ class Box485Monitor:
         except Exception as exc:
             return ["capture failed: %s" % exc]
         lines = result.stdout.decode("utf-8", "replace").splitlines()
-        return [line.strip() for line in lines
-                if any(word in line.lower() for word in DMESG_WORDS)][-40:]
+        lines = [line.strip() for line in lines
+                 if any(word in line.lower() for word in DMESG_WORDS)][-40:]
+        self._kernel_lines = (nodes, lines)
+        return list(lines)
 
-    def _report(self):
+    def _box_commands(self):
+        """Klipper's Box commands. Hundreds of commands are registered, and
+        rarely any after startup, so the list is kept until their number
+        changes."""
+        handlers = getattr(self.gcode, "ready_gcode_handlers", {})
+        if self._commands[0] != len(handlers):
+            self._commands = (len(handlers), sorted(
+                name for name in list(handlers) if BOX_COMMAND.search(name)))
+        return list(self._commands[1])
+
+    def _report(self, statuses=None):
+        """The report, but for the parts _finish_report adds. `statuses` are
+        box485's and multi_color_controller's, when the caller has just read
+        them."""
+        statuses = statuses or {}
         self._register_ids()
         manager = self._manager()
         variables = self._variables()
         globals_status = self._status("gcode_macro _vo_globals")
         objects = sorted(name for name, _ in self.printer.lookup_objects())
-        commands = sorted(
-            name for name in getattr(self.gcode, "ready_gcode_handlers", {})
-            if re.search(r"BOX|485|RACK|BUFFER|HALL|^T_|FILAMENT|UUID|"
-                         r"VERSION", name))
-        with self._lock:
-            vendor_lines = list(self._vendor_history)
+        commands = self._box_commands()
         state_message, state = self.printer.get_state_message()
+        nodes = tuple(self._serial_nodes())
+        with self._lock:
+            history = list(self._vendor_history)
         return {
+            "_serial_nodes": nodes,
             "generated": time.strftime("%Y-%m-%d %H:%M:%S"),
             "package_version": (globals_status or {}).get("package_version"),
             "firmware": self._firmware_versions(),
             "klippy_state": state,
             "klippy_state_message": state_message,
             "detected": self._active,
-            "signals": self._signals,
+            "signals": dict(self._signals),
             "port_conflict": self._conflict,
             "box485_configured": self.has_box485,
             "capture": {
@@ -869,21 +952,22 @@ class Box485Monitor:
                 "frames": dict(sorted(self._frame_counts.items())),
             },
             "box485": self._manager_state(manager) if manager else None,
-            "box485_status": self._status("box485"),
-            "multi_color_controller_status": self._status(
-                "multi_color_controller"),
+            "box485_status": statuses["box485"] if "box485" in statuses
+            else self._status("box485"),
+            "multi_color_controller_status": (
+                statuses["multi_color_controller"]
+                if "multi_color_controller" in statuses
+                else self._status("multi_color_controller")),
             "saved_variables": {
                 key: _jsonable(value) for key, value in variables.items()
                 if re.search(r"box|485|slot|rack|buffer|filament|color|vendor",
                              key)},
-            "usb_serial_devices": self._usb_serial_devices(),
+            "usb_serial_devices": self._usb_serial_devices(nodes),
             "mcu_serials": {name: self.redactor.path(port)
                             for name, port in self.mcu_serials},
-            "vendor_files_sha256": self._vendor_files(),
             "printer_objects": objects,
             "box_commands": commands,
-            "dmesg_usb_serial": self._dmesg(),
-            "recent_rs485_log": vendor_lines,
+            "recent_rs485_log": history,
         }
 
     # ------------------------------------------------------------- control
@@ -954,17 +1038,18 @@ class Box485Monitor:
             if removed and self._active:
                 self._write("signals gone: %s" % ", ".join(removed))
             if self._active:
-                self._write_report()
+                self._write_report(background=True)
         if self._active:
+            statuses = {}
             for name in ("box485", "multi_color_controller"):
-                status = self._status(name)
+                status = statuses[name] = self._status(name)
                 if status != self._last_status.get(name):
                     self._last_status[name] = status
                     self._write("status %s %s" % (
                         name, self.redactor.text(json.dumps(
                             status, sort_keys=True, default=repr))))
             if eventtime - self._last_report >= REPORT_INTERVAL:
-                self._write_report()
+                self._write_report(background=True, statuses=statuses)
 
     def _sample(self, eventtime):
         try:

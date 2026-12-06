@@ -33,6 +33,7 @@ from installer.runtime.box_enablement import (
 from installer.runtime import auto_update, firmware_update, update_window, valve_oil_status
 from installer.runtime.board_images import load_board_manifest, pinned_board_image
 from installer.runtime.errors import InstallerError
+from installer.runtime.safety import THR_RECOVERY_MARKER
 from installer.runtime.auto_update import (
     AutoUpdateError,
     LOCK_HELD_ENV,
@@ -44,7 +45,7 @@ from installer.runtime.auto_update import (
     staging_root,
     state_path,
 )
-from installer.runtime.cli import main
+from installer.runtime.cli import main, parse_args
 from installer.runtime.locking import acquire
 from installer.runtime.backup import load_backup_snapshot, snapshot_runtime_tree
 from installer.runtime.bootstrap import copy_bundle
@@ -504,6 +505,43 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
     def _on_error_gcode(self, printer_root):
         text = (printer_root / "config/printer.cfg").read_text(encoding="utf-8")
         return klipper_cfg.resolve_unique_option(text, "virtual_sdcard", "on_error_gcode").value
+
+    def test_camera_slows_down_unwatched_and_uninstall_takes_only_valve_oils_flag_out(self):
+        # The camera's idle capture costs the USB driver 10 to 17% of a core; --slowdown is the one setting added to a
+        # QIDI config that doesn't have it, so uninstall removes the option rather than restoring a value.
+        firmwares = sorted({firmware for printer in self.manifest.printers for firmware in printer.firmware})
+        for firmware in firmwares:
+            with self.subTest(firmware=firmware):
+                plus5 = self.manifest.printer_for_firmware(firmware).id == "plus5"
+                printer_root, paths, _ = self._fixture(firmware, source_variant="sync-reset" if plus5 else "standard")
+                conf = printer_root / "config/crowsnest.conf"
+                stock = conf.read_bytes()
+                self._run_install(paths)
+                text = conf.read_text(encoding="utf-8")
+                self.assertEqual(klipper_cfg.resolve_unique_option(text, "cam 1", "custom_flags").value, "--slowdown")
+                self._run_install(paths)
+                self.assertEqual(conf.read_text(encoding="utf-8"), text)
+                run_uninstall(paths, self.manifest, self.compatibility, PlainReporter(io.StringIO()),
+                              input_stream=io.StringIO("Y\n"), urlopen=self._fixture_urlopen(printer_root))
+                self.assertEqual(conf.read_bytes(), stock)
+
+        # The operator's own flags stay, through install and uninstall, and so does a flag changed after install.
+        printer_root, paths, _ = self._fixture(firmwares[-1])
+        conf = printer_root / "config/crowsnest.conf"
+        conf.write_text(klipper_cfg.set_option_value(conf.read_text(encoding="utf-8"), "cam 1", "custom_flags",
+                                                     "--drop-same-frames=30", add_missing=True), encoding="utf-8")
+        self._run_install(paths)
+        self.assertEqual(klipper_cfg.resolve_unique_option(conf.read_text(encoding="utf-8"), "cam 1",
+                                                           "custom_flags").value, "--drop-same-frames=30")
+        printer_root, paths, _ = self._fixture(firmwares[-1])
+        conf = printer_root / "config/crowsnest.conf"
+        self._run_install(paths)
+        conf.write_text(klipper_cfg.set_option_value(conf.read_text(encoding="utf-8"), "cam 1", "custom_flags",
+                                                     "--slowdown --drop-same-frames=30"), encoding="utf-8")
+        run_uninstall(paths, self.manifest, self.compatibility, PlainReporter(io.StringIO()),
+                      input_stream=io.StringIO("Y\n"), urlopen=self._fixture_urlopen(printer_root))
+        self.assertEqual(klipper_cfg.resolve_unique_option(conf.read_text(encoding="utf-8"), "cam 1",
+                                                           "custom_flags").value, "--slowdown --drop-same-frames=30")
 
     def test_install_leaves_extra_modules_readable_by_klipper(self):
         # Klipper may run as another user than the installer.
@@ -1763,6 +1801,59 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         self.assertEqual(result.action, "skipped-active-print")
         self.assertTrue(all(item.blocked_by[0].code == "printing" for item in valve_oil_status.load_status(paths).pending))
 
+    def test_a_check_asked_for_on_an_enrolled_printer_only_looks(self):
+        # Valve Oil UI's Check now runs `auto-update --run --check-only` whether or not automatic updates are on. On an
+        # enrolled printer it publishes what is waiting and why it hasn't run, as the automatic run would, but installs,
+        # reconciles, flashes, restarts, and uses sudo for nothing, and leaves the checksum state the next automatic
+        # run decides from as it was, so that run still installs what this check found.
+        printer_root, paths, urlopen, forbidden, state = self._waiting_printer()
+        env = build_env(printer_root, moonraker_url="http://moonraker.invalid/printer/objects/query?print_stats")
+        env["VO_AUTO_UPDATE_CHECKSUM_URL"] = "https://example.invalid/latest.sha256"
+        enrollment_path(paths).write_text("1\n", encoding="utf-8")
+        recorded = {"available_checksum": "1" * 64, "available_channel": "release", "latest_checksum": "1" * 64,
+                    "latest_channel": "release"}
+        state_path(paths).write_text(json.dumps(recorded), encoding="utf-8")
+        before = snapshot_tree(printer_root)
+        held_shared = []
+
+        def check(**kwargs):
+            from installer.runtime.locking import acquire_shared
+
+            # Print admission can proceed throughout, as for an unenrolled check.
+            with acquire_shared(paths.lock_path):
+                held_shared.append(True)
+            return run_auto_update_check(**kwargs, urlopen=urlopen, run=forbidden, start_firmware=forbidden,
+                                         deliver=forbidden, read_session=forbidden)
+
+        with mock.patch("installer.runtime.cli.prefetch_latest_release",
+                        side_effect=lambda environ, **kwargs: auto_update.prefetch_latest_release(environ, urlopen=urlopen)), \
+                mock.patch("installer.runtime.cli.run_auto_update_check", side_effect=check), \
+                mock.patch("installer.runtime.cli.repair_installer_ownership", side_effect=forbidden), \
+                mock.patch("installer.runtime.cli.recover_pending_system_optimization", side_effect=forbidden), \
+                mock.patch("installer.runtime.cli.maybe_reconcile_system_optimizations", side_effect=forbidden), \
+                mock.patch("installer.runtime.cli.maybe_schedule_host_reboot", side_effect=forbidden), \
+                mock.patch("installer.runtime.cli.maybe_schedule_recommended_reboot", side_effect=forbidden), \
+                mock.patch("installer.runtime.auto_update._complete_pending_activation", side_effect=forbidden):
+            output = io.StringIO()
+            self.assertEqual(main(["auto-update", "--run", "--check-only", "--plain"], bundle_root=REPO_ROOT,
+                                  environ=env, stream=output), 0)
+        self.assertEqual(held_shared, [True])
+        self.assertIn(messages.AUTO_UPDATE_CHECKED_ONLY, output.getvalue())
+        self.assertFalse(any(url.endswith(".tar.gz") for url in state["opened"]))
+        self.assertEqual(json.loads(state_path(paths).read_text(encoding="utf-8")), recorded)
+        self.assertTrue(paths.restart_marker_path.exists())
+        written = {valve_oil_status.STATUS_FILE, valve_oil_status.LOCK_FILE, ".vo_installer.lock"}
+        after = snapshot_tree(printer_root)
+        self.assertEqual({key: value for key, value in after.items() if key not in written},
+                         {key: value for key, value in before.items() if key not in written})
+        status = valve_oil_status.load_status(paths)
+        self.assertEqual((status.check.enrolled, status.check.result), (True, "ok"))
+        self.assertEqual([item.kind for item in status.pending], ["release", "firmware", "board"])
+        # --check-only belongs to a run of the check.
+        for argv in (["auto-update", "--status", "--check-only"], ["install", "--check-only"]):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                parse_args(argv)
+
     def test_enrolled_check_starts_the_firmware_update_still_waiting_after_the_release(self):
         # The mirror was unreachable when the release was installed; the release is current now.
         printer_root, paths, urlopen, forbidden, _ = self._waiting_printer(latest=None)
@@ -2212,6 +2303,29 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                     stock_source,
                 )
                 self.assertFalse(paths.restart_marker_path.exists())
+
+    def test_uninstall_stops_before_any_change_when_a_board_write_is_unverified(self):
+        # Uninstall puts QIDI's board firmware back before it changes anything else. A write it couldn't verify leaves
+        # the board's record, and the uninstall stops with the printer still installed, so the board's rescue runs
+        # with Valve Oil's tools and Klipper as the install left them.
+        printer_root, paths, _ = self._fixture("01.01.06.03")
+        self._run_install(paths)
+        cfg = printer_root / "config/printer.cfg"
+        installed = cfg.read_bytes()
+        state = paths.printer_data_root / self.manifest.state_file
+        record = paths.printer_data_root / THR_RECOVERY_MARKER
+
+        def unverified(**kwargs):
+            record.write_text("{}")
+            raise InstallerError("THR firmware is unverified.")
+
+        with mock.patch("installer.runtime.uninstall.restore_board_firmware", side_effect=unverified) as restore, \
+                self.assertRaises(InstallerError):
+            run_uninstall(paths, self.manifest, self.compatibility, PlainReporter(io.StringIO()),
+                          input_stream=io.StringIO("Y\nN\n"), urlopen=moonraker_urlopen())
+        self.assertTrue(restore.called)
+        self.assertEqual((cfg.read_bytes(), state.exists()), (installed, True))
+        self.assertFalse(paths.recovery_sentinel_path.exists())
 
     def test_uninstall_restores_stock_config_and_source(self):
         for firmware, source_variant, _ in RESTORE_CASES:

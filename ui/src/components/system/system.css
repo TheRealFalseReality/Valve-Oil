@@ -1,14 +1,14 @@
 /* System screen extras that the shared component classes don't cover. */
 
 /* Printer screen: the touchscreen image on black, letterboxed in full screen. */
-.vo-screen { position: relative; background: #000; line-height: 0; border-radius: 10px; overflow: hidden; margin-bottom: 12px; }
-.vo-screen--full { display: flex; align-items: center; justify-content: center; border-radius: 0; margin: 0; }
-.vo-screen__canvas { display: block; width: 100%; height: auto; touch-action: auto; cursor: default; }
-.vo-screen--full .vo-screen__canvas { height: 100%; object-fit: contain; }
-.vo-screen__canvas--control { touch-action: none; cursor: pointer; }
-.vo-screen__canvas--dim { opacity: 0.4; }
-.vo-screen__status { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px; color: #fff; text-align: center; line-height: 1.4; pointer-events: none; font-weight: 600; }
-.vo-screen__notice { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 10px; background: rgb(0 0 0 / 0.6); color: #fff; line-height: 1.4; font-size: 12px; pointer-events: none; }
+.vo-remote-screen { position: relative; background: #000; line-height: 0; border-radius: 10px; overflow: hidden; margin-bottom: 12px; }
+.vo-remote-screen--full { display: flex; align-items: center; justify-content: center; border-radius: 0; margin: 0; }
+.vo-remote-screen__canvas { display: block; width: 100%; height: auto; touch-action: auto; cursor: default; }
+.vo-remote-screen--full .vo-remote-screen__canvas { height: 100%; object-fit: contain; }
+.vo-remote-screen__canvas--control { touch-action: none; cursor: pointer; }
+.vo-remote-screen__canvas--dim { opacity: 0.4; }
+.vo-remote-screen__status { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px; color: #fff; text-align: center; line-height: 1.4; pointer-events: none; font-weight: 600; }
+.vo-remote-screen__notice { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 10px; background: rgb(0 0 0 / 0.6); color: #fff; line-height: 1.4; font-size: 12px; pointer-events: none; }
 
 /* State explorer tree. */
 .vo-tree { font-family: var(--font-mono); font-size: 12.5px; line-height: 1.6; }

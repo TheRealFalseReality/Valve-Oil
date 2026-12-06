@@ -107,14 +107,15 @@ describe('spoolChecks', () => {
 
 describe('slotSpools', () => {
   it("reads vo_spoolman's spools and loaded slot, ignoring anything malformed", () => {
-    const s = slotSpools({ loaded_slot: 'slot1', spools: { slot5: 12, slot0: 1, slot16: 3, slot17: 4, slotx: 5, slot2: 0 } })!
+    const s = slotSpools({ loaded_slot: 'slot1', spools: { slot5: 12, slot0: 1, slot16: 3, slot17: 4, slotx: 5, slot2: 0 }, needs_spool: ['slot3', 'slot5', 'slot20', 7] })!
     expect(s.loadedSlot).toBe(1)
     expect([...s.spools]).toEqual([
       [0, 1],
       [5, 12],
       [16, 3],
     ])
-    expect(slotSpools({ loaded_slot: null, spools: {} })).toEqual({ loadedSlot: null, spools: new Map() })
+    expect([...s.needsSpool]).toEqual([3])
+    expect(slotSpools({ loaded_slot: null, spools: {} })).toEqual({ loadedSlot: null, spools: new Map(), needsSpool: new Set() })
     expect(slotSpools(undefined)).toBeNull()
   })
 })

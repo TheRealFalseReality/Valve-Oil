@@ -1,10 +1,11 @@
 # vo:box-monitor
 """Valve Oil's Box monitor: writes box.cfg for the USB QIDI Boxes connected, and restarts Klipper for them when idle.
+It also keeps MCU_ID.cfg naming the mainboard and removes SAVE_CONFIG's printer-*.cfg backups, as QIDI's app did at
+its start and when the mainboard connected, as Valve Oil's patch has taken those duties from the app.
 
 Installed by Valve Oil as /usr/local/lib/vo_box_monitor.py and run by vo-box-monitor.service, which a udev rule
 starts when a USB Box connects or disconnects, and which also runs once at boot. Valve Oil's patch of QIDI's touchscreen
-app stops the app from writing box.cfg (installer/runtime/qidiclient_firmware_popup.py); APP_BUILDS, filled in at
-install, says where that patch is in each reviewed build, and with any other app the monitor does nothing.
+app stops the app from writing box.cfg (installer/runtime/qidiclient_firmware_popup.py).
 
 Once the Boxes found have stayed the same for SETTLE_SECONDS, which outlasts a Box board reset, the monitor writes
 box.cfg in the layout QIDI's app writes, only when the file would change, and restarts Klipper only while no print runs
@@ -23,10 +24,7 @@ import time
 import urllib.error
 import urllib.request
 
-APP_BUILDS = None
-
 PRINTER_DATA = "/home/qidi/printer_data"
-APP = "/home/qidi/QIDI_Client/bin/qidiclient"
 SERIAL_BY_ID = "/dev/serial/by-id"
 MOONRAKER = "http://127.0.0.1:7125"
 BOX_CFG = "config/box.cfg"
@@ -301,19 +299,44 @@ def write_config(printer_data, boxes):
     return True
 
 
-def app_patched(app=APP, builds=None):
-    """Whether the touchscreen app is a reviewed build with Valve Oil's patch of its Box detector."""
-    builds = APP_BUILDS if builds is None else builds
+MAINBOARD_NAMES = ("usb-Klipper_QIDI_MAIN_", "usb-Klipper_02.01", "usb-Klipper_stm32f407xx_")
+MCU_ID_CFG = "config/MCU_ID.cfg"
+
+
+def mainboard(by_id=SERIAL_BY_ID):
+    """The mainboard's /dev/serial/by-id path as QIDI's app finds it: the first name, in directory order, containing
+    one of MAINBOARD_NAMES; None when there is none."""
     try:
-        size = os.stat(app).st_size
-        site = (builds or {}).get(str(size))
-        if site is None:
-            return False
-        with open(app, "rb") as handle:
-            data = os.pread(handle.fileno(), len(site[1]) // 2, site[0])
+        names = os.listdir(by_id)
     except OSError:
-        return False
-    return data == bytes.fromhex(site[1])
+        return None
+    for name in names:
+        if any(part in name for part in MAINBOARD_NAMES):
+            return os.path.join(by_id, name)
+    return None
+
+
+def keep_mcu_id(printer_data, by_id=SERIAL_BY_ID):
+    """Write MCU_ID.cfg in QIDI's app's form when it would change, and remove printer-*.cfg in the config folder, as
+    the app did; both only when the mainboard is found. Klipper reads the new name at its next start. Returns whether
+    MCU_ID.cfg was written, or None without a mainboard."""
+    path = mainboard(by_id)
+    if path is None:
+        return None
+    wanted = "[mcu]\nserial: " + path + "\nrestart_method: command\n"
+    target = os.path.join(printer_data, MCU_ID_CFG)
+    written = read_text(target) != wanted
+    if written:
+        _write(target, wanted)
+    config = os.path.dirname(target)
+    try:
+        names = os.listdir(config)
+    except OSError:
+        names = []
+    for name in names:
+        if name.startswith("printer-") and ".cfg" in name and os.path.isfile(os.path.join(config, name)):
+            _remove(os.path.join(config, name))
+    return written
 
 
 def board_work(printer_data):
@@ -362,7 +385,31 @@ def printer_busy(moonraker=MOONRAKER):
     return None
 
 
+class PrintRunning(Exception):
+    """A print is running or paused, or its state can't be read, so Klipper isn't restarted under it."""
+
+
+def ensure_no_print(moonraker=MOONRAKER):
+    """Raise PrintRunning unless no print can be running: Klipper isn't ready, or it reports none running, paused, or
+    starting. installer/runtime/printer_disruption.py checks the same before the installer ends a print's services."""
+    try:
+        if _get(moonraker + "/server/info").get("klippy_state") != "ready":
+            return
+        status = _get(moonraker + "/printer/objects/query?print_stats=state&virtual_sdcard=is_active"
+                      "&pause_resume=is_paused")["status"]
+    except (OSError, ValueError, KeyError, TypeError, urllib.error.URLError) as exc:
+        raise PrintRunning("the print state can't be read") from exc
+    state = status.get("print_stats", {}).get("state")
+    active = status.get("virtual_sdcard", {}).get("is_active")
+    if not isinstance(state, str) or not isinstance(active, bool):
+        raise PrintRunning("the print state can't be read")
+    if active or state in ("printing", "paused", "extracting") or status.get("pause_resume", {}).get("is_paused") is True:
+        raise PrintRunning("a print is running or paused")
+
+
 def restart_klipper(moonraker=MOONRAKER):
+    """Restart Klipper so it loads box.cfg, once no print is running: one may have started since the check in run."""
+    ensure_no_print(moonraker)
     request = urllib.request.Request(moonraker + "/machine/services/restart?service=klipper", data=b"", method="POST")
     with urllib.request.urlopen(request, timeout=30):
         pass
@@ -384,13 +431,13 @@ def settle(boxes_now, *, clock, sleep):
     return boxes
 
 
-def run(printer_data=PRINTER_DATA, *, boxes_now=connected, patched=app_patched, busy=printer_busy,
-        restart=restart_klipper, clock=time.monotonic, sleep=time.sleep, uptime=None, say=log):
+def run(printer_data=PRINTER_DATA, *, boxes_now=connected, busy=printer_busy, restart=restart_klipper,
+        clock=time.monotonic, sleep=time.sleep, uptime=None, say=log, by_id=SERIAL_BY_ID):
     """Bring box.cfg to the Boxes connected; return what was done."""
-    if not patched():
-        return "the touchscreen app manages box.cfg"
     if uptime is not None:
         sleep(max(0.0, BOOT_SECONDS - uptime()))
+    if keep_mcu_id(printer_data, by_id):
+        say("MCU_ID.cfg now names the mainboard connected.")
     waiting = None
     while True:
         work = board_work(printer_data)
@@ -426,7 +473,14 @@ def run(printer_data=PRINTER_DATA, *, boxes_now=connected, patched=app_patched, 
             continue
         write_config(printer_data, boxes)
         _remove(os.path.join(printer_data, STATE))
-        restart()
+        while True:
+            try:
+                restart()
+                break
+            except PrintRunning as exc:
+                # box.cfg is written; Klipper loads it once restarted after the print.
+                say("Klipper's restart for the Box change waits: %s." % exc)
+                sleep(WAIT_SECONDS)
         return "box.cfg now lists %d Box%s; Klipper restarted" % (len(boxes), "" if len(boxes) == 1 else "es")
 
 

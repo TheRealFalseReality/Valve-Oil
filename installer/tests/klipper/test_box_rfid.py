@@ -79,9 +79,9 @@ BAMBU_BLOCKS = {
 
 
 class Tag:
-    def __init__(self, kind, memory=b"", key=b"\xff" * 6, block4=bytes(16), blocks=None, bambu=False):
+    def __init__(self, kind, memory=b"", key=b"\xff" * 6, block4=bytes(16), blocks=None, bambu=False, uid=None):
         self.kind, self.key = kind, key
-        self.uid = bytes.fromhex("04a1b2c3d4e5f6") if kind == "ntag" else bytes.fromhex("c0ffee42")
+        self.uid = uid or (bytes.fromhex("04a1b2c3d4e5f6") if kind == "ntag" else bytes.fromhex("c0ffee42"))
         self.memory = bytearray(memory.ljust(180, b"\0"))
         self.blocks = {4: bytearray(block4), **(blocks or {})}
         self.sector_keys = box_rfid.bambu_keys(self.uid) if bambu else [key] * 16
@@ -176,11 +176,32 @@ class Spi:
 
 
 class BoxRfid:
-    """QIDI's box_rfid as the module sees it."""
+    """QIDI's box_rfid as the module sees it, with its slot read (box_rfid.so, harness 2026-12-03): start_rfid_read
+    saves the slot's box_stepper and the start time and polls through _schedule_rfid_read, looked up on the instance,
+    every 0.3 s for up to 30 s. Two identical blocks in a row set had_get_value, save the slot's filament through
+    box_extras.save_variable, and clear read_rfid_timer; running out clears it with had_get_value still False."""
 
     def __init__(self, mcu):
         self.oid, self.mcu, self.spi, self.read_rfid_timer = 21, mcu, Spi(), None
         self.fm17550_read_card = Query(lambda args: {"status": 1, "data": b"stale QIDI buffer"})
+        self.had_get_value, self.saved = False, []
+
+    def start_rfid_read(self, stepper):
+        self.stepper, self.temp_message_1, self.had_get_value = stepper, None, False
+        self.rfid_read_start_time = stepper.reactor.monotonic()
+        self.read_rfid_timer = stepper.reactor.register_timer(self._schedule_rfid_read, stepper.reactor.now)
+
+    def _schedule_rfid_read(self, eventtime):
+        message = self.fm17550_read_card.send([self.oid])
+        if message["status"] == 1 and message["data"].strip(b"\0") and message == self.temp_message_1:
+            self.had_get_value, self.read_rfid_timer = True, None
+            self.saved.append((self.stepper.stepper_name, message["data"]))
+            return Reactor.NEVER
+        self.temp_message_1 = message
+        if eventtime - self.rfid_read_start_time >= 30:
+            self.read_rfid_timer = None
+            return Reactor.NEVER
+        return eventtime + 0.3
 
 
 class Reactor:
@@ -191,6 +212,7 @@ class Reactor:
 
     def register_timer(self, callback, waketime):
         self.timers.append([callback, waketime])
+        return self.timers[-1]
 
     def advance(self, seconds):
         """Run due timers, as Klipper's reactor does, up to `seconds` from now."""
@@ -259,8 +281,9 @@ class Printer:
         # Slot 7's spool sits on the rollers with no filament fed, unless a test feeds it.
         self.save_variables = types.SimpleNamespace(allVariables={"slot7": 0, "filament_slot7": "QFA90",
                                                                   "color_slot7": ["228332"]})
-        self.slot7 = types.SimpleNamespace(r_endstop_state=1)
+        self.slot7 = types.SimpleNamespace(r_endstop_state=1, stepper_name="slot7", reactor=self.reactor)
         self.jog = Jog(self)
+        self.events = []
 
     def is_shutdown(self):
         return self.shutdown
@@ -276,6 +299,9 @@ class Printer:
 
     def register_event_handler(self, event, handler):
         self.handlers[event] = handler
+
+    def send_event(self, event, *params):
+        self.events.append((event, *params))
 
     def lookup_object(self, name, default=None):
         return {"gcode": self, "multi_color_controller": self.controller, "save_variables": self.save_variables,
@@ -360,6 +386,11 @@ class BoxRfidTests(unittest.TestCase):
 
     def qidi_read(self):
         return self.rfid.fm17550_read_card.send([self.rfid.oid])
+
+    def read_slot(self):
+        """QIDI's read of slot 7, as when a spool is inserted, to its end."""
+        self.rfid.start_rfid_read(self.printer.slot7)
+        self.printer.reactor.advance(31)
 
     def reports(self):
         return sorted(self.root.glob("vo_rfid_*.json"))
@@ -485,8 +516,47 @@ class BoxRfidTests(unittest.TestCase):
     def test_stock_box_firmware_keeps_qidis_read(self):
         self.module(Tag("ntag", ANYCUBIC), firmware="02.03.01.21-tltg-shutdownfix1")
         self.assertEqual(self.qidi_read()["data"], b"stale QIDI buffer")
+        self.read_slot()
+        self.assertEqual(self.printer.events, [])
         with self.assertRaises(CommandError):
             self.printer.commands["VO_BOX_RFID_REPORT"](Gcmd(SLOT=7))
+
+    def test_each_slot_read_names_the_tag_qidi_accepted_for_the_slot(self):
+        """Spoolman spools follow spool tags (issue 480): a new spool in a slot kept the slot's old spool, which was
+        charged for it. The tag of each slot read is named by a hash, never its UID, and only when both of QIDI's
+        confirming reads came from it; a read with no tag, or confirmed by two tags holding the same data, names none.
+        QIDI's own read and what it saves are unchanged."""
+        first = Tag("classic", **QIDI_SPOOL)
+        module = self.module(first)
+        self.read_slot()
+        self.assertEqual(self.rfid.saved, [("slot7", QIDI_SPOOL["block4"])])
+        ((event, slot, tag),) = self.printer.events
+        self.assertEqual((event, slot), (box_rfid.SLOT_READ_EVENT, 7))
+        self.assertTrue(tag)
+        self.assertNotIn(first.uid.hex(), tag)
+        self.read_slot()
+        self.assertEqual(self.printer.events[-1], (box_rfid.SLOT_READ_EVENT, 7, tag))
+
+        second = Tag("classic", uid=bytes.fromhex("0badcafe"), **QIDI_SPOOL)
+        self.reader.tag = second
+        self.read_slot()
+        other = self.printer.events[-1][2]
+        self.assertTrue(other)
+        self.assertNotEqual(other, tag)
+
+        self.reader.tag = None
+        self.read_slot()
+        self.assertEqual(self.printer.events[-1], (box_rfid.SLOT_READ_EVENT, 7, None))
+
+        reader, send, tags = module.readers["card_reader_4"], module.readers["card_reader_4"].send, [first, second]
+
+        def alternate(data):
+            self.reader.tag = tags[reader.polls % 2]
+            return send(data)
+        reader.send = alternate
+        self.read_slot()
+        self.assertEqual(self.rfid.saved[-1], ("slot7", QIDI_SPOOL["block4"]))
+        self.assertEqual(self.printer.events[-1], (box_rfid.SLOT_READ_EVENT, 7, None))
 
     def test_startup_tag_read_is_left_out_when_qidis_controller_never_becomes_ready(self):
         """Valve Oil holds INIT_RFID_READ until QIDI's Box controller is ready (issue 265; the wait itself is

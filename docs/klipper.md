@@ -8,8 +8,9 @@ An install or update chooses Valve Oil's Klipper when it installs it and no Klip
 
 ## What changes
 
-- Klipper's main loop does about half the work while printing, because v0.14 generates motor steps on separate threads. Klipper as a whole uses more processor time than before, spread over more cores.
+- Klipper's main loop does about half the work while printing, because v0.14 generates motor steps on separate threads.
 - Motion is the same as with QIDI's Klipper to within a few microsteps, Z moves are identical, and the QIDI Box, load cell, closed-loop motors, lights and 3MF printing work as they do with QIDI's Klipper.
+- Klipper sends the boards motor steps about 2 seconds ahead, as QIDI's Klipper does, instead of upstream's half second, which let the Max 4's X and Y motors slip when Klipper was briefly busy. A pause, a cancel, or a speed or flow change takes effect after up to 2.5 seconds of moves already planned, as with QIDI's Klipper.
 - Upstream fixes and features since QIDI's August 2024 Klipper come with it, among them input shaper calibration that sweeps as it shakes.
 - `PROBE` reports `Result: at X,Y estimate contact at z=…` instead of `Result is z=…`, and `PROBE` and `PROBE_ACCURACY` give the height where the nozzle touches the bed, so their values read higher by the probe's `z_offset` (0.05 mm on the Max 4, 0.075 mm on the Plus 5, 0.11 mm on the Smart 5). Range and standard deviation are the same. Bed meshes, Z offsets and homing don't change.
 - `BED_MESH_CALIBRATE` writes its table of probe points to `klippy.log` instead of the console.
@@ -26,9 +27,7 @@ It runs on the firmware whose QIDI modules were checked against it:
 
 On other firmware it isn't installed, and QIDI's Klipper runs.
 
-Some printers carry compiled modules an earlier QIDI image left in `~/klipper/klippy`, such as `heater_feng.cpython-39-aarch64-linux-gnu.so` found on a Max 4 with `01.01.07.01`. Where Valve Oil's Klipper has its own module of the same name, as it has `heater_feng`, the compiled one doesn't stop it from installing or starting, and it never uses it. Those files are left where they are.
-
-If your firmware is in the table but QIDI's modules in `~/klipper/klippy` aren't the ones Valve Oil's Klipper was checked with, as with another module an older firmware left behind, the installer says `QIDI's Klipper modules on this printer aren't the ones Valve Oil's Klipper was checked with; Klipper stays QIDI's.`, and the rest of the install carries on. It writes what differs to `vo_klipper_modules.json` in Fluidd's **Logs** and prints a link to a prefilled [support issue](https://github.com/thelegendtubaguy/valve-oil/issues/new?template=printer-support.yml). Open it and attach that file so a release can support your printer. The file goes away once an install finds modules it was checked with.
+If your firmware is in the table but QIDI's modules in `~/klipper/klippy` aren't the ones Valve Oil's Klipper was checked with, for example because an older firmware left one behind, the installer says `QIDI's Klipper modules on this printer aren't the ones Valve Oil's Klipper was checked with; Klipper stays QIDI's.`, and the rest of the install carries on. It writes what differs to `vo_klipper_modules.json` in Fluidd's **Logs** and prints a link to a prefilled [support issue](https://github.com/thelegendtubaguy/valve-oil/issues/new?template=printer-support.yml). Open it and attach that file so a release can support your printer. The file goes away once an install finds modules it was checked with.
 
 ## Turning it on and off
 

@@ -73,8 +73,12 @@
 .zrock .cap, .steprock .cap { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-3); text-align: center; padding: 2px 0; }
 .steprock .cap .unit { text-transform: none; letter-spacing: 0; font-weight: 600; }
 .zrock button { display: flex; align-items: center; justify-content: center; gap: 3px; height: 34px; border: 0; background: var(--inset); color: var(--ink-2); font-size: 12px; font-weight: 700; }
-.zrock button:nth-of-type(1) { border-radius: 10px 10px 3px 3px; }
-.zrock button:nth-of-type(5) { border-radius: 3px 3px 10px 10px; }
+.zrock button:first-of-type { border-radius: 10px 10px 3px 3px; }
+.zrock button:last-of-type { border-radius: 3px 3px 10px 10px; }
+/* The ends of the strip, "Z all the way up" and "down", set a little apart from the jogs. */
+.zrock button.end { font-size: 11px; white-space: nowrap; }
+.zrock button.end:first-of-type { margin-bottom: 4px; }
+.zrock button.end:last-of-type { margin-top: 4px; }
 .zrock button:hover:not(:disabled) { background: var(--hover-2); color: var(--ink); }
 .zrock button:active:not(:disabled) { background: var(--accent-tint); }
 .zrock button:disabled { opacity: 0.45; }
@@ -273,6 +277,7 @@
 
 /* A card title that folds the card. */
 .card-fold { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; padding: 0; margin: 0; font: inherit; color: inherit; cursor: pointer; }
+.card-fold > svg:not(.chev) { color: var(--accent-ink); }
 .card-fold .chev { color: var(--ink-3); transition: transform .15s; }
 .card-fold .chev.open { transform: rotate(90deg); }
 .card-fold:hover .chev { color: var(--ink); }
@@ -280,6 +285,7 @@
 
 /* ---- Fans and lights ---- */
 .oc-card { container-type: inline-size; }
+.oc-tabs .seg > button { height: auto; min-height: 30px; white-space: normal; }
 .oc-quick { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .oc-quick .choice { min-height: 30px; padding: 0 12px 0 10px; font-size: 12.5px; }
 /* Both tabs in one cell: the card keeps the taller one's height, so switching tabs never moves the page. */

@@ -2,7 +2,7 @@
 
 `max4-thr-valve-oil-v1` patches the LIS2DW FIFO-empty decision in the Max 4 THR `02.02.01.08` image shipped with QIDI firmware `01.01.07.01`. It applies the behavior of [upstream Klipper fix `6269dda56b`](https://github.com/Klipper3d/klipper/commit/6269dda56bb7c08263153b18715d08e2d964bcab), without the separate FIFO batching change.
 
-To undo the fix on a printer, see [Restore the stock THR firmware from backup](#restore-the-stock-thr-firmware-from-backup).
+To undo the fix on a printer, see [Restore the stock THR firmware](#restore-the-stock-thr-firmware).
 
 The generator changes five THR image bytes at two instruction sites and the THR's version, which becomes `02.02.01.08-valve-oil.1`. That is QIDI's version, the project name, and a revision that goes up with each new THR firmware, as for the Box and mainboard firmware. The version change recompresses the THR's data dictionary into its own space and updates the three `identify` length constants. Every other component payload, the firmware manifest, and internal filenames stay unchanged. The ZIP container is repacked. Supported input and output image hashes are recorded in [`max4-thr-valve-oil-v1.json`](max4-thr-valve-oil-v1.json).
 
@@ -60,86 +60,34 @@ python3 scripts/build_thr_firmware.py \
   --patched-dir dist/smart5-thr-valve-oil-v1 --manifest smart5-thr-valve-oil-v1.json
 ```
 
-The installer flashes it on the Smart 5 as it flashes the Max 4 build on the Max 4 and Plus 5. To restore the Smart 5's stock THR firmware, follow the procedure below with `S5_01.01.02.01_20261016_Release.zip`, `S5_THR_02.02.01.09_20260520.bin`, the stock hash `4bcc5dea3fec9d114dc444c0b9b24933eca901adf0051932a9c5b6afca144b54`, and `--manifest smart5-thr-valve-oil-v1.json` on every `flash_thr_firmware.py` command.
+The installer flashes it on the Smart 5 as it flashes the Max 4 build on the Max 4 and Plus 5. `./thr-firmware.sh restore` restores the Smart 5's stock THR firmware as it does the Max 4's; for a THR with no backup, use `S5_01.01.02.01_20261016_Release.zip` and `S5_THR_02.02.01.09_20260520.bin` in the steps below.
 
-## Restore the stock THR firmware from backup
+## Restore the stock THR firmware
 
-Use this procedure to remove the FIFO fix and put QIDI's stock THR application back. Configuration restore (`restore.sh`), uninstall, and Valve Oil's QIDI firmware update do not restore THR firmware. While Valve Oil is installed, the next install, or the next update check with automatic updates on, flashes the fix again. Run every command on the printer over SSH as `qidi`.
-
-Restoring erases and reprograms the THR application, the same operation as flashing the fix. Keep printer power on until verification completes. If `~/printer_data/.vo_thr_firmware_pending.json` exists, an installer flash didn't finish: turn the printer off and on, or run `./install.sh`, and Valve Oil finishes it first (see [Interrupted transfers](FLASHING.md#interrupted-transfers)).
-
-### 1. Find the stock backup
-
-When the installer flashes a stock board, it first saves the stock application and bootloader in a `before/` folder under `~/printer_data/.vo_thr_firmware_backups/`. List the backups that contain the stock application:
+`./thr-firmware.sh restore` removes the FIFO fix and puts QIDI's stock THR application back. Run it on the printer over SSH as `qidi`:
 
 ```bash
-grep -l 1d34b4b0142f2a2047f08c2fae59d827bcee0adbd1563b4bd1de311dff8b2d62 \
-  ~/printer_data/.vo_thr_firmware_backups/thr-*/before/snapshot.json
+cd ~/valve-oil
+./thr-firmware.sh restore
 ```
 
-Set `RECOVERY` to the `thr-…` folder of a listed file, for example:
+It asks you to type `FLASH` and needs an idle printer with every heater target at zero. It reads the THR, writes QIDI's application through the same recovery-mode transfer an install uses, and reads the board back, and it has finished when it says `THR firmware verified`. Klipper and the touchscreen stop while it runs and start again afterwards. It works the same on a printer Valve Oil was uninstalled from, for an uninstall that couldn't put QIDI's firmware back, and there it also removes the startup rescue files the write needed once the THR is verified.
+
+[Uninstall](../docs/install.md#uninstall) runs the same restore first. Configuration restore (`restore.sh`) and Valve Oil's QIDI firmware update don't restore THR firmware. While Valve Oil is installed, the next install, or the next update check with automatic updates on, flashes the fix again.
+
+Keep printer power on until it finishes. If the write is interrupted, turn the printer off and on, or run `./thr-firmware.sh restore` again, and the restore is finished first (see [Interrupted transfers](FLASHING.md#interrupted-transfers)).
+
+### A THR with no backup of QIDI's firmware
+
+`restore` takes QIDI's application from the `before/` folder the installer saved under `~/printer_data/.vo_thr_firmware_backups/` when it first flashed a stock board, or from `~/update`. A board the installer only ever updated from an earlier build of the fix has no stock application in its backups, and `restore` then stops before changing anything. Copy QIDI's THR image from the [`QD_MAX4_01.01.07.01_20261016_Release.zip`](https://github.com/thelegendtubaguy/Qidi-Max4-Defaults/releases/download/qidi-max4-firmware-01.01.07.01-0cc97445e77295116adaa665ff463e77608d4929520bd7cd46e732fbb0a6ecf2/QD_MAX4_01.01.07.01_20261016_Release.zip) release archive into `~/update`, then run `restore` again:
 
 ```bash
-RECOVERY=~/printer_data/.vo_thr_firmware_backups/thr-abcd1234
+mkdir -p ~/update
+unzip -o QD_MAX4_01.01.07.01_20261016_Release.zip QD_MAX4_THR_02.02.01.08_20260303.bin -d ~/update
 ```
 
-An installer run that found the fix already installed, or that updated the earlier build of the fix, has no stock application in `before/`, so it is not listed. If nothing is listed, build the stock backup from QIDI's [`QD_MAX4_01.01.07.01_20261016_Release.zip`](https://github.com/thelegendtubaguy/Qidi-Max4-Defaults/releases/download/qidi-max4-firmware-01.01.07.01-0cc97445e77295116adaa665ff463e77608d4929520bd7cd46e732fbb0a6ecf2/QD_MAX4_01.01.07.01_20261016_Release.zip). Copy the archive to the printer, then take the bootloader from any `thr-…` backup folder:
+`restore` checks the image's SHA-256 against the THR manifest, so a wrong or damaged file is never written.
 
-```bash
-RECOVERY=~/thr-stock-recovery
-mkdir -p "$RECOVERY/before"
-unzip -p QD_MAX4_01.01.07.01_20261016_Release.zip QD_MAX4_THR_02.02.01.08_20260303.bin \
-  > "$RECOVERY/before/application.bin"
-cp ~/printer_data/.vo_thr_firmware_backups/thr-abcd1234/before/bootloader.bin "$RECOVERY/before/"
-```
+### After the restore
 
-The tool refuses an application or bootloader whose SHA-256 is not pinned, so a wrong or damaged file fails before anything is erased.
-
-### 2. Stop the printer services
-
-Confirm no print is running or paused and every heater target, including the chamber, is zero. Note which services are active, then stop them:
-
-```bash
-systemctl is-active klipper.service qidi-client.service vo-auto-update.timer
-sudo systemctl stop vo-auto-update.timer  # tltg-optimized-auto-update.timer before 26.11.22.3
-sudo systemctl stop qidi-client.service
-sudo systemctl stop klipper.service
-```
-
-### 3. Flash the stock application
-
-```bash
-/home/qidi/klippy-env/bin/python ~/valve-oil/scripts/flash_thr_firmware.py transfer \
-  --image "$RECOVERY/before/application.bin" \
-  --backup-dir "$RECOVERY/before" --reset \
-  --printer-idle-confirmed --confirm-write
-```
-
-A successful transfer prints `"transfer_acknowledged": true` and `"verified": false`. The restore is not complete until step 4 passes.
-
-### 4. Verify the restored firmware
-
-Wait at least twelve seconds for the THR application to return, then read it back and compare it with the stock image:
-
-```bash
-sleep 12
-/home/qidi/klippy-env/bin/python ~/valve-oil/scripts/flash_thr_firmware.py snapshot \
-  --output-dir "$RECOVERY/restored" --printer-idle-confirmed
-/home/qidi/klippy-env/bin/python ~/valve-oil/scripts/flash_thr_firmware.py verify \
-  --image "$RECOVERY/before/application.bin" --backup-dir "$RECOVERY/restored" \
-  --original-backup-dir "$RECOVERY/before"
-```
-
-`--output-dir` must not already exist; use a new name when repeating this step. The restore succeeded only when verify prints `"verified": true` and `"application_sha256": "1d34b4b0142f2a2047f08c2fae59d827bcee0adbd1563b4bd1de311dff8b2d62"`. If any step fails or the application does not return, keep the services stopped and follow [THR-only operations](FLASHING.md).
-
-### 5. Restart the printer services
-
-Start only the services that were active in step 2:
-
-```bash
-sudo systemctl start klipper.service
-sudo systemctl start qidi-client.service
-sudo systemctl start vo-auto-update.timer
-```
-
-Confirm Klipper is ready before printing. The restore does not change `printer.cfg`. Installer versions before 26.11.03.1 saved a `printer.cfg` in the `thr-…` folder, the copy from before they cleared input shaper calibration; do not copy it over the current file, because that discards every configuration change made since. Rerun `M901` if you want input shaper calibration measured with the stock firmware.
+Confirm Klipper is ready before printing. The restore does not change `printer.cfg`. Installer versions before 26.11.03.1 saved a `printer.cfg` in the `thr-…` folder, the copy from before they cleared input shaper calibration; do not copy it over the current file, because that discards every configuration change made since. Rerun `M901` if you want input shaper calibration measured with the stock firmware. If `restore` fails, or the THR doesn't come back, keep the printer powered on and follow [THR-only operations](FLASHING.md).

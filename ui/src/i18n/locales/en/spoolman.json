@@ -1,5 +1,17 @@
 {
   "change_spool": "Change spool",
+  "setup": {
+    "address": "Spoolman server address",
+    "save": "Save and connect",
+    "not_configured": "Not configured",
+    "connecting": "Saving and reconnecting…",
+    "connected": "Connected",
+    "disconnected": "Address saved, but Moonraker isn't connected to Spoolman.",
+    "unavailable": "Couldn't read Spoolman settings.",
+    "busy": "Wait until the printer and its add-ons are idle to save.",
+    "stale": "The saved address changed. Reload this page before trying again.",
+    "inventory": "If this is a different inventory, check the slot assignments on Home before printing. Spool IDs are kept."
+  },
   "active_spool": "Active spool",
   "open_in_spoolman": "Open in Spoolman",
   "inactive": "Filament tracking is inactive. To get started, please select a spool.",
@@ -7,6 +19,9 @@
   "box_slots": "Box slots",
   "no_spool": "No spool",
   "spool_n": "Spool {{id}}",
+  "new_spool": "New spool",
+  "new_spool_hint": "Its tag has no spool yet. Choose one.",
+  "choose_for": "Choose {{slot}}'s spool",
   "loaded": "loaded",
   "target_external": "The spool you select becomes the external spool's spool.",
   "target_slot": "The spool you select becomes {{slot}}'s spool.",

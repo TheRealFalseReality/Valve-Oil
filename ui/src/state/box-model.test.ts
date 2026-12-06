@@ -48,7 +48,7 @@ function box({
     settings: {},
     server: null,
     host: null,
-    filesRev: 0,
+    fileRevs: {},
     historyRev: 0,
   }
   return deriveBox(printer, lists)
@@ -299,9 +299,40 @@ describe('the external spool with no Box', () => {
     expect(slotActions(b, slotByIndex(b, QIDI_BOX_EXTERNAL_SLOT)!).hint).toBeNull()
   })
 
-  it('leaves the external spool to the Box’s flows when a Box is connected', () => {
+  it('leaves loading the external spool to the Box’s flows when a Box is connected', () => {
     const b = box({ commands: VALVE_OIL_COMMANDS, lists: DATABASE, status: toolhead(false) })
     expect(offered(b, QIDI_BOX_EXTERNAL_SLOT)).toEqual(['cut', 'edit'])
+  })
+
+  describe('with a Box connected', () => {
+    const withBox = (detected: boolean, hub: number | null, options: Parameters<typeof box>[0] = {}) =>
+      box({
+        commands: VALVE_OIL_COMMANDS,
+        lists: DATABASE,
+        ...options,
+        variables: { last_load_slot: 'slot0', ...options.variables },
+        status: { ...toolhead(detected), ...(hub == null ? {} : { box_extras: { b_endstop_state: hub } }), ...options.status },
+      })
+
+    it('unloads filament at the toolhead while the Box hub is clear, whatever QIDI last loaded', () => {
+      expect(offered(withBox(true, 1), QIDI_BOX_EXTERNAL_SLOT)).toContain('unload')
+      expect(boxCommands.unload(withBox(true, 1), QIDI_BOX_EXTERNAL_SLOT)).toBe('UNLOAD_FILAMENT_CONTROL SLOT=16')
+    })
+
+    it('leaves filament through the Box hub, an unknown hub, or an empty toolhead to the Box’s slots', () => {
+      expect(offered(withBox(true, 0), QIDI_BOX_EXTERNAL_SLOT)).not.toContain('unload')
+      expect(offered(withBox(true, null), QIDI_BOX_EXTERNAL_SLOT)).not.toContain('unload')
+      expect(offered(withBox(false, 1), QIDI_BOX_EXTERNAL_SLOT)).not.toContain('unload')
+      expect(offered(withBox(false, 1), QIDI_BOX_EXTERNAL_SLOT)).not.toContain('load')
+    })
+
+    it.each<[string, Parameters<typeof box>[0]]>([
+      ['a print is running', { status: { print_stats: { state: 'printing' } } }],
+      ['a print is paused', { status: { print_stats: { state: 'paused' } } }],
+      ['a flow is running', { status: { multi_color_controller: { task: { current_queue: ['BOX_LOAD'], current_step: 'BOX_LOAD', is_paused: false } } } }],
+    ])('doesn’t unload it while %s', (_, options) => {
+      expect(offered(withBox(true, 1, options), QIDI_BOX_EXTERNAL_SLOT)).not.toContain('unload')
+    })
   })
 
   it('sends QIDI’s controller commands for slot 16, and never unloads it cold', () => {

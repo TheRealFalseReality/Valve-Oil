@@ -1,0 +1,155 @@
+name: check-changed
+
+# Runs the checks for what a pull request or push changed (scripts/check_changed.py maps paths to checks).
+
+on:
+  pull_request:
+  push:
+    branches:
+      - dev
+      - main
+  workflow_dispatch:
+    inputs:
+      all:
+        description: Run every check
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its older run, since each run checks the whole pull request. Each push to dev
+# or main runs to the end, since it checks only what that push changed.
+concurrency:
+  group: check-changed-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  # Every chosen check but the core tests, which run alongside on a runner of their own.
+  check-changed:
+    runs-on: ubuntu-latest
+    steps:
+      - &checkout
+        uses: actions/checkout@v6
+        with:
+          # The base commit for the diff, and the release tags the version and changelog checks compare with.
+          fetch-depth: 0
+      - &setup-python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - &base
+        name: Choose what to compare with
+        id: base
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
+          ALL: ${{ inputs.all }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            echo "args=--base $PR_BASE" >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT" = push ] && [ -n "$BEFORE" ] && ! printf '%s' "$BEFORE" | grep -qE '^0+$' \
+               && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            echo "args=--base $BEFORE" >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT" = workflow_dispatch ] && [ "$ALL" != true ]; then
+            echo "args=--base origin/dev" >> "$GITHUB_OUTPUT"
+          else
+            echo "args=--all" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Plan
+        id: plan
+        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --skip core-tests --plan --github-output "$GITHUB_OUTPUT"
+      - if: steps.plan.outputs.node == 'true' || steps.plan.outputs.openspec == 'true'
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: ui/.nvmrc
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - if: steps.plan.outputs.openspec == 'true'
+        name: Install OpenSpec
+        run: npm install --global @fission-ai/openspec@2.3.0
+      - if: steps.plan.outputs.firmware == 'true'
+        name: Install firmware checking dependencies
+        run: python3 -m pip install -r firmware/check-requirements.txt
+      - if: steps.plan.outputs.firmware == 'true'
+        name: Restore QIDI's pinned release
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/valve-oil/qidi
+          key: stock-max4-${{ hashFiles('firmware/max4-thr-valve-oil-v1.json') }}
+      - if: steps.plan.outputs.bundle == 'true'
+        name: Restore download cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/valve-oil/downloads
+          key: installer-downloads-${{ hashFiles('installer/package.yaml') }}
+          restore-keys: installer-downloads-
+      - name: Install test requirements
+        run: python3 -m pip install -r installer/tests/requirements.txt
+      - name: Run checks
+        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --skip core-tests
+
+  core-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout
+      - *setup-python
+      - *base
+      - name: Plan
+        id: plan
+        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --only core-tests --plan --github-output "$GITHUB_OUTPUT"
+      - if: steps.plan.outputs.run == 'true'
+        name: Install test requirements
+        run: python3 -m pip install -r installer/tests/requirements.txt
+      - if: steps.plan.outputs.run == 'true'
+        name: Run core tests
+        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --only core-tests
+
+  # The dev prerelease, built once the checks for the push pass.
+  publish-dev-installer:
+    needs: [check-changed, core-tests]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Capture short sha
+        id: sha
+        run: echo "short_sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: ui/.nvmrc
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Restore download cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/valve-oil/downloads
+          key: installer-downloads-${{ hashFiles('installer/package.yaml') }}
+          restore-keys: installer-downloads-
+      - name: Install test requirements
+        run: python3 -m pip install -r installer/tests/requirements.txt
+      - name: Build dev installer bundle and USB drive image
+        run: python3 scripts/build_installer_bundle.py --output-dir dist --channel dev --build-id '${{ steps.sha.outputs.short_sha }}' --usb-image
+      - name: Update prerelease tag
+        run: |
+          git tag --force prerelease "${GITHUB_SHA}"
+          git push --force origin refs/tags/prerelease
+      - name: Publish prerelease
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: prerelease
+          name: prerelease
+          prerelease: true
+          make_latest: false
+          overwrite_files: true
+          files: |
+            dist/valve-oil-dev.tar.gz
+            dist/valve-oil-dev.tar.gz.sha256
+            dist/valve-oil-usb-dev.zip
+            dist/valve-oil-usb-dev.zip.sha256
