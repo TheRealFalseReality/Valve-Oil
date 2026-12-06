@@ -26,6 +26,10 @@ API, under nginx's /vo-status/ prefix (schema 1; see STATUS_SCHEMA):
   POST api/klipper      {"use": "valve_oil"|"qidi", "source": "ui"|"console" (optional, "ui")}; records which Klipper
                         the launcher starts and restarts Klipper through Moonraker a moment after answering 202 with
                         {"klipper": ...}, or answers 409 with {"error", "blocked_by"} when it can't switch now
+  POST api/screen       {"use": "valve_oil"|"qidi", "source": "ui"|"screen" (optional, "ui")}; starts the installer's
+                        touchscreen switch (installer/runtime/screen_switch.py), which stops the touchscreen app that
+                        runs, records the choice, and starts the chosen app, and answers 202 with {"job": ...}, or 409
+                        with {"error", "blocked_by"} when it can't switch to that app now (screen.switch's reasons)
   POST api/check-now    {}; starts the installed bundle's update check, which only checks and publishes whether or not
                         automatic updates are on, and answers 202 with {"check_now": ...}, or 409 with {"error",
                         "blocked_by"} when check_now.allowed is false
@@ -43,7 +47,8 @@ finished_at, message, resumed, firmware_update, can_continue} | null, job: {id, 
 log, message, run_id} | null, busy, printer_busy, update_now: {allowed, blocked_by: [{code, message}]},
 uninstall: {allowed, blocked_by: [{code, message}]},
 support: {issue_url}, klipper: {available, unavailable_reason, selected, running, fallback_reason, version, restart_error,
-switch: {to, allowed, blocked_by: [{code, message}]}}}.
+switch: {to, allowed, blocked_by: [{code, message}]}}, screen: {selected, installed, running, fallback: {reason, error,
+at} | null, switch: {to, allowed, blocked_by: [{code, message}]}}}.
 - release.channel and release.commit: "release" or "dev", and the commit, recorded after the installed release's
   successful install, or else from the bundle in ~/valve-oil when it is for the installed version; null when neither
   says.
@@ -99,6 +104,16 @@ switch: {to, allowed, blocked_by: [{code, message}]}}}.
   printer_state_unknown (Moonraker didn't answer), run_in_progress, installer_busy, and, only towards Valve Oil's,
   firmware_update_pending, recovery_required, and valve_oil_unavailable. Choosing QIDI's needs only no print and no
   installer run, so it works while Klipper isn't ready.
+- screen: which app owns the touchscreen, QIDI's or the VO screen, Valve Oil's own. selected is the operator's choice
+  ("valve_oil" without one); installed: the VO screen's unit and its copy are in place; running is the app running now,
+  or null. fallback, only while the VO screen is selected: it kept failing this boot, or can't draw on this panel
+  (reason "failed" or "unsupported_panel"), so QIDI's app has the screen until the next boot; error is the VO screen's
+  last line in its journal. switch: whether POST api/screen would switch to `to`, the app not on the screen (the VO
+  screen again while it has fallen back), and if not every reason: printing (running, paused, or starting),
+  printer_state_unknown, run_in_progress, installer_busy, check_running, firmware_update_pending, recovery_required,
+  installer_missing, and, towards the VO screen, vo_screen_unavailable. A heater that is on or a Klipper stopped on an
+  error doesn't stop it.
+- job.kind "screen": a touchscreen switch; its last line says which app the touchscreen shows, or why it didn't switch.
 
 The Wi-Fi body (GET api/wifi): {adapter, wifi: {present, up, address}, ethernet: {present, up, address}, scan: {state,
 started_at, finished_at, error, current: {ssid, frequency, signal, security} | null, networks: [{ssid, frequency,
@@ -168,7 +183,9 @@ UPDATE_NOW = (sys.executable or "/usr/bin/python3", "-I", "-S", str(BUNDLE / "in
 # undoing them needs it. KillMode=process keeps it running when it stops and removes this service.
 UNINSTALL = (sys.executable or "/usr/bin/python3", "-I", "-S", str(BUNDLE / "installer/runtime/bootstrap.py"), "uninstall", "--yes",
              "--plain")
-JOB_KINDS = ("update_now", "uninstall")
+# The touchscreen switch (installer/runtime/screen_switch.py), with --use and --source added.
+SCREEN = (sys.executable or "/usr/bin/python3", "-I", "-S", str(BUNDLE / "installer/runtime/bootstrap.py"), "screen", "--plain")
+JOB_KINDS = ("update_now", "uninstall", "screen")
 # installer/runtime/update_now.py: the run records this job id in the status file's run.
 JOB_ENV = "VO_STATUS_JOB"
 # installer/runtime/locking.py and safety.py: an installer run holds the lock; these records mean recovery comes first,
@@ -798,9 +815,10 @@ def _network(item: dict) -> dict | None:
     }
 
 
-JOB_NAMES = {"update_now": "Update now", "uninstall": "Uninstall"}
+JOB_NAMES = {"update_now": "Update now", "uninstall": "Uninstall", "screen": "Touchscreen switch"}
 JOB_STOPPED = {"update_now": "The update stopped before it finished.",
-               "uninstall": "The uninstall stopped before it finished."}
+               "uninstall": "The uninstall stopped before it finished.",
+               "screen": "The touchscreen switch stopped before it finished."}
 
 
 def start_job(output, job_id: str, command: tuple[str, ...]) -> subprocess.Popen:
@@ -984,6 +1002,7 @@ def status_body(jobs: Jobs, checks: CheckNow | None = None) -> dict:
         "update_now": _update_now(run_busy, live, checking),
         "uninstall": _uninstall(run_busy, live, checking),
         "klipper": klipper_body(live, run_busy),
+        "screen": screen_body(live, run_busy, checking),
     }
     body["support"] = {"issue_url": support_issue_url(body)}
     return body
@@ -1253,6 +1272,113 @@ def restart_klipper() -> None:
                                      method="POST", headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(request, timeout=30.0) as response:
         response.read()
+
+
+# ---- which touchscreen app runs ------------------------------------------------------------------------------------------
+
+# installer/runtime/touchscreen.py and vo_screen_service.py: the operator's choice, the VO screen's unit and the marker
+# of its checked copy, and the record its fallback unit writes when it keeps failing.
+SCREEN_CHOICE_FILE = PRINTER_DATA / ".vo_screen.json"
+SCREEN_CHOICES = ("valve_oil", "qidi")
+SCREEN_SOURCES = ("ui", "screen")
+SCREEN_FALLBACK_FILE = Path("/run/vo-screen-fallback.json")
+VO_SCREEN_UNIT_FILE = Path("/etc/systemd/system/vo-screen.service")
+VO_SCREEN_APP_MARKER = Path("/usr/local/lib/vo-screen/.vo-screen")
+SCREEN_UNITS = {"valve_oil": "/org/freedesktop/systemd1/unit/vo_2dscreen_2eservice",
+                "qidi": "/org/freedesktop/systemd1/unit/qidi_2dclient_2eservice"}
+SCREEN_FALLBACK_REASONS = ("failed", "unsupported_panel")
+SCREEN_SWITCH_BLOCKERS = {
+    "printing": "a print is running, paused, or starting",
+    "printer_state_unknown": "Klipper didn't report whether a print is running",
+    "run_in_progress": UPDATE_NOW_BLOCKERS["run_in_progress"],
+    "installer_busy": UPDATE_NOW_BLOCKERS["installer_busy"],
+    "check_running": CHECK_NOW_BLOCKERS["check_running"],
+    "firmware_update_pending": "a QIDI firmware update hasn't finished",
+    "vo_screen_unavailable": "the VO screen isn't installed; run the Valve Oil installer",
+    "installer_missing": UPDATE_NOW_BLOCKERS["installer_missing"],
+}
+_screen_running = {"until": 0.0, "value": None}
+
+
+def screen_choice() -> str:
+    """The touchscreen app chosen; the VO screen without a readable choice, as its start check reads it."""
+    data = _read_json(SCREEN_CHOICE_FILE, limit=MAX_BODY)
+    use = data.get("use") if isinstance(data, dict) else None
+    return use if use in SCREEN_CHOICES else "valve_oil"
+
+
+def vo_screen_installed() -> bool:
+    return VO_SCREEN_UNIT_FILE.is_file() and VO_SCREEN_APP_MARKER.is_file()
+
+
+def screen_fallback() -> dict | None:
+    """The VO screen's fallback this boot, with the reason and the VO screen's last line in its journal."""
+    if not SCREEN_FALLBACK_FILE.exists():
+        return None
+    data = _record(_read_json(SCREEN_FALLBACK_FILE, limit=MAX_BODY * 4))
+    return {"reason": data.get("reason") if data.get("reason") in SCREEN_FALLBACK_REASONS else "failed",
+            "error": _text(data.get("error")), "at": _text(data.get("at"))}
+
+
+def screen_running() -> str | None:
+    """The touchscreen app running, "valve_oil" or "qidi", from systemd's unit properties; None when neither runs."""
+    now = time.monotonic()
+    if now < _screen_running["until"]:
+        return _screen_running["value"]
+    value = None
+    for use, unit in SCREEN_UNITS.items():
+        try:
+            result = subprocess.run(["busctl", "get-property", "org.freedesktop.systemd1", unit,
+                                     "org.freedesktop.systemd1.Unit", "ActiveState"], capture_output=True, text=True,
+                                    timeout=2.0)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if result.returncode == 0 and result.stdout.split() in (["s", '"active"'], ["s", '"activating"']):
+            value = use
+            break
+    _screen_running.update(until=now + CHECK_STATE_CACHE_SECONDS, value=value)
+    return value
+
+
+def screen_blockers(use: str, live: tuple[str, ...] | None, busy: bool, checking: bool) -> list[dict]:
+    """Every reason POST api/screen wouldn't switch to `use` now. A heater that is on, or a Klipper stopped on an
+    error, doesn't stop it: the switch only changes which app draws the screen."""
+    codes = ["printer_state_unknown"] if live is None else ["printing"] if "printing" in live else []
+    if busy:
+        codes.append("run_in_progress")
+    elif installer_lock_held():
+        codes.append("installer_busy")
+    elif checking:
+        codes.append("check_running")
+    if FIRMWARE_UPDATE_RECORD.exists():
+        codes.append("firmware_update_pending")
+    if use == "valve_oil" and not vo_screen_installed():
+        codes.append("vo_screen_unavailable")
+    if not (BUNDLE / "installer/runtime/bootstrap.py").is_file():
+        codes.append("installer_missing")
+    blocked = [{"code": code, "message": SCREEN_SWITCH_BLOCKERS[code]} for code in codes]
+    recovery = [message for path, message in RECOVERY_FILES.items() if path.exists()]
+    if recovery:
+        blocked.append({"code": "recovery_required", "message": "; ".join(recovery)})
+    return blocked
+
+
+def screen_body(live: tuple[str, ...] | None, busy: bool, checking: bool) -> dict:
+    """The status's screen block (see the module's docstring)."""
+    selected = screen_choice()
+    running = screen_running()
+    fallback = screen_fallback() if selected == "valve_oil" else None
+    # The switch offers the app that isn't on the screen: the VO screen again while it has fallen back.
+    on_screen = running or ("qidi" if fallback is not None or selected == "qidi" else "valve_oil")
+    to = "qidi" if on_screen == "valve_oil" else "valve_oil"
+    blocked = screen_blockers(to, live, busy, checking)
+    return {
+        "selected": selected,
+        "installed": vo_screen_installed(),
+        "running": running,
+        "fallback": fallback,
+        "switch": {"to": to, "allowed": not blocked, "blocked_by": blocked},
+    }
 
 
 # ---- support -----------------------------------------------------------------------------------------------------------
@@ -1865,7 +1991,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.OK, self.diagnostics.current())
         elif route == "wifi":
             self._send(HTTPStatus.OK, self.wifi.body())
-        elif route in ("auto-update", "update-now", "uninstall", "klipper", "check-now", "wifi-scan"):
+        elif route in ("auto-update", "update-now", "uninstall", "klipper", "check-now", "wifi-scan", "screen"):
             self._send(HTTPStatus.METHOD_NOT_ALLOWED, {"error": "Use POST."}, allow="POST")
         else:
             self._send(HTTPStatus.NOT_FOUND, {"error": "Not found."})
@@ -1905,6 +2031,20 @@ class Handler(BaseHTTPRequestHandler):
                                        'Expected {"use": "valve_oil"} or {"use": "qidi"}, with an optional "source" of '
                                        '"ui" or "console".')
                 self._send(HTTPStatus.ACCEPTED, {"klipper": switch_klipper(use, source, self.jobs)})
+            elif route == "screen":
+                use, source = body.get("use"), body.get("source", "ui")
+                if not set(body) <= {"use", "source"} or use not in SCREEN_CHOICES or source not in SCREEN_SOURCES:
+                    raise RequestError(HTTPStatus.BAD_REQUEST,
+                                       'Expected {"use": "valve_oil"} or {"use": "qidi"}, with an optional "source" of '
+                                       '"ui" or "screen".')
+                status = self._status()
+                run_busy = self.jobs.busy() or _run_active(_record(status.get("run")))
+                blocked = screen_blockers(use, live_printer(), run_busy, status["check"]["running"])
+                if blocked:
+                    raise Conflict("The touchscreen app can't be switched now: "
+                                   + "; ".join(item["message"] for item in blocked) + ".", blocked)
+                command = SCREEN + ("--use", use, "--source", source)
+                self._send(HTTPStatus.ACCEPTED, {"job": self.jobs.start(status, "screen", command)})
             elif route == "diagnostics":
                 if set(body) - {"since"}:
                     raise RequestError(HTTPStatus.BAD_REQUEST, 'Expected {"since": "all"}, "day", or "start".')
@@ -1992,7 +2132,7 @@ class Handler(BaseHTTPRequestHandler):
         parts = self.path.split("?", 1)[0].split("/")
         if len(parts) == 3 and parts[0] == "" and parts[1] == "api" and parts[2] in (
                 "status", "auto-update", "update-now", "uninstall", "support-bundle", "diagnostics", "klipper",
-                "check-now", "wifi", "wifi-scan"):
+                "check-now", "wifi", "wifi-scan", "screen"):
             return parts[2]
         return None
 
