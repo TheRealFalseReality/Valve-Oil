@@ -1,5 +1,5 @@
 // System screen: host details, MCUs, services, logs, Moonraker's database and backups, connected devices, and the
-// touchscreen stream (vo-remote-screen) at /vo-screen/ws. Shaped like a Max 4; every identifier here is made up.
+// touchscreen stream at /vo-remote-screen/ws. Shaped like a Max 4; every identifier here is made up.
 import { deflateSync } from 'node:zlib'
 
 export function install(fake) {
@@ -272,7 +272,7 @@ export function install(fake) {
   })
 
   // ---- the touchscreen stream ----
-  fake.websocket('/vo-screen/ws', (ws) => onScreen(ws))
+  fake.websocket('/vo-remote-screen/ws', (ws) => onScreen(ws))
   const touches = []
   function onScreen(ws) {
     ws.send(JSON.stringify({ type: 'hello', width: SCREEN_W, height: SCREEN_H, touch: true, touch_error: null }))
