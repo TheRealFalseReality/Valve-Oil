@@ -105,7 +105,8 @@ started_at, finished_at, error, current: {ssid, frequency, signal, security} | n
 signal, security, current}]}, scan_allowed, blocked_by: [{code, message}]}.
 - adapter: the printer has a Wi-Fi interface (wlan0). wifi and ethernet: whether each interface is up, and its IPv4
   address, read without privilege. An interface whose only address is one it gave itself (169.254.x.x, when no
-  network answered) is not connected.
+  network answered) is not connected. Ethernet is not present on a printer with no Ethernet port an operator can
+  reach, such as the Smart 5, whose board's port is inside the case.
 - scan: the last scan, kept until this service restarts; state is "idle" before any, then "scanning", "done", or
   "failed" with error. current is the network wlan0 was on when the scan ran. security is "open", "wep", "wpa", or
   "enterprise". No password and no access point's hardware address is returned.
@@ -691,7 +692,8 @@ class Wifi:
         if read_live:
             live = live_printer()
         blocked = wifi_blockers(adapter, scan["state"] == "scanning", live)
-        return {"adapter": adapter, "wifi": link_body(WIFI_INTERFACE), "ethernet": link_body(ETHERNET_INTERFACE),
+        ethernet = link_body(ETHERNET_INTERFACE) if ethernet_port() else {"present": False, "up": False, "address": None}
+        return {"adapter": adapter, "wifi": link_body(WIFI_INTERFACE), "ethernet": ethernet,
                 "scan": scan, "scan_allowed": not blocked, "blocked_by": blocked}
 
     def start(self) -> dict:
@@ -729,6 +731,14 @@ def wifi_blockers(adapter: bool, scanning: bool, live: tuple[str, ...] | None) -
     elif "printing" in live:
         codes.append("printing")
     return [{"code": code, "message": WIFI_BLOCKERS[code]} for code in codes]
+
+
+def ethernet_port() -> bool:
+    """Whether the printer has an Ethernet port an operator can reach, as the last update check recorded it from
+    package.yaml; true until a check has run."""
+    data = _read_json(STATUS_FILE, limit=MAX_STATUS_BYTES)
+    printer = _record(data.get("printer")) if isinstance(data, dict) and data.get("schema") == STATUS_SCHEMA else {}
+    return printer.get("ethernet_port") is not False
 
 
 def link_body(name: str) -> dict:

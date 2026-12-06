@@ -305,7 +305,8 @@ def _printer_info(found: Findings) -> valve_oil_status.PrinterInfo:
     printer = found.printer
     return valve_oil_status.PrinterInfo(
         id=getattr(printer, "id", None), name=getattr(printer, "display_name", None), firmware=found.firmware,
-        target_firmware=printer.target_firmware.version if printer is not None else None)
+        target_firmware=printer.target_firmware.version if printer is not None else None,
+        ethernet_port=printer.ethernet_port if printer is not None else None)
 
 
 def publish(paths, found: Findings, *, urlopen=urllib.request.urlopen) -> None:
@@ -332,7 +333,8 @@ def publish_failed(paths, *, enrolled: bool, message: str) -> None:
         manifest = load_manifest(paths.installer_root / "package.yaml")
         printer, firmware = detect_supported_firmware(paths.firmware_manifest_path, manifest)
         info = valve_oil_status.PrinterInfo(id=printer.id, name=printer.display_name, firmware=firmware,
-                                            target_firmware=printer.target_firmware.version)
+                                            target_firmware=printer.target_firmware.version,
+                                            ethernet_port=printer.ethernet_port)
     except (InstallerError, ValueError):
         manifest, info = None, valve_oil_status.PrinterInfo(
             firmware=detect_firmware_version_best_effort(paths.firmware_manifest_path))
