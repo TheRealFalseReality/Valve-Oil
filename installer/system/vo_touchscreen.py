@@ -1582,7 +1582,7 @@ SLEEP_LOGO_COLORS = (
     (0xF0, 0x8A, 0x97),  # rose
 )
 SLEEP_DIM_PCT = 12
-SLEEP_FRAME_SECONDS = 0.25
+SLEEP_FRAME_SECONDS = 0.08
 PREFS_PATH = Path.home() / ".vo_touchscreen_prefs.json"
 
 
@@ -2247,8 +2247,8 @@ class TouchscreenApp:
         self._sleep_last_step: float = 0.0
         self.sleep_x: float = 150.0
         self.sleep_y: float = 70.0
-        self.sleep_dx: float = 6.0
-        self.sleep_dy: float = 4.6
+        self.sleep_dx: float = 2.0
+        self.sleep_dy: float = 1.5
         self.sleep_color_idx: int = 0
         self.control_tab = "move"          # move, heat, fans
         self.files_source = "printer"      # printer, folders, usb
@@ -7279,9 +7279,12 @@ class TouchscreenApp:
 
         clock_str = time.strftime("%H:%M")
         clock_col = mix(INK, BG, 0.78)
-        scratch = Canvas(260, 60, BG, self.assets)
-        cw, _ = draw_scaled_text(scratch, 0, 0, clock_str, "title", 44.0, clock_col, BG)
-        draw_scaled_text(c, round((WIDTH - cw) / 2.0), HEIGHT - 98, clock_str, "title", 44.0, clock_col, BG)
+        if getattr(self, "_sleep_clock_key", None) != (clock_str, clock_col):
+            scratch = Canvas(260, 60, BG, self.assets)
+            cw, _ = draw_scaled_text(scratch, 0, 0, clock_str, "title", 44.0, clock_col, BG)
+            self._sleep_clock_key = (clock_str, clock_col)
+            self._sleep_clock_w = cw
+        draw_scaled_text(c, round((WIDTH - self._sleep_clock_w) / 2.0), HEIGHT - 98, clock_str, "title", 44.0, clock_col, BG)
 
         slot_idx = st.loaded_slot
         if slot_idx == EXTERNAL_SLOT and st.box_count > 0 and st.enable_box:
