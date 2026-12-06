@@ -982,18 +982,12 @@ class Touch:
         self.process.stdout.close()
 
 
-def hit(buttons: dict, x: int, y: int, slop: int = 0):
-    """The id of the button whose rectangle holds (x, y); else, of the nearest within `slop` px of it, so a finger
-    that lands just outside a small button still taps it. None when there is neither."""
-    nearest, nearest_distance = None, slop + 1
+def hit(buttons: dict, x: int, y: int) -> str | None:
     for button_id, rectangles in buttons.items():
         for left, top, width, height in rectangles:
-            distance = max(left - x, x - (left + width - 1), top - y, y - (top + height - 1), 0)
-            if distance == 0:
+            if left <= x < left + width and top <= y < top + height:
                 return button_id
-            if distance < nearest_distance:
-                nearest, nearest_distance = button_id, distance
-    return nearest
+    return None
 
 
 # ---- The front end ---------------------------------------------------------------------------------------------------

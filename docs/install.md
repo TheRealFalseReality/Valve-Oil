@@ -23,7 +23,6 @@ On an older QIDI firmware this release updates from, it updates the QIDI firmwar
 The installer asks all its questions first, shows a summary of what it will do, and asks `Install now?`. Answer `N` and nothing changes. After `Y`, it needs nothing more from you. It asks about:
 
 - **Automatic updates**, while they're off. See [Automatic updates](#automatic-updates).
-- **Using the VO screen**, Valve Oil's touchscreen app, on a new install. See [The VO screen](vo-screen.md).
 
 It doesn't ask about the rest:
 
@@ -34,8 +33,6 @@ It doesn't ask about the rest:
 - **QIDI's AI detection:** every install turns it off. See [QIDI's AI detection](settings.md#qidis-ai-detection).
 
 ### Install from a USB drive
-
-The USB installer starts from QIDI's touchscreen app, so with the [VO screen](vo-screen.md#installing-from-a-usb-drive) on the touchscreen, switch to QIDI's app first.
 
 You can install from the touchscreen with a USB drive, without SSH or a computer at the printer:
 
@@ -61,11 +58,11 @@ Every install, update, and uninstall saves a log in `~/printer_data/logs`, such 
 
 ### The touchscreen at boot
 
-The touchscreen shows the Valve Oil logo at power-on instead of QIDI's, with an oil drop animation until the touchscreen app starts. If the installer doesn't recognize the printer's boot partition, it says `Kept QIDI's boot logo:` and why, and leaves QIDI's logo. [Uninstall](#uninstall) puts QIDI's logo back.
+The touchscreen shows the Valve Oil logo at power-on instead of QIDI's, with an oil drop animation until QIDI's touchscreen app starts. If the installer doesn't recognize the printer's boot partition, it says `Kept QIDI's boot logo:` and why, and leaves QIDI's logo. [Uninstall](#uninstall) puts QIDI's logo back.
 
 ### The touchscreen during an install
 
-While an install or update has Klipper stopped, the touchscreen shows Valve Oil's install screen with the step it's on, and can't be used. **Don't turn the printer off.** The touchscreen app you chose, QIDI's or the [VO screen](vo-screen.md), starts again when the install ends, whether it worked or not. If a board's firmware write can't be verified, the touchscreen stays on the install screen until you run the rescue command the installer printed.
+While an install or update has Klipper stopped, the touchscreen shows Valve Oil's install screen with the step it's on, and can't be used. **Don't turn the printer off.** QIDI's touchscreen app starts again when the install ends, whether it worked or not. If a board's firmware write can't be verified, the touchscreen stays on the install screen until you run the rescue command the installer printed.
 
 An install restarts Klipper once the printer is idle, without asking. If a print or a heater has started by then, it leaves Klipper alone and says so.
 
@@ -274,7 +271,7 @@ Or fetch the latest installer and uninstall with it:
 
 Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen also has **Uninstall**, which runs the same uninstall without the questions. It undoes the OS optimizations unless you turn that off, and restarts the printer if that needs it.
 
-Uninstall puts back everything an install changed in QIDI's own files, including QIDI's Fluidd, Moonraker and Klipper files, and touchscreen app, so the touchscreen offers QIDI's firmware updates again. It removes the [VO screen](vo-screen.md) and gives the touchscreen back to QIDI's app. It turns automatic updates off. It asks whether to also undo the [OS optimizations](#os-optimizations) (`--keep-system-optimizations` keeps them without asking), and whether to restart the printer when that needs it (`--reboot-host` answers yes). Every question comes before anything is removed. Files you changed after installing are left alone and listed.
+Uninstall puts back everything an install changed in QIDI's own files, including QIDI's Fluidd, Moonraker and Klipper files, and touchscreen app, so the touchscreen offers QIDI's firmware updates again. It turns automatic updates off. It asks whether to also undo the [OS optimizations](#os-optimizations) (`--keep-system-optimizations` keeps them without asking), and whether to restart the printer when that needs it (`--reboot-host` answers yes). Every question comes before anything is removed. Files you changed after installing are left alone and listed.
 
 Uninstall also puts QIDI's firmware back on the THR, the Max 4's mainboard, and the USB Boxes, first, before it removes anything else. That can add up to ten minutes. **Keep the printer powered on until it finishes.** A Box on firmware Valve Oil didn't flash keeps it, and the QIDI firmware version stays as it is. A board it can't restore keeps its firmware, and the uninstall names the command to run later. If a write to a board can't be verified, the uninstall stops there and says what to run first. See [Board firmware](firmware.md).
 

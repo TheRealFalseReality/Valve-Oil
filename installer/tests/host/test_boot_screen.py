@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from installer.runtime import boot_logo, boot_screen, update_screen, vo_screen_service
+from installer.runtime import boot_logo, boot_screen, update_screen
 from installer.runtime.reporter import create_reporter
 from installer.tests.helpers import temp_path
 
@@ -199,41 +199,6 @@ class BootAnimationTests(unittest.TestCase):
                 self.assertEqual(self.player.main(), 0)
                 (root / owner).unlink()
         self.assertEqual(drew, [])
-
-    def test_the_animation_hands_the_screen_to_either_touchscreen_app(self):
-        # Each app is known by its process: QIDI's by its name, the VO screen by the module its unit runs.
-        proc = temp_path("boot-animation-proc")
-        (proc / "1").mkdir()
-        (proc / "1/comm").write_bytes(b"systemd\n")
-        self.assertIsNone(self.player.app_running(str(proc)))
-        (proc / "40").mkdir()
-        (proc / "40/comm").write_bytes(b"python3\n")
-        (proc / "40/cmdline").write_bytes(b"/usr/bin/python3\0-E\0-s\0-B\0-m\0" + vo_screen_service.APP_MODULE.encode()
-                                          + b"\0")
-        self.assertIn(f"-m {vo_screen_service.APP_MODULE}\n", vo_screen_service.UNIT_CONTENT)
-        self.assertEqual(self.player.app_running(str(proc)), "vo_screen")
-        (proc / "40/comm").write_bytes(b"qidiclient\n")
-        self.assertEqual(self.player.app_running(str(proc)), "qidi")
-        # The VO screen draws whole screens of its own: once its process runs, the animation ends with the boot logo
-        # in place, without waiting for it to draw. Nothing plays when it already runs.
-        root = temp_path("boot-animation-vo-screen")
-        screen, path = self.framebuffer("vo-screen")
-        log = root / "boot.log"
-        calls = []
-        self.globals.update(PRINTER_DATA=str(root), LOG=str(log), open_screen=lambda: screen,
-                            app_running=lambda: (calls.append(True), None if len(calls) == 1 else "vo_screen")[1])
-        screen.close = lambda: None
-        self.assertEqual(self.player.main(), 0)
-        logo, logo_path = self.framebuffer("logo", sliced=False)
-        _, width, height, frames = self.animation
-        logo.draw(0, 0, width, height, frames[0][0][4])
-        self.assertTrue(path.read_bytes() == logo_path.read_bytes(), "the boot logo is left on the screen")
-        self.globals["_log"].close()
-        self.assertIn("ended: the VO screen started", log.read_text())
-        self.globals.update(app_running=lambda: "vo_screen")
-        self.assertEqual(self.player.main(), 0)
-        self.globals["_log"].close()
-        self.assertIn("not played: the touchscreen app runs", log.read_text())
 
     def test_the_player_waits_for_the_framebuffer_to_become_its_own(self):
         now, opened = [0.0], []

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from . import messages
 from .backup import create_config_backup, format_backup_timestamp, utc_now
-from . import touchscreen
+from . import printer_disruption
 from .errors import InstallerError, OperationCancelled
 from .fs_atomic import atomic_delete, atomic_write_bytes, atomic_write_text
 from .install_screen import touchscreen_held
@@ -16,9 +16,10 @@ from .mirror import mirror_tree, remove_tree, validate_managed_tree_source
 from .models import Manifest, RuntimePaths
 from .path_safety import ensure_runtime_path_has_no_symlink_components, ensure_runtime_tree_has_no_symlinks
 from .rollback import RollbackJournal
-from .sudo import SudoError, authenticate_sudo, run_sudo
+from .sudo import SudoError, authenticate_sudo, run_sudo_or_raise
 
 LEGACY_RESET_FIRMWARE_TOKEN = "legacy-manual-reset"
+QIDICLIENT_SERVICE = "qidi-client.service"
 LEGACY_MARKERS = (
     ("config/printer.cfg", "[include vo-macros/*.cfg]"),
     ("config/klipper-macros-qd/filament.cfg", "[gcode_macro OPTIMIZED_CUT_FILAMENT]"),
@@ -246,7 +247,6 @@ def _restore_stock_files(*, source_root: Path, paths: RuntimePaths, journal: Rol
 
 
 def _restart_qidiclient(*, paths: RuntimePaths, reporter, input_stream, environ: dict[str, str], run) -> None:
-    """QIDI's app reads the stock config again, when it is the touchscreen app running."""
     if touchscreen_held():
         return  # the install starts the app when it ends (install_screen.py)
     if shutil.which("systemctl") is None:
@@ -260,12 +260,12 @@ def _restart_qidiclient(*, paths: RuntimePaths, reporter, input_stream, environ:
             reporter=reporter,
             input_stream=input_stream,
         )
-        restarted = touchscreen.restart(
-            paths, run=run, sudo=lambda command: run_sudo(command, run=run, password=sudo_password),
-            root=touchscreen.system_root(environ), units=(touchscreen.QIDI_APP,))
+        run_sudo_or_raise(
+            printer_disruption.systemctl(paths, "restart", QIDICLIENT_SERVICE),
+            messages.LEGACY_MANUAL_QIDICLIENT_RESTART_FAILED,
+            run=run,
+            password=sudo_password,
+        )
     except SudoError as exc:
         raise LegacyManualInstallError(exc.message) from exc
-    except touchscreen.TouchscreenError as exc:
-        raise LegacyManualInstallError(messages.LEGACY_MANUAL_QIDICLIENT_RESTART_FAILED) from exc
-    if restarted == touchscreen.QIDI_APP:
-        reporter.line(messages.LEGACY_MANUAL_QIDICLIENT_RESTARTED)
+    reporter.line(messages.LEGACY_MANUAL_QIDICLIENT_RESTARTED)

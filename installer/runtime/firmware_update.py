@@ -43,7 +43,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import box_config, install_screen, qidi_package, safety, saved_calibration, touchscreen, update_screen, valve_oil_status
+from . import box_config, install_screen, qidi_package, safety, saved_calibration, update_screen, valve_oil_status
 from .auto_update import KIND_ENV, LOCK_HELD_ENV, TIMER_NAME
 from .backup import build_install_backup_label, create_config_backup, utc_now
 from .board_firmware import NEEDS_IMAGE, UNREAD, load_board_admission, record_board_admission
@@ -73,10 +73,8 @@ LOG_NAME = "update.log"
 PACKAGE_LOG_NAME = "qidi-package.log"
 PACKAGE_LOG_TAIL_LINES = 20  # shown when dpkg fails
 SCHEMA = 1
-# The touchscreen app the operator chose, QIDI's or the VO screen, stopped and started through touchscreen.py: stopping
-# it stops whichever runs, and starting it starts the chosen one.
-TOUCHSCREEN = "touchscreen"
-QIDI_SERVICES = (TOUCHSCREEN, "klipper.service", "moonraker.service")  # stopped in this order
+QIDI_SERVICES = ("qidi-client.service", "klipper.service", "moonraker.service")  # stopped in this order
+TOUCHSCREEN = QIDI_SERVICES[0]
 KLIPPER_AND_MOONRAKER = ("moonraker.service", "klipper.service")
 # At boot Moonraker and Klipper take a while before they report whether the printer is idle.
 READY_WAIT_SECONDS = 180
@@ -273,17 +271,9 @@ def _settle_foreign(paths, reporter, record: dict, reason: str, droppable: bool,
     return FirmwareUpdateResult(FAILED, message)
 
 
-def _start_units(units, *, paths, run, password, reporter) -> None:
+def _start_units(units, *, run, password, reporter) -> None:
     for unit in ("moonraker.service", "klipper.service", TOUCHSCREEN, TIMER_NAME):
-        if unit not in units:
-            continue
-        if unit == TOUCHSCREEN:
-            try:
-                touchscreen.start(paths, sudo=lambda command: run_sudo(command, run=run, password=password, timeout=180),
-                                  root=touchscreen.system_root(os.environ))
-            except touchscreen.TouchscreenError as exc:
-                reporter.line(f"  ({exc})")
-        elif run_sudo(["systemctl", "start", unit], run=run, password=password, timeout=180).returncode:
+        if unit in units and run_sudo(["systemctl", "start", unit], run=run, password=password, timeout=180).returncode:
             reporter.line(f"  (Could not start {unit}.)")
 
 
@@ -548,7 +538,7 @@ def resume_firmware_update(*, paths, reporter, environ, manifest=None, input_str
 
         def start(units):
             password = authenticate_sudo(run=run, environ=environ, reporter=reporter, input_stream=input_stream)
-            _start_units(units, paths=paths, run=run, password=password, reporter=reporter)
+            _start_units(units, run=run, password=password, reporter=reporter)
 
         return _settle_foreign(paths, reporter, record, *foreign, start=start)
     step = next((step for step in STEPS if step not in record.get("done", ())), "finish")
@@ -885,25 +875,8 @@ class _Run:
 
     def systemctl(self, action: str, units, *, strict=True) -> None:
         for unit in units:
-            if unit == TOUCHSCREEN:
-                self._touchscreen(action, strict=strict)
-            elif self.sudo(printer_disruption.systemctl(self.paths, action, unit), timeout=180).returncode and strict:
+            if self.sudo(printer_disruption.systemctl(self.paths, action, unit), timeout=180).returncode and strict:
                 raise InstallerError(f"Could not {action} {unit}.")
-
-    def _touchscreen(self, action: str, *, strict: bool) -> None:
-        """Stop whichever touchscreen app runs, or start the one the operator chose."""
-        root = touchscreen.system_root(self.environ)
-        try:
-            if action == "stop":
-                touchscreen.stop(self.paths, run=self.run, sudo=lambda command: self.sudo(command, timeout=180),
-                                 root=root)
-            elif action == "start":
-                touchscreen.start(self.paths, sudo=lambda command: self.sudo(command, timeout=180), root=root)
-            else:
-                raise InstallerError(f"The touchscreen has no {action}.")
-        except touchscreen.TouchscreenError as exc:
-            if strict:
-                raise InstallerError(str(exc)) from exc
 
     def start_services(self, units) -> None:
         """Start what a stop or a failure leaves stopped, in dependency order; a unit that won't start is logged."""
@@ -981,8 +954,8 @@ def _run_update(*, paths, reporter, environ, manifest, run, urlopen, mirror_urlo
     foreign = _foreign(record, manifest)
     if foreign is not None:
         def start(units):
-            _start_units(units, paths=paths, run=run, password=authenticate_sudo(
-                run=run, environ=environ, reporter=reporter, input_stream=None), reporter=reporter)
+            _start_units(units, run=run, password=authenticate_sudo(run=run, environ=environ, reporter=reporter,
+                                                                     input_stream=None), reporter=reporter)
 
         result = _settle_foreign(paths, reporter, record, *foreign, start=start)
         return 0 if result.state == NOT_NEEDED else 1
@@ -1318,7 +1291,7 @@ def _record_services(ctx: _Run) -> None:
     if "services" in ctx.record:
         return
     states = {}
-    for unit in (*QIDI_SERVICES[1:], *touchscreen.UNITS, TIMER_NAME):
+    for unit in (*QIDI_SERVICES, TIMER_NAME):
         result = ctx.run(["systemctl", "show", unit, "--property=ActiveState"], capture_output=True, text=True,
                          timeout=10)
         states[unit] = (result.stdout or "").strip().partition("=")[2] or "unknown"

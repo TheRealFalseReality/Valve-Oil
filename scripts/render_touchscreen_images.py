@@ -5,9 +5,7 @@ stopped or not yet running, the boot animation, and the touchscreen front end's 
 Text is set in Montserrat (scripts/fonts/Montserrat-VF.ttf, SIL Open Font License 1.1). HarfBuzz's hb-view rasterizes
 each glyph of every text style touch_canvas.STYLES names, and hb-shape measures advances and kerning. The logo mark
 and the icons of the front end's screens (openspec/changes/archive/2026-11-17-add-usb-touchscreen-installer/screens.html) are drawn as SVG
-and rasterized with rsvg-convert. So are the VO screen's icons and discs (openspec/changes/add-valve-oil-touchscreen/
-screens.html), as masks it colors when it draws them. All of it is saved as touch-ui.bin
-(installer/runtime/touch_canvas.py).
+and rasterized with rsvg-convert. All of it is saved as touch-ui.bin (installer/runtime/touch_canvas.py).
 
 Each still image is drawn as SVG around the Valve Oil logo, rasterized with rsvg-convert, flattened with ImageMagick,
 its text drawn with the same glyphs, and saved as an 800x480 8-bit RGB PNG whose rows all use PNG filter 0, so the
@@ -232,92 +230,6 @@ def sprite_svgs() -> dict:
     return sprites
 
 
-# The VO screen's icons, in screens.html's 24-unit artwork, and the sizes it draws each at.
-VO_ICONS = {
-    "home": '<path d="M3 11.5l9-8 9 8"/><path d="M5 10v9.5a.5.5 0 0 0 .5.5H10v-6h4v6h4.5a.5.5 0 0 0 .5-.5V10"/>',
-    "files": '<path d="M3 6.5a1 1 0 0 1 1-1h5l2 2.5h9a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>',
-    "box": '<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/>'
-           '<rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>',
-    "move": '<path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/>',
-    "nozzle": '<path d="M7.5 3.5h9v6.5l-3 4h-3l-3-4z"/><path d="M12 17.5v3"/>',
-    "bed": '<path d="M3 16.5h18M6 16.5v3M18 16.5v3"/><path d="M7.5 12.5c0-2 1.5-2 1.5-4s-1.5-2-1.5-4M12 12.5c0-2 1.5-2 '
-           '1.5-4s-1.5-2-1.5-4M16.5 12.5c0-2 1.5-2 1.5-4s-1.5-2-1.5-4"/>',
-    "chamber": '<rect x="3.5" y="3.5" width="17" height="17" rx="2.5"/><path d="M9 16c0-2 1.5-2 1.5-4S9 10 9 8M14 16c0-2 '
-               '1.5-2 1.5-4S14 10 14 8"/>',
-    "fan": '<circle cx="12" cy="12" r="2"/><path d="M12 10c-1-3 .5-6.5 3.5-6.5 2 0 2.5 2.5 1 4-1 1-2.5 1.5-4.5 2.5zM14 '
-           '12c3-1 6.5.5 6.5 3.5 0 2-2.5 2.5-4 1-1-1-1.5-2.5-2.5-4.5zM12 14c1 3-.5 6.5-3.5 6.5-2 0-2.5-2.5-1-4 1-1 '
-           '2.5-1.5 4.5-2.5zM10 12c-3 1-6.5-.5-6.5-3.5 0-2 2.5-2.5 4-1 1 1 1.5 2.5 2.5 4.5z"/>',
-    "pause": '<path d="M8.5 5v14M15.5 5v14"/>',
-    "play": '<path d="M7 4.5v15l12-7.5z"/>',
-    "stop": '<rect x="5.5" y="5.5" width="13" height="13" rx="2"/>',
-    "tune": '<path d="M5 4v6M5 14v6M12 4v2M12 10v10M19 4v9M19 17v3"/><circle cx="5" cy="12" r="2"/>'
-            '<circle cx="12" cy="8" r="2"/><circle cx="19" cy="15" r="2"/>',
-    "mesh": '<path d="M3 8l9-4 9 4-9 4zM3 12l9 4 9-4M3 16l9 4 9-4"/>',
-    "drop": '<path d="M12 3c3.5 4.5 6 7.5 6 10.5a6 6 0 0 1-12 0C6 10.5 8.5 7.5 12 3z"/>',
-    "clock": '<circle cx="12" cy="12" r="9"/><path d="M12 7v5.5l3.5 2"/>',
-    "chev": '<path d="M9 5l7 7-7 7"/>',
-    "up": '<path d="M5 15l7-7 7 7"/>',
-    "down": '<path d="M5 9l7 7 7-7"/>',
-    "left": '<path d="M15 5l-7 7 7 7"/>',
-    "tag": '<path d="M3 11.5V4h7.5L21 14.5 13.5 22z"/><path d="M7.5 8v.01"/>',
-    "check": '<path d="M4 12.5l5 5L20 6.5"/>',
-    "warn": '<circle cx="12" cy="12" r="9.5"/><path d="M12 7v6M12 16.6v.01"/>',
-    "sun": '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 '
-           '1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
-    "refresh": '<path d="M20 5v5h-5M4 19v-5h5"/><path d="M19 10a7.5 7.5 0 0 0-13.5-2.5M5 14a7.5 7.5 0 0 0 13.5 2.5"/>',
-    "cam": '<rect x="3" y="6.5" width="13" height="11" rx="2"/><path d="M16 10.5l5-3v9l-5-3z"/>',
-    "plus": '<path d="M12 5v14M5 12h14"/>',
-    "minus": '<path d="M5 12h14"/>',
-    "settings": '<path d="M12.2 2h-.4a2 2 0 0 0-2 2v.2a2 2 0 0 1-1 1.7l-.4.3a2 2 0 0 1-2 0l-.2-.1a2 2 0 0 0-2.7.7l-.2.4a2 '
-                '2 0 0 0 .7 2.7l.2.1a2 2 0 0 1 1 1.7v.5a2 2 0 0 1-1 1.7l-.2.1a2 2 0 0 0-.7 2.7l.2.4a2 2 0 0 0 2.7.7l.2-.1a2 '
-                '2 0 0 1 2 0l.4.3a2 2 0 0 1 1 1.7v.2a2 2 0 0 0 2 2h.4a2 2 0 0 0 2-2v-.2a2 2 0 0 1 1-1.7l.4-.3a2 2 0 0 1 2 '
-                '0l.2.1a2 2 0 0 0 2.7-.7l.2-.4a2 2 0 0 0-.7-2.7l-.2-.1a2 2 0 0 1-1-1.7v-.5a2 2 0 0 1 1-1.7l.2-.1a2 2 0 0 0 '
-                '.7-2.7l-.2-.4a2 2 0 0 0-2.7-.7l-.2.1a2 2 0 0 1-2 0l-.4-.3a2 2 0 0 1-1-1.7V4a2 2 0 0 0-2-2z"/>'
-                '<circle cx="12" cy="12" r="3"/>',
-}
-VO_ICON_SIZES = {
-    24: tuple(VO_ICONS),
-    18: ("nozzle", "bed", "chamber", "clock", "fan", "drop", "sun", "check", "tag", "tune", "down"),
-    26: ("home", "files", "box", "move", "settings"),
-    30: ("up", "down", "left", "chev", "home"),
-}
-# Filled discs (swatches, spools) and dashed rings (an empty slot), by diameter.
-VO_DISCS = (12, 16, 18, 22, 26, 32, 36, 40, 84)
-VO_RINGS = (22, 26, 40, 84)
-
-
-def _vo_icon(body: str, width: float) -> str:
-    return _icon("#FFFFFF", width, body)
-
-
-def mask_svgs() -> dict:
-    """name -> (width, height, SVG drawn white on black): its coverage."""
-    masks = {}
-    for size, names in VO_ICON_SIZES.items():
-        for name in names:
-            masks[f"{name}_{size}"] = (size, size, _vo_icon(VO_ICONS[name], 2.0 if size >= 24 else 2.2))
-    for size in VO_DISCS:
-        masks[f"disc_{size}"] = (size, size, f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {size} {size}">'
-                                             f'<circle cx="{size / 2}" cy="{size / 2}" r="{size / 2}" fill="#FFFFFF"/>'
-                                             '</svg>')
-    for size in VO_RINGS:
-        dash = max(3, round(size / 14))
-        masks[f"ring_{size}"] = (size, size, f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {size} {size}">'
-                                             f'<circle cx="{size / 2}" cy="{size / 2}" r="{size / 2 - 1}" fill="none" '
-                                             f'stroke="#FFFFFF" stroke-width="2" stroke-dasharray="{dash} {dash}"/>'
-                                             '</svg>')
-    return masks
-
-
-def render_masks() -> tuple[dict, bytearray]:
-    index, blob = {}, bytearray()
-    for name, (width, height, svg) in mask_svgs().items():
-        rgb = rasterize(svg, width, height, (0, 0, 0))
-        index[name] = [width, height, len(blob)]
-        blob.extend(rgb[0::3])
-    return index, blob
-
-
 def render_sprites() -> tuple[dict, bytearray]:
     index, blob = {}, bytearray()
     for name, (width, height, svg) in sprite_svgs().items():
@@ -327,16 +239,15 @@ def render_sprites() -> tuple[dict, bytearray]:
     return index, blob
 
 
-def render_assets(styles: dict, *, masks: bool = True) -> bytes:
+def render_assets(styles: dict) -> bytes:
     index_styles, index_kerning, blob = render_glyphs(styles)
-    index = {"styles": index_styles, "kerning": index_kerning}
-    for key, (entries, data) in (("sprites", render_sprites()), ("masks", render_masks() if masks else ({}, b""))):
-        offset = len(blob)
-        for entry in entries.values():
-            entry[2] += offset
-        blob.extend(data)
-        index[key] = entries
-    return touch_canvas.encode_assets(index, bytes(blob))
+    sprites, sprite_blob = render_sprites()
+    offset = len(blob)
+    for entry in sprites.values():
+        entry[2] += offset
+    blob.extend(sprite_blob)
+    return touch_canvas.encode_assets({"styles": index_styles, "kerning": index_kerning, "sprites": sprites},
+                                      bytes(blob))
 
 
 # ---- Still images ----------------------------------------------------------------------------------------------------
@@ -489,7 +400,7 @@ def _changes(before: bytes, after: bytes) -> tuple:
 def main() -> int:
     touch_canvas.ASSET_FILE.write_bytes(render_assets(touch_canvas.STYLES))
     print(touch_canvas.ASSET_FILE.relative_to(REPO_ROOT))
-    still_assets = touch_canvas.decode_assets(render_assets(STILL_STYLES, masks=False))
+    still_assets = touch_canvas.decode_assets(render_assets(STILL_STYLES))
     for path, text in STILLS.items():
         save_png(still_image(still_assets, *text), path)
         print(path.relative_to(REPO_ROOT))

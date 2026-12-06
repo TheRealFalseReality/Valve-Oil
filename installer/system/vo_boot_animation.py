@@ -1,5 +1,5 @@
 # vo:boot-animation
-"""Valve Oil's boot animation, played on the touchscreen from early in the boot until a touchscreen app runs.
+"""Valve Oil's boot animation, played on the touchscreen from early in the boot until QIDI's touchscreen app runs.
 
 Installed by Valve Oil as /usr/local/lib/vo_boot_animation.py, with the animation (installer/runtime/boot_screen.py
 describes its format) in ANIMATION, and run by vo-boot-animation.service. It draws the first frame whole, then only
@@ -9,11 +9,7 @@ its logo alone on a plain background for a few seconds: the player waits for the
 screen over it once and plays on, and stops once the app draws anything else, as its home screen. After 2 minutes, or when a QIDI firmware
 update or an install takes the screen, it puts the changing areas back to the first frame and ends, so the screen
 holds the Valve Oil logo. It draws nothing while a firmware update or an install holds the screen, and nothing when
-a touchscreen app already runs.
-
-The VO screen, Valve Oil's own touchscreen app, may be the app chosen instead of QIDI's (installer/runtime/
-touchscreen.py). It draws a whole screen when it starts, so the player ends as soon as the VO screen's process runs,
-with the first frame back in place, and leaves the screen to it.
+the app already runs.
 
 Rockchip's kernel keeps showing the bootloader's logo until a program sets the display's mode, so what is written to the
 framebuffer stays unseen until then: after drawing the first frame, the player sets the framebuffer's mode as it is,
@@ -35,8 +31,6 @@ PRINTER_DATA = "/home/qidi/printer_data"
 # A firmware update resuming at boot, or an install, shows its own screen.
 SCREEN_OWNERS = (".vo_firmware_update_pending.json", ".vo_install_screen")
 APP = b"qidiclient"
-# The VO screen runs as python3 -m installer.system.vo_screen (installer/runtime/vo_screen_service.py APP_MODULE).
-VO_SCREEN_MODULE = b"installer.system.vo_screen"
 LONGEST_SECONDS = 120
 # udev gives the framebuffer to the video group partway through boot, and until then only root can open it. On the
 # Smart 5 the player got there first on two boots of three.
@@ -210,23 +204,16 @@ class Screen:
             self._write(data, self.start + (self.height - 1 - (x + column)) * self.stride + y * self.pixel_bytes)
 
 
-def app_running(proc="/proc"):
-    """The touchscreen app running: "qidi" for QIDI's app, "vo_screen" for the VO screen, or None."""
-    for entry in os.listdir(proc):
+def app_running():
+    for entry in os.listdir("/proc"):
         if entry.isdigit():
             try:
-                with open(f"{proc}/{entry}/comm", "rb") as handle:
-                    name = handle.read().strip()
-                if name == APP:
-                    return "qidi"
-                if not name.startswith(b"python"):
-                    continue
-                with open(f"{proc}/{entry}/cmdline", "rb") as handle:
-                    if VO_SCREEN_MODULE in handle.read().split(b"\0"):
-                        return "vo_screen"
+                with open(f"/proc/{entry}/comm", "rb") as handle:
+                    if handle.read().strip() == APP:
+                        return True
             except OSError:
                 pass
-    return None
+    return False
 
 
 def screen_owned():
@@ -334,12 +321,10 @@ def main():
     why, app = [], []
 
     def stop():
-        running = None if app else app_running()
-        if running is not None:
-            app.append(running)
-            log("the VO screen started" if running == "vo_screen" else "the touchscreen app started")
+        if not app and app_running():
+            app.append(True)
+            log("the touchscreen app started")
         reason = ("a firmware update or an install took the screen" if screen_owned() else
-                  "the VO screen started" if app and app[0] == "vo_screen" else
                   "the time limit" if time.monotonic() - started > LONGEST_SECONDS else None)
         if reason is not None:
             why.append(reason)

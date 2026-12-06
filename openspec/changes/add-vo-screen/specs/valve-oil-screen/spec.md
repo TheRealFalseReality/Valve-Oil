@@ -1,6 +1,6 @@
 ## Purpose
 
-The VO screen is Valve Oil's touchscreen app. This capability covers the operator's choice between it and QIDI's app, keeping the screen from going blank, and what the VO screen shows and controls.
+The VO screen is Valve Oil's touchscreen app. This capability covers the operator's choice between it and QIDI's app, keeping the screen from going blank, how the VO screen looks and performs, and what it shows and controls.
 
 ## ADDED Requirements
 
@@ -61,7 +61,7 @@ The VO screen SHALL read and control the printer only through what VO UI uses, S
 - **THEN** the printer gets the same commands as when the preset is applied from VO UI
 
 ### Requirement: System actions go through Valve Oil's status service
-The VO screen SHALL offer Valve Oil updates, update checks, uninstall, the touchscreen switch, the time zone, and Wi-Fi only through the status-service actions VO UI uses, with the same refusals and progress. The VO screen SHALL run no system commands itself and SHALL NOT run as root.
+The VO screen SHALL offer Valve Oil updates, update checks, uninstall, the touchscreen switch, and Wi-Fi only through the status-service actions VO UI uses, with the same refusals and progress. The VO screen SHALL run no system commands itself and SHALL NOT run as root.
 
 #### Scenario: Update from the VO screen
 - **WHEN** an operator starts a Valve Oil update from the VO screen
@@ -118,8 +118,23 @@ When Klipper stops with an error, the VO screen SHALL show Klipper's own message
 - **THEN** the touchscreen shows the shutdown reason Klipper reported and offers a firmware restart
 
 ### Requirement: The VO screen yields to printing
-The VO screen SHALL run with lower priority than the print-critical services, off the CPUs reserved for Klipper, and within a CPU and memory limit.
+The VO screen SHALL run with lower priority than the print-critical services, off the CPUs reserved for Klipper, and within a CPU and memory limit. On every supported printer it SHALL use at most 1% of a core while the printer is idle and 2% while it prints, hold at most 10 MB resident, show a tap's result on the panel within 20 ms, and draw its first frame within 1 second of starting.
 
 #### Scenario: Print with the VO screen on the touchscreen
 - **WHEN** a print runs with the VO screen on the touchscreen
-- **THEN** the VO screen's service stays within its limits and off Klipper's CPUs
+- **THEN** the VO screen's service stays within its limits and off Klipper's CPUs, and uses at most 2% of a core
+
+#### Scenario: Tap during a print
+- **WHEN** an operator taps a button on the VO screen during a print
+- **THEN** the panel shows the result within 20 ms
+
+### Requirement: The VO screen looks like VO UI
+The VO screen SHALL use VO UI's dark theme: its colors, type, spacing, corner radii, and components, and the same layout for a thing both show. Each screen SHALL fit and stay readable and tappable on every supported printer's panel, including the smaller glass of the Plus 5 and Smart 5.
+
+#### Scenario: The same thing in both UIs
+- **WHEN** an operator looks at a Box slot, a heater, or the print card on the VO screen and in VO UI
+- **THEN** both show it with the same colors, type, and layout
+
+#### Scenario: Smaller glass
+- **WHEN** the VO screen runs on a Smart 5
+- **THEN** every screen fits its panel, its text is readable, and its buttons are large enough to tap with a finger

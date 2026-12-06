@@ -148,13 +148,6 @@ class StatusServiceTests(unittest.TestCase):
 
         server.restart_klipper = restart
         server.firmware_restart_if_board_shut_down = lambda: None
-        # The touchscreen: the operator's choice, the VO screen's files, its fallback, and the app systemd runs.
-        server.SCREEN_CHOICE_FILE = cls.paths.printer_data_root / ".vo_screen.json"
-        server.SCREEN_FALLBACK_FILE = root / "run/vo-screen-fallback.json"
-        server.VO_SCREEN_UNIT_FILE = root / "vo-screen.service"
-        server.VO_SCREEN_APP_MARKER = root / "vo-screen/.vo-screen"
-        cls.screen_running: str | None = "qidi"
-        server.screen_running = lambda: cls.screen_running
         server.MACRO_GLOBALS.write_text('[gcode_macro _vo_globals]\nvariable_package_version: "26.11.11.3"\n')
         server.FIRMWARE_MANIFEST.write_text(json.dumps({"SOC": {"version": "01.01.06.02"}}))
         # The Diagnostics check runs the bundle's checker, which waits for the test to let it go.
@@ -953,67 +946,6 @@ class StatusServiceTests(unittest.TestCase):
             type(self).live = ()
             record.unlink(missing_ok=True)
             for path in (self.server.JOB_FILE, self.server.JOB_LOG, self.server.JOB_RC):
-                path.unlink(missing_ok=True)
-
-    def test_the_touchscreen_switch_runs_as_a_job_once_nothing_needs_the_screen_as_it_is(self) -> None:
-        server = self.server
-
-        def screen() -> dict:
-            return self.request("/api/status", method="GET")[1]["screen"]
-
-        def post(body) -> tuple[int, dict]:
-            return self.request("/api/screen", headers=self.GOOD, body=json.dumps(body).encode())
-
-        for process in self.processes:
-            process.released.set()
-        for _ in range(500):
-            if not self.request("/api/status", method="GET")[1]["busy"]:
-                break
-            time.sleep(0.01)
-        started = len(self.commands)
-        try:
-            # Kept QIDI's app at install; the VO screen isn't installed yet.
-            server.SCREEN_CHOICE_FILE.write_text('{"use": "qidi", "source": "install"}\n')
-            state = screen()
-            self.assertEqual((state["selected"], state["installed"], state["running"], state["fallback"]),
-                             ("qidi", False, "qidi", None))
-            self.assertEqual((state["switch"]["to"], [item["code"] for item in state["switch"]["blocked_by"]]),
-                             ("valve_oil", ["vo_screen_unavailable"]))
-            server.VO_SCREEN_UNIT_FILE.write_text("unit\n")
-            server.VO_SCREEN_APP_MARKER.parent.mkdir(parents=True, exist_ok=True)
-            server.VO_SCREEN_APP_MARKER.write_text("digest\n")
-            # A print running, paused, or starting refuses it; a heater on doesn't.
-            type(self).live = ("printing",)
-            status, body = post({"use": "valve_oil"})
-            self.assertEqual((status, [item["code"] for item in body["blocked_by"]]), (409, ["printing"]))
-            type(self).live = ("heaters_on",)
-            self.assertTrue(screen()["switch"]["allowed"])
-            for bad in ({"use": "fluidd"}, {"use": "qidi", "source": "fluidd"}, {"use": "qidi", "now": True}, {}):
-                self.assertEqual(post(bad)[0], 400)
-            self.assertEqual(len(self.commands), started)
-            status, body = post({"use": "valve_oil", "source": "screen"})
-            self.assertEqual((status, body["job"]["kind"], body["job"]["state"]), (202, "screen", "running"))
-            self.assertEqual(self.commands[-1][-6:], ("screen", "--plain", "--use", "valve_oil", "--source", "screen"))
-            # One run at a time.
-            self.assertEqual([item["code"] for item in screen()["switch"]["blocked_by"]], ["run_in_progress"])
-            self.processes[-1].released.set()
-            for _ in range(500):
-                if not self.request("/api/status", method="GET")[1]["busy"]:
-                    break
-                time.sleep(0.01)
-            # The VO screen chosen kept failing: QIDI's app has the screen, and the switch offers the VO screen again.
-            server.SCREEN_CHOICE_FILE.write_text('{"use": "valve_oil"}\n')
-            server.SCREEN_FALLBACK_FILE.parent.mkdir(parents=True, exist_ok=True)
-            server.SCREEN_FALLBACK_FILE.write_text(json.dumps({"reason": "unsupported_panel", "result": "exit-code",
-                                                               "error": "the panel is 480x272", "at": "2026-12-06T01:00:00Z"}))
-            state = screen()
-            self.assertEqual((state["selected"], state["running"], state["fallback"]["reason"],
-                              state["fallback"]["error"], state["switch"]["to"]),
-                             ("valve_oil", "qidi", "unsupported_panel", "the panel is 480x272", "valve_oil"))
-        finally:
-            type(self).live = ()
-            for path in (server.SCREEN_CHOICE_FILE, server.SCREEN_FALLBACK_FILE, server.VO_SCREEN_UNIT_FILE,
-                         server.VO_SCREEN_APP_MARKER, server.JOB_FILE, server.JOB_LOG, server.JOB_RC):
                 path.unlink(missing_ok=True)
 
     def test_volatile_reasons_and_update_now_are_read_live(self) -> None:

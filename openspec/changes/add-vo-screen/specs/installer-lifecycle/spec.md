@@ -1,13 +1,11 @@
 ## MODIFIED Requirements
 
 ### Requirement: Recoverable host optimization
-Every install and update SHALL apply the host OS optimizations, leaving only whether QIDI AI detection is turned off to the operator, persist that policy, preserve recoverable preimages, and keep host-operation failures separate from a verified printer-configuration result. System optimizations SHALL remain available through the same packaged install, update, and uninstall flow without requiring a separate package or operator command.
+Every install and update SHALL apply the host OS optimizations without asking the operator about them, persist that policy, preserve recoverable preimages, and keep host-operation failures separate from a verified printer-configuration result. System optimizations SHALL remain available through the same packaged install, update, and uninstall flow without requiring a separate package or operator command.
 
 #### Scenario: Every install and update applies the OS optimizations
 - **WHEN** an install, `--yes` install, automatic update, or already-current automatic-update check runs while the printer is idle
 - **THEN** it applies the OS optimizations even when an earlier install recorded declining them, and records them as enabled
-- **AND** an interactive install asks only whether to turn off QIDI AI detection, and only while its service is running; otherwise, and in every noninteractive run, the recorded AI detection choice stands, keeping AI detection on when none was recorded
-- **AND** `--disable-ai-detection` or `--keep-ai-detection` replaces the recorded AI detection choice without asking
 
 #### Scenario: The unauthenticated ADB root shell is off the network
 - **WHEN** install, update, or automatic-update reconciliation applies the OS optimizations
@@ -67,7 +65,6 @@ Every install and update SHALL apply the host OS optimizations, leaving only whe
 #### Scenario: Host changes report their progress
 - **WHEN** an install, update, or uninstall applies or restores host changes
 - **THEN** they say the step can take a few minutes, install and update name each change as they apply it, and every operation names each service as it restarts it
-- **AND** when an install or update turns off QIDI AI detection, the note to turn off the matching touchscreen settings comes after the host changes and their restarts finish
 
 #### Scenario: Synchronous root writes are repaired first
 - **WHEN** enabled OS optimizations repair QIDI's Rockchip service that remounts the root filesystem with `sync`

@@ -84,10 +84,6 @@
       "label": "Red",
       "sub": "Wi-Fi y Ethernet"
     },
-    "touchscreen": {
-      "label": "Pantalla táctil",
-      "sub": "La pantalla de Valve Oil o la de QIDI"
-    },
     "password": {
       "label": "Contraseña",
       "sub": "La contraseña qidi de la impresora"
@@ -456,66 +452,6 @@
         "id_hint": "Escribe el ID de 16 caracteres de la red a la que unirse, de my.zerotier.com."
       }
     }
-  },
-  "touchscreen": {
-    "title": "Pantalla táctil",
-    "loading": "Preguntando a la impresora qué app está en la pantalla táctil…",
-    "unavailable": "El servicio de estado de Valve Oil no responde, así que no se sabe qué app está en la pantalla táctil.",
-    "not_reported": "El Valve Oil de esta impresora no tiene la pantalla de Valve Oil. Actualiza Valve Oil para elegir aquí la app de la pantalla táctil.",
-    "name": {
-      "valve_oil": "Pantalla de Valve Oil",
-      "qidi": "Pantalla de QIDI"
-    },
-    "sub": {
-      "valve_oil": "La app de pantalla táctil propia de Valve Oil. La predeterminada.",
-      "qidi": "La app de pantalla táctil que QIDI incluye con la impresora."
-    },
-    "state": {
-      "valve_oil": "La pantalla táctil muestra la pantalla de Valve Oil.",
-      "qidi": "La pantalla táctil muestra la pantalla de QIDI.",
-      "none": "No hay ninguna app en la pantalla táctil.",
-      "switching": "Cambiando la pantalla táctil…",
-      "fallback": "Está elegida la pantalla de Valve Oil, pero la pantalla táctil muestra la de QIDI."
-    },
-    "fallback": {
-      "failed": "La pantalla de Valve Oil se detenía una y otra vez, así que la pantalla de QIDI la reemplazó hasta que la impresora se reinicie. Su último mensaje:",
-      "unsupported_panel": "La pantalla de Valve Oil no admite la pantalla táctil de esta impresora, así que la pantalla de QIDI la reemplazó hasta que la impresora se reinicie. Su último mensaje:"
-    },
-    "try_again": "Probar de nuevo la pantalla de Valve Oil",
-    "chosen": "Elegida",
-    "running": "En uso",
-    "not_installed": "No está instalada en esta impresora. Ejecuta el instalador de Valve Oil para instalarla.",
-    "blocked": {
-      "none": "No se puede cambiar ahora.",
-      "other": "No se puede cambiar ahora: {{message}}.",
-      "code": {
-        "printing": "Hay una impresión en curso, en pausa o empezando. Cambia cuando termine.",
-        "printer_state_unknown": "La impresora no dijo si hay una impresión en curso. Inténtalo de nuevo en un momento.",
-        "run_in_progress": "Hay una actualización o desinstalación de Valve Oil en curso. Cambia cuando termine.",
-        "installer_busy": "El instalador de Valve Oil está en marcha. Cambia cuando termine.",
-        "check_running": "Valve Oil está buscando actualizaciones. Cambia cuando termine.",
-        "firmware_update_pending": "Una actualización del firmware de QIDI no ha terminado. Termínala antes desde las actualizaciones de Valve Oil.",
-        "vo_screen_unavailable": "La pantalla de Valve Oil no está instalada en esta impresora.",
-        "installer_missing": "Falta el instalador de Valve Oil en la impresora."
-      }
-    },
-    "switch_failed": "No se cambió la pantalla táctil: {{error}}",
-    "confirm": {
-      "button": "Cambiar",
-      "valve_oil": {
-        "title": "¿Usar la pantalla de Valve Oil?",
-        "body": "La pantalla táctil se queda en blanco unos segundos mientras se detiene la pantalla de QIDI y arranca la de Valve Oil. Puedes volver a cambiar aquí o en la pantalla de Valve Oil."
-      },
-      "qidi": {
-        "title": "¿Usar la pantalla de QIDI?",
-        "body": "La pantalla táctil se queda en blanco unos segundos mientras se detiene la pantalla de Valve Oil y arranca la de QIDI. Puedes volver a cambiar aquí."
-      },
-      "retry": {
-        "title": "¿Probar de nuevo la pantalla de Valve Oil?",
-        "body": "La pantalla de QIDI se detiene y la de Valve Oil arranca de nuevo. Si vuelve a detenerse, regresa la pantalla de QIDI."
-      }
-    },
-    "footer": "No se puede cambiar durante una impresión. La elección se mantiene tras reinicios y actualizaciones. Para instalar Valve Oil desde una memoria USB, cambia primero a la pantalla de QIDI."
   },
   "klipper": {
     "title": "Klipper",

@@ -10,7 +10,7 @@ from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from dataclasses import replace
 from pathlib import Path
 
-from . import addons_cli, boot_path, earlier_names, firmware_update, install_flow, install_screen, messages, progress, safety, thr_firmware, touchscreen, update_window, valve_oil_status
+from . import addons_cli, boot_path, earlier_names, firmware_update, install_flow, install_screen, messages, progress, safety, thr_firmware, update_window, valve_oil_status
 from .auto_update import (
     KIND_ENV,
     LOCK_HELD_ENV,
@@ -215,14 +215,6 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                     reporter.line(line)
             reporter.debug(event="cli.complete", mode=args.mode, return_code=0)
             return 0
-
-        if args.mode == "screen":
-            from . import screen_switch
-
-            rc = screen_switch.main(paths=paths, reporter=reporter, use=args.use, source=args.source, environ=env,
-                                    input_stream=input_stream)
-            reporter.debug(event="cli.complete", mode=args.mode, return_code=rc)
-            return rc
 
         in_firmware_update = bool(env.get(safety.FIRMWARE_UPDATE_RUN_ENV))
         if args.mode == "install" and not in_firmware_update:
@@ -738,8 +730,7 @@ def _install_held(args, hold, *, paths, manifest, reporter, env, input_stream, i
         # The session that started the firmware update asked the questions.
         answers = install_flow.load_pending_answers(paths)
     else:
-        overview = install_flow.plan_install(paths, manifest, environ=env, admission=admission,
-                                             screen_flag=args.use_vo_screen or args.keep_stock_screen)
+        overview = install_flow.plan_install(paths, manifest, environ=env, admission=admission)
         reporter.debug(event="install.overview", printer=overview.printer_id, firmware=overview.firmware,
                        installed=overview.installed_version, firmware_update=overview.firmware_update,
                        questions=",".join(question.id for question in overview.questions))
@@ -748,11 +739,6 @@ def _install_held(args, hold, *, paths, manifest, reporter, env, input_stream, i
             answers = front_end.ask(overview)
         elif input_stream is not None and not args.dry_run:
             answers = install_flow.ask_in_terminal(overview, reporter=reporter, input_stream=input_stream)
-    screen = install_flow.screen_choice(answers, use_vo_screen=args.use_vo_screen,
-                                        keep_stock_screen=args.keep_stock_screen)
-    if screen is not None and not args.dry_run and not in_firmware_update:
-        # The install's hold starts the chosen app when it ends (install_screen.py).
-        touchscreen.write_choice(paths.printer_data_root, screen, "install")
     if not args.dry_run:
         progress.begin(install_flow.install_steps(overview), origin=_progress_origin(env), reporter=reporter,
                        from_version=overview.installed_version if overview else None,
@@ -930,7 +916,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "mainboard-firmware",
             "thr-firmware",
             "usb",
-            "screen",
         ],
     )
     parser.add_argument("box_action", nargs="?", choices=["status", "install", "restore", "rescue"], help="box-firmware, mainboard-firmware, or thr-firmware action: status, install, restore, or rescue (box and mainboard only).")
@@ -947,11 +932,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--flash-thr-fifo", action="store_true", help=argparse.SUPPRESS)
     # Every install now turns QIDI's AI detection off; the old opt-in is accepted and does nothing.
     parser.add_argument("--disable-ai-detection", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--use-vo-screen", action="store_true", help="Install: use the VO screen, Valve Oil's touchscreen app (the default for a new install).")
-    parser.add_argument("--keep-stock-screen", action="store_true", help="Install: keep QIDI's touchscreen app instead of the VO screen.")
-    # screen: the touchscreen switch the status service runs for VO UI and the VO screen (screen_switch.py).
-    parser.add_argument("--use", choices=["valve_oil", "qidi"], help=argparse.SUPPRESS)
-    parser.add_argument("--source", choices=["ui", "screen", "console"], default="console", help=argparse.SUPPRESS)
     parser.add_argument("--keep-system-optimizations", action="store_true", help="During uninstall, keep the DNS, APT, qidiclient GIF, Rockchip root-mount, VPN, Bluetooth, and AI service changes.")
     parser.add_argument("--reboot-host", action="store_true", help="Authorize a pending managed host OS reboot after successful uninstall; install reboots without it.")
     parser.add_argument("--require-klipper-idle", action="store_true", help=argparse.SUPPRESS)
@@ -1022,12 +1002,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("--yes is only supported with install, uninstall, and auto-update-check.")
     if args.disable_ai_detection and args.mode not in {"install", "uninstall"}:
         parser.error("--disable-ai-detection is only supported with install and uninstall.")
-    if args.use_vo_screen and args.keep_stock_screen:
-        parser.error("--use-vo-screen and --keep-stock-screen cannot be combined.")
-    if (args.use_vo_screen or args.keep_stock_screen) and args.mode != "install":
-        parser.error("--use-vo-screen and --keep-stock-screen are only supported with install.")
-    if (args.mode == "screen") != (args.use is not None):
-        parser.error("screen needs --use valve_oil or --use qidi, which only screen takes.")
     if args.keep_system_optimizations and args.mode != "uninstall":
         parser.error("--keep-system-optimizations is only supported with uninstall.")
     if args.flash_thr_fifo and args.mode != "install":
