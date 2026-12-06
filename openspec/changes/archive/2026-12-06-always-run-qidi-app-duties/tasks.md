@@ -6,7 +6,7 @@
 
 ## 2. Hardware
 
-- [ ] 2.1 Install on a printer and confirm `vo-qidi-agent` registers under the printer's name and the Box monitor and USB mounter run.
+- [x] 2.1 Install on a printer and confirm `vo-qidi-agent` registers under the printer's name and the Box monitor and USB mounter run.
 
 ## Workflow follow-up
 

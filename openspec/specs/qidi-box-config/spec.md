@@ -6,7 +6,7 @@ Keep `box.cfg` matching the USB QIDI Boxes connected, with each Box keeping its 
 ## Requirements
 
 ### Requirement: Valve Oil writes box.cfg for USB Boxes
-On a printer whose touchscreen app is a reviewed build, Valve Oil SHALL stop the app from writing `box.cfg` or `MCU_ID.cfg` or restarting Klipper for the Boxes, and SHALL write `box.cfg` itself in QIDI's layout for the USB Boxes connected and `MCU_ID.cfg` in the app's form for the mainboard connected.
+Valve Oil SHALL stop the touchscreen app from writing `box.cfg` or `MCU_ID.cfg` or restarting Klipper for the Boxes, and SHALL write `box.cfg` itself in QIDI's layout for the USB Boxes connected and `MCU_ID.cfg` in the app's form for the mainboard connected.
 
 #### Scenario: The touchscreen app starts or sees a Box
 - **WHEN** the patched app starts, or a USB Box connects or disconnects
@@ -27,8 +27,8 @@ On a printer whose touchscreen app is a reviewed build, Valve Oil SHALL stop the
 - **THEN** Valve Oil leaves it as it is and restarts nothing
 
 #### Scenario: Unreviewed touchscreen app
-- **WHEN** the touchscreen app is not a reviewed build
-- **THEN** the app keeps managing `box.cfg` and `MCU_ID.cfg` and Valve Oil's monitor writes neither
+- **WHEN** Valve Oil is installed and the touchscreen app on disk isn't a reviewed build, or isn't running, as with the VO screen on the touchscreen
+- **THEN** Valve Oil's monitor still writes `box.cfg` and `MCU_ID.cfg`
 
 ### Requirement: Box numbers stay with each Box
 Each USB Box SHALL keep its number, and so its slots, wherever it is plugged in, from a record Valve Oil keeps on the printer.
