@@ -6,7 +6,7 @@ Valve Oil does the background duties of QIDI's touchscreen app on the printer an
 ## Requirements
 
 ### Requirement: QIDI's app only draws and answers its operator
-On a printer whose touchscreen app is a reviewed build, Valve Oil SHALL patch the app so that, besides drawing the screen and acting on what an operator does on it, it does none of the duties this capability gives Valve Oil, none of its QIDI cloud work, and does not register as a Moonraker extension agent. The app's power-loss resume prompt SHALL keep working.
+Valve Oil SHALL patch the touchscreen app so that, besides drawing the screen and acting on what an operator does on it, it does none of the duties this capability gives Valve Oil, none of its QIDI cloud work, and does not register as a Moonraker extension agent. The app's power-loss resume prompt SHALL keep working. While Valve Oil is installed, its services SHALL do these duties without checking which app build is on disk.
 
 #### Scenario: Patched app running
 - **WHEN** the patched app runs, a print runs, a Box or USB drive is connected, and the network comes up
@@ -17,8 +17,8 @@ On a printer whose touchscreen app is a reviewed build, Valve Oil SHALL patch th
 - **THEN** it shows LAN Only Mode instead of a cloud login QR code
 
 #### Scenario: Unreviewed app
-- **WHEN** the touchscreen app is not a reviewed build
-- **THEN** the app is left as it is and keeps its duties, and Valve Oil does none of them, while the printer is still kept off QIDI's servers
+- **WHEN** Valve Oil is installed and the touchscreen app on disk isn't a reviewed build, or isn't running, as with the VO screen on the touchscreen
+- **THEN** Valve Oil's services still do the duties this capability gives Valve Oil, and the printer is kept off QIDI's servers
 
 ### Requirement: Power-loss resume works whichever app is on the screen
 While a print runs, Valve Oil SHALL record the print state QIDI's Moonraker resumes from, in the keys and form QIDI's app writes, whether or not any touchscreen app runs.
