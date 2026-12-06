@@ -102,7 +102,7 @@
     "back": "Назад к настройкам",
     "sections": "Разделы настроек",
     "waiting": "Ожидание Moonraker…",
-    "valve_oil_sub": "Обновления, автообновления, режим только LAN",
+    "valve_oil_sub": "Обновления и автообновления",
     "summary_release": "Valve Oil {{release}}",
     "summary_release_auto_on": "Valve Oil {{release}}, автообновления включены",
     "summary_release_auto_off": "Valve Oil {{release}}, автообновления выключены",
@@ -295,12 +295,6 @@
       "y_only": "Только по Y",
       "custom": "Своя"
     }
-  },
-  "lan_only": {
-    "title": "Режим только LAN",
-    "sub": "Отключает облачное подключение QIDI и удалённый доступ, как переключатель LAN Only на сенсорном экране. Приложение Qidi Joy и вход в аккаунт QIDI не работают, пока режим включён. Fluidd и слайсеры продолжают работать в вашей сети.",
-    "change_failed": "Не удалось изменить режим только LAN: {{error}}",
-    "unknown_answer": "Неизвестный ответ"
   },
   "about": {
     "title": "Информация о версиях",

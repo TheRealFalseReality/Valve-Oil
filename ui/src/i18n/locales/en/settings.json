@@ -102,7 +102,7 @@
     "back": "Back to Settings",
     "sections": "Settings sections",
     "waiting": "Waiting for Moonraker…",
-    "valve_oil_sub": "Updates, automatic updates, LAN only mode",
+    "valve_oil_sub": "Updates and automatic updates",
     "summary_release": "Valve Oil {{release}}",
     "summary_release_auto_on": "Valve Oil {{release}}, automatic updates on",
     "summary_release_auto_off": "Valve Oil {{release}}, automatic updates off",
@@ -295,12 +295,6 @@
       "y_only": "Move Y only",
       "custom": "Custom"
     }
-  },
-  "lan_only": {
-    "title": "LAN only mode",
-    "sub": "Turn off QIDI's cloud connection and remote access, as the touchscreen's LAN Only switch does. The Qidi Joy app and QIDI account sign-in don't work while it's on. Fluidd and the slicers keep working on your network.",
-    "change_failed": "LAN only mode couldn't be changed: {{error}}",
-    "unknown_answer": "Unknown answer"
   },
   "about": {
     "title": "Version information",
