@@ -91,6 +91,7 @@ class StatusServiceTests(unittest.TestCase):
         server.start_check = start_check
         server.BUNDLE = root / "vo-macros"
         server.WIFI_SCAN = (sys.executable, "-I", "-S", str(server.BUNDLE / "installer/runtime/wifi_scan.py"))
+        server.WIFI_JOIN = (sys.executable, "-I", "-S", str(server.BUNDLE / "installer/runtime/wifi_join.py"))
         server.RELEASE_METADATA = server.BUNDLE / "RELEASE_METADATA.yaml"
         server.LOGS = cls.paths.printer_data_root / "logs"
         server.CACHE = root / "valve-oil-cache"
@@ -437,6 +438,124 @@ class StatusServiceTests(unittest.TestCase):
                     status, body = self.request("/api/wifi-scan", headers=self.GOOD)
                     self.assertEqual((status, [item["code"] for item in body["blocked_by"]]), (409, [code]))
             self.assertEqual(self.server.Handler.wifi.body()["scan"]["state"], "idle")
+
+    def _wifi_scanned(self) -> object:
+        """A fresh Wi-Fi state whose last scan saw a network of each kind, for this test only."""
+        self._wifi_root()
+        wifi = self.server.Wifi()
+        wifi._scan = {**wifi._scan, "state": "done", "current": {"ssid": "Home", "frequency": 2437, "signal": -50,
+                                                                 "security": "wpa"},
+                      "networks": [{"ssid": "Home", "frequency": 2437, "signal": -50, "security": "wpa", "current": True},
+                                   {"ssid": "Shop", "frequency": 5180, "signal": -60, "security": "wpa", "current": False},
+                                   {"ssid": "Cafe", "frequency": 2412, "signal": -70, "security": "open", "current": False},
+                                   {"ssid": "Office", "frequency": 2412, "signal": -70, "security": "enterprise",
+                                    "current": False},
+                                   {"ssid": "Old", "frequency": 2412, "signal": -70, "security": "wep", "current": False}]}
+        previous = self.server.Handler.wifi
+        self.server.Handler.wifi = wifi
+        self.addCleanup(setattr, self.server.Handler, "wifi", previous)
+        bundle_join = Path(self.server.WIFI_JOIN[-1])
+        bundle_join.parent.mkdir(parents=True, exist_ok=True)
+        bundle_join.write_text("")
+        return wifi
+
+    def test_a_wifi_network_is_joined_as_root_with_the_password_only_on_the_scripts_input(self) -> None:
+        # The join runs the bundle's script as root through systemd-run and hands it the request on its input, so the
+        # password reaches no command line, answer, or log; the outcome stays for the page to show once it's back.
+        wifi = self._wifi_scanned()
+        password = "shop-secret-2"
+        runs, logged = [], []
+
+        def run(command, **kwargs):
+            runs.append((command, kwargs))
+            request = json.loads(kwargs["input"])
+            answer = {"outcome": "joined", "ssid": request["ssid"], "address": "10.0.0.7"} \
+                if request["password"] == password else \
+                {"outcome": "wrong_password", "ssid": request["ssid"], "error": "The network didn't accept the password.",
+                 "restored": True}
+            return subprocess.CompletedProcess(command, 0, json.dumps(answer), "")
+
+        finished = self._finished(wifi, "_join_run")
+        answers = []
+        switched = []
+        with mock.patch.object(self.server.subprocess, "run", side_effect=run), \
+                mock.patch.object(self.server, "log", side_effect=logged.append), \
+                mock.patch.object(self.server, "turn_qidi_wifi_switch_on", side_effect=lambda: switched.append(
+                    self.server.Handler.wifi.body()["join"]["state"]) or True):
+            for attempt in ("wrong-secret-9", password):
+                finished.clear()
+                switched_before = len(switched)
+                status, body = self.request("/api/wifi-join", headers=self.GOOD,
+                                            body=json.dumps({"ssid": "Shop", "password": attempt}).encode())
+                answers.append(body)
+                self.assertEqual((status, body["join"]["state"], body["scan_allowed"]), (202, "joining", False))
+                self.assertEqual([item["code"] for item in body["blocked_by"]], ["join_running"])
+                self.assertTrue(finished.wait(5))
+                answers.append(self.request("/api/wifi", method="GET")[1])
+                # QIDI's touchscreen Wi-Fi switch is turned on only once a join has worked, when network 0 is the
+                # joined network, so the app keeps Wi-Fi on at its next start instead of turning it off.
+                self.assertEqual(len(switched) - switched_before, 1 if attempt == password else 0)
+        failed, joined = answers[1]["join"], answers[3]["join"]
+        self.assertEqual((failed["state"], failed["outcome"], failed["error"], failed["address"]),
+                         ("failed", "wrong_password", "The network didn't accept the password.", None))
+        self.assertEqual((joined["state"], joined["outcome"], joined["ssid"], joined["address"]),
+                         ("joined", "joined", "Shop", "10.0.0.7"))
+        self.assertEqual(answers[3]["scan"]["current"]["ssid"], "Shop")
+        self.assertEqual([n["ssid"] for n in answers[3]["scan"]["networks"] if n["current"]], ["Shop"])
+        command, kwargs = runs[0]
+        self.assertEqual(command[:len(self.server.SYSTEMD_RUN)], list(self.server.SYSTEMD_RUN))
+        self.assertEqual(command[-len(self.server.WIFI_JOIN):], list(self.server.WIFI_JOIN))
+        for command, kwargs in runs:
+            self.assertNotIn("password", " ".join(command))
+            self.assertTrue(any(secret in kwargs["input"] for secret in ("wrong-secret-9", password)))
+        shown = json.dumps(answers) + "\n".join(logged)
+        for secret in ("wrong-secret-9", password):
+            self.assertNotIn(secret, shown)
+
+        # An open network is joined without a password, whatever the page sends.
+        finished.clear()
+        with mock.patch.object(self.server.subprocess, "run", side_effect=run) as started, \
+                mock.patch.object(self.server, "turn_qidi_wifi_switch_on", return_value=False):
+            self.request("/api/wifi-join", headers=self.GOOD, body=b'{"ssid": "Cafe", "password": "ignored-1"}')
+            self.assertTrue(finished.wait(5))
+        self.assertIsNone(json.loads(started.call_args.kwargs["input"])["password"])
+
+        # The switch is written as the touchscreen writes it, through QIDI Moonraker's config update, and only when
+        # it's off, as the app reconnects Wi-Fi on every write.
+        written = {"status": "success", "result": {"general.wlan": "1"}}
+        never_set = {"status": "error", "message": "Config item 'general.wlan' not found"}  # as on a Plus 5
+        for current, writes in (("0", 1), ("1", 0), (None, 0)):
+            selected = never_set if current is None else {"status": "success", "result": {"general.wlan": current}}
+            answers = [io.BytesIO(json.dumps({"result": answer}).encode()) for answer in (selected, written)]
+            with self.subTest(current=current), \
+                    mock.patch.object(self.server.urllib.request, "urlopen", side_effect=answers) as urlopen:
+                self.assertTrue(self.server.turn_qidi_wifi_switch_on())
+            sent = [call.args[0] for call in urlopen.call_args_list]
+            self.assertEqual(len(sent), 1 + writes)
+            self.assertEqual(sent[0].full_url, f"{self.server.MOONRAKER}/server/database/config/select")
+            if writes:
+                self.assertEqual((sent[1].full_url, sent[1].get_method(), json.loads(sent[1].data)),
+                                 (f"{self.server.MOONRAKER}/server/database/config/update", "POST",
+                                  {"section": "general", "key": "wlan", "value": "1"}))
+
+    def test_a_wifi_join_is_refused_during_a_print_and_for_a_network_it_cant_join(self) -> None:
+        wifi = self._wifi_scanned()
+        with mock.patch.object(self.server.subprocess, "run", side_effect=AssertionError("joined")):
+            for live, code in ((("printing",), "printing"), (None, "printer_state_unknown")):
+                with self.subTest(code=code), mock.patch.object(type(self), "live", live):
+                    status, body = self.request("/api/wifi-join", headers=self.GOOD,
+                                                body=b'{"ssid": "Shop", "password": "shop-secret-2"}')
+                    self.assertEqual((status, [item["code"] for item in body["blocked_by"]]), (409, [code]))
+            for request in ({"ssid": "Gone", "password": "any-secret-1"}, {"ssid": "Office", "password": "any-secret-1"},
+                            {"ssid": "Old", "password": "any-secret-1"}, {"ssid": "Shop"},
+                            {"ssid": "Shop", "password": "short"}, {"ssid": "Shop", "password": "x" * 64},
+                            {"ssid": "Shop", "password": "any-secret-1", "hidden": True}, {"ssid": ""}):
+                with self.subTest(request=request):
+                    status, body = self.request("/api/wifi-join", headers=self.GOOD, body=json.dumps(request).encode())
+                    self.assertEqual(status, 400)
+                    self.assertNotIn("password\": \"", json.dumps(body))
+            self.assertEqual(self.request("/api/wifi-join", method="GET")[0], 405)
+        self.assertEqual(wifi.body()["join"]["state"], "idle")
 
     def test_only_exclusive_locks_block_actions_with_the_correct_reason(self) -> None:
         # Linux's /proc/locks, as a print start in Klipper (READ) and an installer run (WRITE) leave it.

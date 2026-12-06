@@ -41,7 +41,10 @@ class Control:
     """One connection to wpa_supplicant's control socket, as libwpa_client makes it: a datagram socket bound to a
     path of our own, which wpa_supplicant answers."""
 
-    def __init__(self, path: Path, folder: str, name: str) -> None:
+    allowed: tuple[str, ...] = COMMANDS
+
+    def __init__(self, path: Path, folder: str, name: str, allowed: tuple[str, ...] = COMMANDS) -> None:
+        self.allowed = allowed
         self.local = os.path.join(folder, name)
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
         try:
@@ -52,8 +55,10 @@ class Control:
             raise
 
     def request(self, command: str, timeout: float = REQUEST_TIMEOUT) -> str:
-        if command not in COMMANDS:
-            raise ValueError(command)
+        # Only the command's name is checked and named, so a refused command can't put a password in an error.
+        verb = command.split(" ", 1)[0]
+        if verb not in self.allowed:
+            raise ValueError(verb)
         self.sock.sendall(command.encode("ascii"))
         deadline = time.monotonic() + timeout
         while True:

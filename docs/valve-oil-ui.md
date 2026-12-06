@@ -43,8 +43,10 @@ With several printers open in one browser, **Settings → General** sets each on
 
 **Settings → Network** shows whether the printer is on Wi-Fi or Ethernet, with its address on each, and lists the Wi-Fi networks it can reach, strongest first, with the one it's on marked **Connected**. It looks again each time the section opens, and **Scan** looks again. The list comes from the printer's own Wi-Fi, as the touchscreen's Wi-Fi page does. The Smart 5 shows no Ethernet, since its board's Ethernet port is inside the case.
 
-- It doesn't scan while a print is running or paused.
-- To join a network, use the Wi-Fi page on the printer's touchscreen. Valve Oil UI doesn't join networks yet.
+- **Join** beside a network moves the printer to it, after asking for its password when it has one, and turns on the touchscreen's Wi-Fi switch. The printer stays on the network it's on until the new one connects and gets an address. A wrong password, a network that's out of range, or one that doesn't connect within about a minute leaves it on the network it was on, and the section says why.
+- When the page reaches the printer over Wi-Fi, it loses the printer during a join. If the join works, the printer has a new address on the new network, which the section shows when the page can still reach the printer, as over Ethernet. Otherwise, look for the printer on the new network, such as in your router's list of devices or on the touchscreen's Wi-Fi page. If the join fails, the printer is back within two minutes and the section says why.
+- Valve Oil UI doesn't join hidden, enterprise, or WEP networks.
+- It doesn't scan or join while a print is running or paused.
 
 ## Password
 
