@@ -79,18 +79,18 @@ The VO screen SHALL list print files with their time and filaments, start a chos
 - **THEN** the print continues
 
 ### Requirement: Print options on the touchscreen
-Before starting a file, the VO screen SHALL let an operator choose, for that print only, the bed mesh (adaptive, full bed, or any mesh saved in Klipper, by name), timelapse, and the polar cooler on printers that have one, starting from the choices made for the previous print. Choosing SHALL NOT change the defaults other UIs and slicer prints use. While printing, Tune SHALL set the heater targets, speed, flow, Z offset, and the fans the printer has.
+Before starting a file, the VO screen SHALL offer the same one-print choices as VO UI's print dialog, through the same Klipper command. While printing, Tune SHALL set the heater targets, speed, flow, Z offset, and the fans the printer has.
 
 #### Scenario: Box slots or the external spool
 - **WHEN** an operator starts a file from the VO screen with each filament matched to a Box slot or the external spool
 - **THEN** the screen saves each tool's slot and whether the print uses the Box before the print starts, as QIDI's app does, and refuses to start when a filament is matched to an external spool with no filament detected
 
 #### Scenario: Mesh chosen for one print
-- **WHEN** an operator picks full bed or a saved mesh and starts the print
-- **THEN** the print probes the full bed, or uses that mesh and probes no other, and the next print started from VO UI or a slicer uses its usual mesh setting
+- **WHEN** an operator picks a saved mesh on the VO screen and starts the print
+- **THEN** the print uses that mesh and probes no other, and the next print started from VO UI or a slicer uses the printer's mesh setting
 
 ### Requirement: Continue from another slot after a runout
-When a print pauses because a Box slot ran out, the VO screen SHALL show which slot ran out, suggest a slot holding the same filament, and let the operator continue from any loaded slot or load a new spool into the empty one.
+When a print pauses because a Box slot ran out, the VO screen SHALL offer the same continue choices as VO UI, through the same Klipper command.
 
 #### Scenario: Operator picks another slot
 - **WHEN** an operator continues a paused print from another slot

@@ -10,6 +10,7 @@ QIDI's touchscreen app is closed, and this project can only work around it: patc
 - The VO screen is a UI like VO UI, with the same ownership. It reads and controls the printer only through Moonraker, Klipper commands, and Valve Oil's status service, offers a feature only when the printer reports having it, and uses the same commands, guards, and confirmations as VO UI. Updates, uninstall, the switch, the time zone, and Wi-Fi are status-service actions both UIs call.
 - It shows temperatures, loaded filament, and the last print; lists files and starts, pauses, resumes, tunes, and cancels prints; shows the print start as named stages; shows and sets QIDI Box slots; moves the toolhead and sets heaters and fans; shows Klipper's real stop reason with one recovery action; and opens the calibration tools.
 - QIDI's app stays on the printer so the switch and uninstall can return the screen to it.
+- The one-print mesh and polar cooler choices and continuing after a runout come from `choose-mesh-and-polar-cooler-per-print` and `continue-from-another-slot-after-runout`, built in VO UI first. The VO screen offers them once they ship, and offers no print option VO UI doesn't.
 - This ships after three other changes: `take-over-qidi-app-duties` (PR #433), which moves the work QIDI's app does besides drawing into Valve Oil; the release that renames the remote screen's route to `/vo-remote-screen/`; and the VO UI change that adds the system actions above to VO UI and its status service first.
 
 ## Capabilities

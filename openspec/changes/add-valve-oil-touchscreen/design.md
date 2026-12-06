@@ -44,9 +44,9 @@ The VO screen runs as `qidi` with the `video` and `input` groups, like the remot
 
 ### Same ownership as VO UI
 
-The VO screen calls the same Moonraker methods, Klipper commands, and status-service actions as VO UI, with the same guards. Toolhead moves, homing, motors off, and SAVE_CONFIG are refused while printing, and cancel and cool-down ask first. It builds heater, fan, and tool controls from the objects and configuration Klipper reports, not from printer models. Per-print choices (bed mesh, timelapse, polar cooler) apply to that print and leave the saved defaults alone. Presets are VO UI's presets, with its stored shape and G-code. Print-start and runout stages come from Klipper's `print_stats_manager.sub_status`, and calibration results from Klipper's structured status, not from console text. Display settings (brightness, sleep) are kept in Moonraker's database beside VO UI's identity settings. The VO screen starts no subprocess.
+The VO screen calls the same Moonraker methods, Klipper commands, and status-service actions as VO UI, with the same guards. Toolhead moves, homing, motors off, and SAVE_CONFIG are refused while printing, and cancel and cool-down ask first. It builds heater, fan, and tool controls from the objects and configuration Klipper reports, not from printer models. Per-print choices are the ones VO UI's print dialog offers (`choose-mesh-and-polar-cooler-per-print`), sent through the same one-print Klipper command. Presets are VO UI's presets, with its stored shape and G-code. Print-start and runout stages come from Klipper's `print_stats_manager.sub_status`, and calibration results from Klipper's structured status, not from console text. Display settings (brightness, sleep) are kept in Moonraker's database beside VO UI's identity settings. The VO screen starts no subprocess.
 
-Workflows that must survive the screen restarting, such as heating and soaking before a mesh, run in Klipper; the VO screen starts and watches them.
+Workflows that must survive the screen restarting, such as continuing after a runout (`continue-from-another-slot-after-runout`), run in Klipper, and the VO screen starts and watches them.
 
 ### Drawing
 
@@ -72,5 +72,5 @@ The prototype's `vo-touchscreen.service`, its drop-in, and `scripts/deploy_touch
 
 - What other QIDI SOC packages do to `qidi-client.service`. Max 4 `01.01.07.01`'s `postinst` force-enables it only while migrating `/home/mks` to `/home/qidi`, never starts or stops it, leaves its drop-in directory alone, and cleans only `printer_data/config` and `printer_data/model`. Both apps stay enabled under this design, so a forced enable changes nothing. The Max 4 `01.01.07.02`, Plus 5, and Smart 5 packages are unread.
 - The Smart 5 panel's size and rotation.
-- Which printers have a polar cooler, and what "Z all the way up" stops at.
+- What "Z all the way up" stops at.
 - The wording of every screen. The font is Montserrat, as in the USB installer.

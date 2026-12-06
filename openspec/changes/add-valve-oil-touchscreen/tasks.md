@@ -2,7 +2,7 @@
 
 - [ ] 0.1 `take-over-qidi-app-duties` (PR #433) is merged to `dev`, so stopping `qidi-client` loses no duty; verify with `git log origin/dev` and its archived change.
 - [ ] 0.2 The release that renames the remote screen's route to `/vo-remote-screen/` is published; verify the release notes and that `installer/runtime/remote_screen.py` serves the new route.
-- [ ] 0.3 The VO UI change that adds the update check, Wi-Fi setup, and the other features the prototype added to VO UI and its status service is merged; record the status-service endpoints and Klipper commands the VO screen calls in this file's group 4 tasks.
+- [ ] 0.3 PR #503 (update check, Wi-Fi list) is merged, and `choose-mesh-and-polar-cooler-per-print` and `continue-from-another-slot-after-runout` have shipped in VO UI; record the status-service endpoints and Klipper commands the VO screen calls in this file's group 4 tasks.
 
 ## 1. Remove the prototype
 
@@ -26,7 +26,7 @@
 ## 4. Screens
 
 - [ ] 4.1 Moonraker connection and printer model: one connection with thread-safe request ids, subscribing to the fields the screens use, heaters, fans, and tools built from the objects Klipper reports; verify with unit tests against a fake Moonraker for a Max 4, Plus 5, and Smart 5 configuration.
-- [ ] 4.2 Home, Files, the pre-print screen (mesh, timelapse, polar cooler for that print only), the print start stages from `print_stats_manager.sub_status`, Printing, Tune, paused with continue from another slot, and finished; verify with tests that each command matches what VO UI sends and that per-print choices leave the saved defaults unchanged.
+- [ ] 4.2 Home, Files, the pre-print screen with VO UI's one-print choices, the print start stages from `print_stats_manager.sub_status`, Printing, Tune, paused with VO UI's runout continue, and finished; verify with tests that each command matches what VO UI sends and that per-print choices leave the saved defaults unchanged.
 - [ ] 4.3 Box slots, slot setup, load, unload, and drying, using VO UI's filament lists and slot logic; verify a slot set on the screen reads the same in VO UI.
 - [ ] 4.4 Move, homing, temperatures, fans, and presets with VO UI's guards (moves, motors off, and SAVE_CONFIG refused while printing; cancel and cool-down confirmed) and VO UI's preset shape; verify with tests for each guard and for a VO UI preset with an aux fan.
 - [ ] 4.5 The Klipper-stopped screen and Settings: calibration tools offered only when Klipper has them, with results from Klipper's status; updates, update check, uninstall, the switch, the time zone, and Wi-Fi through the status service; display settings in Moonraker's database; verify with tests that the VO screen starts no subprocess.
