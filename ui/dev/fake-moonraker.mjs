@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A fake Moonraker for developing Valve Oil UI without a printer.
 //
-//   node dev/fake-moonraker.mjs [--port 7125] [--scenario printing|idle|box-busy|box-failed|stranded|external-box|no-box]
+//   node dev/fake-moonraker.mjs [--port 7125] [--scenario printing|idle|box-busy|box-failed|stranded|external-box|no-box|runout]
 //                               [--updates none|release-off|firmware-printing|boards|running|failed|interrupted|refused|
 //                                          firmware-failed|firmware-rescue|closed-loop|thr-waiting|reinstall|dev|absent|
 //                                          uninstall-fails]
