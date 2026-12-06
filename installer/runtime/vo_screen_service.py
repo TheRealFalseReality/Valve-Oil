@@ -107,12 +107,16 @@ Type=oneshot
 ExecStart={_CHECK} fallback
 """
 
-# Without the check program, as partway through an uninstall, QIDI's app starts.
+# Without the check program, as partway through an uninstall, QIDI's app starts. QIDI's unit restarts the app
+# always, and systemd 247 restarts even a start the check skipped, every RestartSec, so the drop-in restarts on
+# failure and forces a restart on every exit "always" restarts on: a skipped start stays stopped.
 QIDI_DROPIN_CONTENT = QIDI_DROPIN_MARKER + f"""\
 # QIDI's touchscreen app starts only when it is the touchscreen app chosen, or the VO screen can't run. Installed by
 # Valve Oil.
 [Service]
 ExecCondition=/bin/sh -c 'test ! -e {CHECK_FILE} || exec {_CHECK} qidi-client'
+Restart=on-failure
+RestartForceExitStatus=0 SIGHUP SIGINT SIGTERM SIGPIPE
 """
 
 # The kernel makes the backlight's brightness writable by root only; the VO screen dims and wakes the panel.

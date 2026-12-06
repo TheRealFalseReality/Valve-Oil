@@ -120,6 +120,15 @@ class ChoiceTests(unittest.TestCase):
                                                                                            sys.executable))
         self.assertEqual(subprocess.run(argv, timeout=30).returncode, 0)
 
+    def test_a_skipped_start_of_qidis_app_is_not_restarted(self):
+        # QIDI's unit has Restart=always, which on systemd 247 restarts a start the check skipped every few seconds.
+        # Restart=on-failure doesn't, and forcing a restart on a clean exit and the clean signals keeps every restart
+        # "always" makes for the app itself (measured with transient units on a Max 4's systemd 247).
+        lines = vo_screen_service.QIDI_DROPIN_CONTENT.splitlines()
+        self.assertIn("Restart=on-failure", lines)
+        force = next(line.split("=", 1)[1].split() for line in lines if line.startswith("RestartForceExitStatus="))
+        self.assertEqual(set(force), {"0", "SIGHUP", "SIGINT", "SIGTERM", "SIGPIPE"})
+
     def test_a_vo_screen_that_keeps_failing_gives_the_screen_to_qidis_app_until_the_next_boot(self):
         # systemd marks the VO screen failed once its restarts reach the start limit, or at once when it exits for a
         # panel it can't draw on, and starts the fallback unit.
