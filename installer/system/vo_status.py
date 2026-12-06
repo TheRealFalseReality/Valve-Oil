@@ -32,6 +32,11 @@ API, under nginx's /vo-status/ prefix (schema 1; see STATUS_SCHEMA):
   GET  api/wifi         the printer's network links and the last Wi-Fi scan (see the Wi-Fi body below)
   POST api/wifi-scan    {}; starts a Wi-Fi scan and answers 202 with the Wi-Fi body, or 409 with {"error", "blocked_by"}
                         when scan_allowed is false
+  POST api/password     {"current": "<password>", "new": "<password>"}; changes the printer user's (qidi's) password
+                        once the current one checks out, and answers 200 with {"changed": true}, or with {"error",
+                        "code"}: 400 weak_password (shorter than 8 characters, QIDI's default, or with a colon or a
+                        control character), 403 wrong_password, 409 password_change_running, 500 failed. The password
+                        goes into no log, status, or support bundle.
 POSTs need the X-Valve-Oil: status header and a JSON body, and a same-origin Origin when a browser sends one.
 
 The status: {schema, updated_at, release: {installed, channel, commit}, printer: {id, name, firmware, target_firmware},
@@ -120,6 +125,7 @@ import fcntl
 import ipaddress
 import json
 import os
+import pwd
 import re
 import shutil
 import signal
@@ -300,25 +306,47 @@ CHECK_NOW_BLOCKERS = {"check_running": "an update check is running", **UPDATE_NO
 CHECK_SERVICE_OBJECT = "/org/freedesktop/systemd1/unit/vo_2dauto_2dupdate_2eservice"
 CHECK_STATE_CACHE_SECONDS = 3.0
 # Wi-Fi. QIDI's firmware runs wpa_supplicant on wlan0 (makerbase-wlan0.service), and its touchscreen app scans and joins
-# through wpa_supplicant's control socket. installer/runtime/wifi_scan.py asks the same socket, as root through sudo
-# with the password the installer uses (installer/runtime/sudo.py), for the network wlan0 is on and the networks it
-# sees. It changes no network setting.
+# through wpa_supplicant's control socket. installer/runtime/wifi_scan.py asks the same socket, as root (as_root), for
+# the network wlan0 is on and the networks it sees. It changes no network setting.
 WIFI_INTERFACE = "wlan0"
 ETHERNET_INTERFACE = "eth0"
 NET_CLASS = Path("/sys/class/net")
 WIFI_SCAN = (sys.executable or "/usr/bin/python3", "-I", "-S", str(BUNDLE / "installer/runtime/wifi_scan.py"))
 WIFI_SCAN_TIMEOUT = 45
-SUDO_PASSWORD_ENV = "VO_SUDO_PASSWORD"
-PUBLIC_DEFAULT_SUDO_PASSWORD = "qiditech"
 MAX_NETWORKS = 60
 MAX_SSID = 64
 WIFI_SECURITY = ("open", "wep", "wpa", "enterprise")
+ROOT_REFUSED = ("systemd-run couldn't start it as root; QIDI's firmware lets the qidi user do that without a "
+                "password, unless that was changed on this printer.")
+# The password change (change_password). sudo -v checks the current password, as sudo asks the qidi user for its own;
+# chpasswd, run as root (as_root), sets the new one. Both read it from standard input, so it is on no command line and
+# in no environment.
+PASSWORD_MIN = 8
+PASSWORD_MAX = 128
+PASSWORD_TIMEOUT = 30
+QIDI_DEFAULT_PASSWORD = "qiditech"
 WIFI_BLOCKERS = {
     "scan_running": "a Wi-Fi scan is running",
     "no_wifi_adapter": "this printer has no Wi-Fi adapter",
     "printing": LIVE_BLOCKERS["printing"],
     "printer_state_unknown": "Klipper didn't report whether a print is running",
 }
+
+
+# What needs root starts as root through systemd-run, which QIDI's firmware lets qidi use without a password
+# (openspec/observations/qidi-platform.md, "The qidi password and root"), so it works whatever the qidi password is.
+# --wait and --pipe keep the run's output and exit status here, as if it were this service's child; KillMode=process
+# leaves what the run starts to outlive it running. An installer run started as root keeps a root helper and switches
+# to qidi (installer/runtime/bootstrap.py).
+SYSTEMD_RUN = ("systemd-run", "--quiet", "--wait", "--pipe", "--collect", "--property=KillMode=process")
+AS_ROOT_REFUSED = ("Access denied", "Interactive authentication required", "Failed to start transient")
+
+
+def as_root(command, *, cwd: Path | None = None, env: dict[str, str] | None = None) -> list[str]:
+    """`command` started as root through systemd-run, in `cwd` with `env` added to systemd's environment."""
+    options = [f"--working-directory={cwd}"] if cwd is not None else []
+    options += [f"--setenv={name}={value}" for name, value in (env or {}).items()]
+    return [*SYSTEMD_RUN, *options, *command]
 
 
 def log(message: str) -> None:
@@ -768,20 +796,16 @@ def interface_address(name: str) -> str | None:
 
 
 def run_wifi_scan() -> dict:
-    """{current, networks} from installer/runtime/wifi_scan.py, run as root through sudo; WifiError when it fails.
-
-    sudo reads its password from the first line of input; -k makes it ask every time, so the line is never left for
-    the scan to read."""
+    """{current, networks} from installer/runtime/wifi_scan.py, run as root (as_root); WifiError when it fails."""
     if not Path(WIFI_SCAN[-1]).is_file():
         raise WifiError(UPDATE_NOW_BLOCKERS["installer_missing"] + ".")
-    password = os.environ.get(SUDO_PASSWORD_ENV) or PUBLIC_DEFAULT_SUDO_PASSWORD
     try:
-        done = subprocess.run(["sudo", "-k", "-S", "-p", "", *WIFI_SCAN], input=password + "\n", capture_output=True,
+        done = subprocess.run(as_root(WIFI_SCAN, cwd=BUNDLE), stdin=subprocess.DEVNULL, capture_output=True,
                               text=True, timeout=WIFI_SCAN_TIMEOUT, cwd=str(BUNDLE))
     except subprocess.TimeoutExpired as exc:
         raise WifiError(f"The scan didn't finish within {WIFI_SCAN_TIMEOUT} seconds.") from exc
     except OSError as exc:
-        raise WifiError("sudo couldn't be run.") from exc
+        raise WifiError("systemd-run couldn't be run.") from exc
     try:
         answer = json.loads(done.stdout or "null")
     except ValueError:
@@ -789,8 +813,8 @@ def run_wifi_scan() -> dict:
     if done.returncode != 0 or not isinstance(answer, dict) or "error" in answer:
         if isinstance(answer, dict) and _text(answer.get("error")):
             raise WifiError(_text(answer.get("error")))
-        if "password" in done.stderr.lower() or "sorry" in done.stderr.lower():
-            raise WifiError("sudo didn't accept the printer's default password, which listing Wi-Fi networks needs.")
+        if any(text in done.stderr for text in AS_ROOT_REFUSED):
+            raise WifiError(ROOT_REFUSED)
         raise WifiError("The scan failed.")
     networks = [network for network in map(_network, _records(answer.get("networks"))) if network][:MAX_NETWORKS]
     current = _network(_record(answer.get("current")))
@@ -814,14 +838,77 @@ def _network(item: dict) -> dict | None:
     }
 
 
+class PasswordError(Exception):
+    def __init__(self, status: HTTPStatus, code: str, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.code = code
+
+
+_password_change = threading.Lock()
+
+
+def password_problem(new: str) -> str | None:
+    """Why `new` can't be the password, or None."""
+    if len(new) < PASSWORD_MIN:
+        return f"The new password needs at least {PASSWORD_MIN} characters."
+    if len(new) > PASSWORD_MAX:
+        return f"The new password can have at most {PASSWORD_MAX} characters."
+    if new == QIDI_DEFAULT_PASSWORD:
+        return "The new password can't be QIDI's default."
+    if ":" in new or not new.isprintable():
+        return "The new password can't have a colon or a control character."
+    return None
+
+
+def change_password(current: str, new: str) -> None:
+    """Change the qidi password to `new` once `current` checks out; PasswordError when it doesn't change.
+
+    Neither password is logged or kept."""
+    problem = password_problem(new)
+    if problem:
+        raise PasswordError(HTTPStatus.BAD_REQUEST, "weak_password", problem)
+    if not _password_change.acquire(blocking=False):
+        raise PasswordError(HTTPStatus.CONFLICT, "password_change_running", "A password change is already running.")
+    try:
+        if not current or not current.isprintable() or not current_password_accepted(current):
+            log("Password change refused: the current password was wrong")
+            raise PasswordError(HTTPStatus.FORBIDDEN, "wrong_password", "The current password is wrong.")
+        user = pwd.getpwuid(os.getuid()).pw_name
+        try:
+            done = subprocess.run(as_root(["chpasswd"]), input=f"{user}:{new}\n", stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.PIPE, text=True, timeout=PASSWORD_TIMEOUT)
+        except (OSError, subprocess.SubprocessError):
+            done = None
+        if done is None or done.returncode != 0:
+            refused = done is not None and any(text in done.stderr for text in AS_ROOT_REFUSED)
+            log("Password change failed" + (": systemd-run refused" if refused else ""))
+            raise PasswordError(HTTPStatus.INTERNAL_SERVER_ERROR, "failed",
+                                ROOT_REFUSED if refused else "The password couldn't be changed.")
+        log(f"Changed the {user} password")
+    finally:
+        _password_change.release()
+
+
+def current_password_accepted(password: str) -> bool:
+    """Whether sudo takes `password` as this user's; -k ignores a sudo ticket this service may hold."""
+    try:
+        done = subprocess.run(["sudo", "-k", "-S", "-p", "", "-v"], input=password + "\n", stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, text=True, timeout=PASSWORD_TIMEOUT)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0
+
+
 JOB_NAMES = {"update_now": "Update now", "uninstall": "Uninstall"}
 JOB_STOPPED = {"update_now": "The update stopped before it finished.",
                "uninstall": "The uninstall stopped before it finished."}
 
 
 def start_job(output, job_id: str, command: tuple[str, ...]) -> subprocess.Popen:
-    # A fixed command line runs in its own session, so it outlives this request and a restart of this service; the
-    # shell only records its exit status.
+    # A fixed command line runs as root (as_root), from its own session, so it outlives this request and a restart of
+    # this service; the shell only records its exit status.
+    command = as_root(command, cwd=BUNDLE, env={JOB_ENV: job_id, "PYTHONUNBUFFERED": "1"})
     return subprocess.Popen(
         ["/bin/sh", "-c", '"$@"; echo $? > "$VO_STATUS_RC"', "sh", *command],
         cwd=str(BUNDLE),
@@ -1881,7 +1968,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.OK, self.diagnostics.current())
         elif route == "wifi":
             self._send(HTTPStatus.OK, self.wifi.body())
-        elif route in ("auto-update", "update-now", "uninstall", "klipper", "check-now", "wifi-scan"):
+        elif route in ("auto-update", "update-now", "uninstall", "klipper", "check-now", "wifi-scan", "password"):
             self._send(HTTPStatus.METHOD_NOT_ALLOWED, {"error": "Use POST."}, allow="POST")
         else:
             self._send(HTTPStatus.NOT_FOUND, {"error": "Not found."})
@@ -1935,12 +2022,20 @@ class Handler(BaseHTTPRequestHandler):
                 if body:
                     raise RequestError(HTTPStatus.BAD_REQUEST, "A Wi-Fi scan takes no options.")
                 self._send(HTTPStatus.ACCEPTED, self.wifi.start())
+            elif route == "password":
+                current, new = body.get("current"), body.get("new")
+                if set(body) != {"current", "new"} or not isinstance(current, str) or not isinstance(new, str):
+                    raise RequestError(HTTPStatus.BAD_REQUEST, 'Expected {"current": "...", "new": "..."}.')
+                change_password(current, new)
+                self._send(HTTPStatus.OK, {"changed": True})
             elif route in ("status", "support-bundle", "wifi"):
                 raise RequestError(HTTPStatus.METHOD_NOT_ALLOWED, "Use GET.")
             else:
                 raise RequestError(HTTPStatus.NOT_FOUND, "Not found.")
         except Conflict as exc:
             self._send(HTTPStatus.CONFLICT, {"error": str(exc), "blocked_by": exc.blocked_by})
+        except PasswordError as exc:
+            self._send(exc.status, {"error": str(exc), "code": exc.code})
         except RequestError as exc:
             allow = {"status": "GET", "support-bundle": "GET", "wifi": "GET"}.get(self._route(), "POST") if exc.status == HTTPStatus.METHOD_NOT_ALLOWED else None
             self._send(exc.status, {"error": str(exc)}, allow=allow)
@@ -2008,7 +2103,7 @@ class Handler(BaseHTTPRequestHandler):
         parts = self.path.split("?", 1)[0].split("/")
         if len(parts) == 3 and parts[0] == "" and parts[1] == "api" and parts[2] in (
                 "status", "auto-update", "update-now", "uninstall", "support-bundle", "diagnostics", "klipper",
-                "check-now", "wifi", "wifi-scan"):
+                "check-now", "wifi", "wifi-scan", "password"):
             return parts[2]
         return None
 

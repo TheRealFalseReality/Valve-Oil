@@ -26,7 +26,7 @@ from pathlib import Path
 from . import boot_screen, update_screen
 from .errors import InstallerError
 from .fs_atomic import atomic_delete, atomic_write_text
-from .sudo import SudoError, authenticate_sudo, run_sudo, sudo_command
+from .sudo import SudoError, authenticate_sudo, run_sudo
 
 DEVICE = "/dev/block/by-name/boot"
 SYSTEM_ROOT_ENV = "VO_SYSTEM_ROOT"  # system_optimizations.SYSTEM_ROOT_ENV: a test's stand-in for /
@@ -191,8 +191,8 @@ class Partition:
     def read(self) -> bytes:
         if self.fake:
             return self.path.read_bytes()
-        result = self.run(sudo_command(["cat", str(self.path)]), input=(self.password or "").encode() + b"\n",
-                          capture_output=True, timeout=120)
+        result = run_sudo(["cat", str(self.path)], run=self.run, password=self.password or "", text=False,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
         if result.returncode:
             raise BootLogoError("The boot partition could not be read.")
         return result.stdout

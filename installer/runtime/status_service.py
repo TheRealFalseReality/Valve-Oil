@@ -23,8 +23,8 @@ SERVER_MARKER = "# vo:status-server\n"
 UNIT_MARKER = "# vo:status-unit\n"
 
 # Restarting the unit without the server, before install or after restore, is a clean no-op. Like the add-ons
-# service, the runs it starts use sudo and write system files, so the unit has no sandboxing; KillMode=process lets a
-# running update finish when the service restarts, as the update's own install restarts it.
+# service, the runs it starts run as root through systemd-run and write system files, so the unit has no sandboxing;
+# KillMode=process lets a running update finish when the service restarts, as the update's own install restarts it.
 UNIT_CONTENT = UNIT_MARKER + f"""\
 # Reports Valve Oil's pending updates and switches automatic updates for Fluidd and Valve Oil UI. Installed by Valve Oil.
 [Unit]

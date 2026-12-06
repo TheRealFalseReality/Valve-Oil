@@ -40,7 +40,7 @@ Each Valve Oil release pins the version of every add-on it offers. When you inst
 
 `relink` is for Obico. See [Changing the server or unlinking](#changing-the-server-or-unlinking).
 
-Fluidd uses QIDI's default sudo password to install add-ons. If you've changed the `qidi` user's password, Fluidd's install fails and says so. Run the command above over SSH instead, and enter your password when asked.
+Installing add-ons from Fluidd or Valve Oil UI doesn't need the [`qidi` password](install.md#the-qidi-password). Over SSH, `addons.sh` asks for it when it isn't QIDI's default.
 
 ## OctoEverywhere
 

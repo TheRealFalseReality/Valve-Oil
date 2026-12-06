@@ -518,7 +518,8 @@ def rescue_unit_text(paths, bundle: Path) -> str:
             # The tool next, without the installer's imports.
             f"ExecStart=-{klippy} {bundle / 'scripts/flash_thr_firmware.py'} rescue --record {record} "
             "--printer-idle-confirmed --at-boot\n"
-            f"ExecStart={python} -I -S {bundle / 'installer/runtime/bootstrap.py'} thr-rescue --plain\n"
+            # The installer last, started as root (+) so it keeps a root helper and needs no password (bootstrap.py).
+            f"ExecStart=+{python} -I -S {bundle / 'installer/runtime/bootstrap.py'} thr-rescue --plain\n"
             f"TimeoutStartSec={RESCUE_WAIT_SECONDS}\n\n"
             "[Install]\n"
             "WantedBy=sysinit.target\n")
