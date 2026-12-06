@@ -1,5 +1,5 @@
 """The Wi-Fi networks the printer sees, for Valve Oil's status service (installer/system/vo_status.py), which runs this
-from the installed bundle as root through sudo.
+from the installed bundle as root, through systemd-run.
 
 QIDI's firmware runs wpa_supplicant on wlan0 (makerbase-wlan0.service), and QIDI's touchscreen app scans and joins
 networks through wpa_supplicant's control socket. This asks the same socket for the network wlan0 is on (STATUS),

@@ -44,8 +44,11 @@ With several printers open in one browser, **Settings → General** sets each on
 **Settings → Network** shows whether the printer is on Wi-Fi or Ethernet, with its address on each, and lists the Wi-Fi networks it can reach, strongest first, with the one it's on marked **Connected**. It looks again each time the section opens, and **Scan** looks again. The list comes from the printer's own Wi-Fi, as the touchscreen's Wi-Fi page does. The Smart 5 shows no Ethernet, since its board's Ethernet port is inside the case.
 
 - It doesn't scan while a print is running or paused.
-- Scanning needs the printer's `sudo` password to be QIDI's own, `qiditech`, as [updates](install.md#automatic-updates) do. When it isn't, the scan says so.
 - To join a network, use the Wi-Fi page on the printer's touchscreen. Valve Oil UI doesn't join networks yet.
+
+## Password
+
+**Settings → Password** changes the printer's `qidi` password, after you enter the current one. The new one needs at least 8 characters, can't be QIDI's default, and can't have a colon. See [The `qidi` password](install.md#the-qidi-password).
 
 ## Resuming after a power cut
 
@@ -72,7 +75,7 @@ The **Updates** screen has everything the **Valve Oil** section of Fluidd's Sett
 
 - While an update runs, a banner on every screen says not to turn the printer off. The page reconnects by itself when the printer's services come back.
 - **Report a problem** downloads a support bundle and opens a GitHub bug report. See [Reporting a problem](troubleshooting.md#reporting-a-problem).
-- **Uninstall** runs the same [uninstall](install.md#uninstall) as the installer, without the questions, and puts QIDI's firmware back on the boards. It needs the printer's `sudo` password to be QIDI's own. When it isn't, uninstall over SSH. Fluidd's **Valve Oil** settings don't have it.
+- **Uninstall** runs the same [uninstall](install.md#uninstall) as the installer, without the questions, and puts QIDI's firmware back on the boards. Fluidd's **Valve Oil** settings don't have it.
 - A QIDI firmware update that stopped part way says where, with **Continue the update**.
 - A board Valve Oil doesn't support yet has **Open a support issue** and **Download the report**. See [Boards Valve Oil doesn't support yet](install.md#boards-valve-oil-doesnt-support-yet).
 

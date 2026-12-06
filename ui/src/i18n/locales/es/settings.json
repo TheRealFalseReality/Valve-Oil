@@ -88,6 +88,10 @@
       "label": "Pantalla táctil",
       "sub": "La pantalla de Valve Oil o la de QIDI"
     },
+    "password": {
+      "label": "Contraseña",
+      "sub": "La contraseña qidi de la impresora"
+    },
     "klipper": {
       "label": "Klipper",
       "sub": "Klipper de QIDI o de Valve Oil"
@@ -611,6 +615,27 @@
       "printing": "Hay una impresión en curso o en pausa. No se busca Wi-Fi hasta que termine.",
       "printer_state_unknown": "Klipper no ha indicado si hay una impresión en curso. Podrás buscar cuando lo indique.",
       "other": "No se puede buscar ahora: {{message}}."
+    }
+  },
+  "password": {
+    "title": "Contraseña de la impresora",
+    "footer": "Es la contraseña del usuario qidi de la impresora, para SSH y sudo. Las actualizaciones, la desinstalación, los complementos y la búsqueda de redes Wi-Fi de Valve Oil no la usan, así que siguen funcionando después de cambiarla. Instalar o actualizar Valve Oil por SSH te la pide.",
+    "current": "Contraseña actual",
+    "new": "Contraseña nueva",
+    "confirm": "Repite la contraseña nueva",
+    "rules": "Al menos {{min}} caracteres, distinta de la predeterminada de QIDI y sin dos puntos.",
+    "change": "Cambiar la contraseña",
+    "enter_current": "Escribe la contraseña actual.",
+    "wrong_current": "La contraseña actual no es correcta, así que la contraseña no se cambió.",
+    "needs_newer": "El Valve Oil de esta impresora no puede cambiar la contraseña. Actualiza Valve Oil para cambiarla aquí.",
+    "failed": "La contraseña no se cambió. {{error}}",
+    "changed": "La contraseña se cambió. Usa la nueva para SSH y sudo.",
+    "problem": {
+      "too_short": "La contraseña nueva necesita al menos {{min}} caracteres.",
+      "too_long": "La contraseña nueva puede tener como mucho {{max}} caracteres.",
+      "default": "La contraseña nueva no puede ser la predeterminada de QIDI, qiditech.",
+      "characters": "La contraseña nueva no puede tener dos puntos, tabulaciones, saltos de línea ni otros caracteres invisibles.",
+      "mismatch": "Las contraseñas nuevas no coinciden."
     }
   },
   "printer": {

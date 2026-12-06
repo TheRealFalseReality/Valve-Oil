@@ -456,6 +456,26 @@ def _load_server():
     return load_source("vo_addons_under_test", path)
 
 
+class AddonJobTests(unittest.TestCase):
+    def test_jobs_start_as_root_without_a_password(self):
+        # An add-on change from Valve Oil UI starts as root through systemd-run, so it works after the operator
+        # changed the qidi password; the installer keeps a root helper for its privileged steps.
+        server = _load_server()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        server.STATE_DIR = Path(folder.name)
+        server.JOB_FILE, server.JOB_LOG, server.JOB_RC = (server.STATE_DIR / name for name in ("job.json", "job.log", "job.rc"))
+        catalog = type("Catalog", (), {"reload": lambda self, force=False: None})()
+        with patch.object(server.subprocess, "Popen") as popen, patch.object(server.threading, "Thread"):
+            popen.return_value.pid = 4321
+            server.Jobs(catalog).start("obico", "install")
+        started = popen.call_args.args[0][4:]
+        self.assertEqual(started[:len(server.SYSTEMD_RUN)], list(server.SYSTEMD_RUN))
+        self.assertEqual(started[-5:], [str(server.ADDONS_SH), "install", "obico", "--plain", "--yes"])
+        self.assertNotIn("sudo", started)
+        self.assertNotIn("VO_SUDO_PASSWORD", popen.call_args.kwargs["env"])
+
+
 class SpoolmanSetupTests(unittest.TestCase):
     def setUp(self):
         self.server = _load_server()

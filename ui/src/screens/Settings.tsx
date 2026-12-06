@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from 'react'
-import { Camera, ChevronLeft, ChevronRight, Cpu, Film, Folder, Info, Layers, Move, Printer, Puzzle, RefreshCw, SlidersHorizontal, Tablet, Thermometer, Wifi } from 'lucide-react'
+import { Camera, ChevronLeft, ChevronRight, Cpu, Film, Folder, Info, KeyRound, Layers, Move, Printer, Puzzle, RefreshCw, SlidersHorizontal, Tablet, Thermometer, Wifi } from 'lucide-react'
 import { PageHeader, Spinner } from '../components/ui'
 import { href, useSubPath } from '../lib/router'
 import { useConnected, usePrinter } from '../state/printer'
@@ -16,6 +16,7 @@ import { AddonsSettings } from '../components/settings/Addons'
 import { KlipperSettings } from '../components/settings/Klipper'
 import { TouchscreenSettings } from '../components/settings/Touchscreen'
 import { NetworkSettings } from '../components/settings/Network'
+import { PasswordSettings } from '../components/settings/Password'
 import { PrinterSettings } from '../components/settings/PrinterSettings'
 import { AboutSettings } from '../components/settings/About'
 
@@ -39,6 +40,7 @@ const SECTIONS: Section[] = [
   { id: 'addons', key: 'addons', icon: <Puzzle size={I} />, body: () => <AddonsSettings /> },
   { id: 'network', key: 'network', icon: <Wifi size={I} />, body: () => <NetworkSettings /> },
   { id: 'touchscreen', key: 'touchscreen', icon: <Tablet size={I} />, body: () => <TouchscreenSettings /> },
+  { id: 'password', key: 'password', icon: <KeyRound size={I} />, body: () => <PasswordSettings /> },
   { id: 'klipper', key: 'klipper', icon: <Cpu size={I} />, body: () => <KlipperSettings /> },
   { id: 'about', key: 'about', icon: <Info size={I} />, body: () => <AboutSettings /> },
 ]

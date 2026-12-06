@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -283,6 +284,73 @@ class StatusServiceTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, net, True)
         return net
 
+    def test_update_now_and_uninstall_start_as_root_without_a_password(self) -> None:
+        # They start as root through systemd-run, so they work after the operator changed the qidi password; the
+        # installer keeps a root helper for its privileged steps. The shell around it records the exit status.
+        server = _load_server()
+        for command in (server.UPDATE_NOW, server.UNINSTALL):
+            with self.subTest(command=command[-3]), mock.patch.object(server.subprocess, "Popen") as popen, \
+                    tempfile.TemporaryFile() as output:
+                server.start_job(output, "job-1", command)
+            argv, kwargs = popen.call_args.args[0], popen.call_args.kwargs
+            started = argv[4:]
+            self.assertEqual(started[:len(server.SYSTEMD_RUN)], list(server.SYSTEMD_RUN))
+            self.assertIn(f"--setenv={server.JOB_ENV}=job-1", started)
+            self.assertEqual(started[-len(command):], list(command))
+            self.assertNotIn("sudo", started)
+            self.assertNotIn("VO_SUDO_PASSWORD", kwargs["env"])
+            self.assertTrue(kwargs["start_new_session"])
+
+    def test_password_changes_only_after_the_current_one_and_is_never_kept(self) -> None:
+        # The operator changes the qidi password from Valve Oil UI. A wrong current password or a weak new one changes
+        # nothing; neither password reaches a command line, the service's log, the status, or the support bundle.
+        current, new = "old-Secret-1", "new-Secret-2"
+        runs, logged = [], []
+        accepted = {"password": current}
+
+        def run(command, **kwargs):
+            runs.append((list(command), kwargs.get("input")))
+            if command[0] == "sudo":
+                return subprocess.CompletedProcess(command, 0 if kwargs.get("input") == accepted["password"] + "\n" else 1)
+            return subprocess.CompletedProcess(command, 0, None, "")
+
+        def post(body: dict) -> tuple[int, dict]:
+            return self.request("/api/password", headers=self.GOOD, body=json.dumps(body).encode())
+
+        with mock.patch.object(self.server.subprocess, "run", side_effect=run), \
+                mock.patch.object(self.server, "log", side_effect=logged.append):
+            for weak in ("", "short", "qiditech", "has:colon-in-it", "line\nbreak-in-it", "x" * 129):
+                with self.subTest(weak=weak):
+                    status, body = post({"current": current, "new": weak})
+                    self.assertEqual((status, body["code"]), (400, "weak_password"))
+            self.assertEqual(runs, [])
+            for body in ({"current": current}, {"current": current, "new": new, "user": "root"}, {"current": 1, "new": new}):
+                self.assertEqual(post(body)[0], 400)
+            self.assertEqual(self.request("/api/password", method="GET")[0], 405)
+
+            status, body = post({"current": "not-it-at-all", "new": new})
+            self.assertEqual((status, body["code"]), (403, "wrong_password"))
+            self.assertEqual([command[0] for command, _ in runs], ["sudo"])
+
+            runs.clear()
+            status, body = post({"current": current, "new": new})
+            self.assertEqual((status, body), (200, {"changed": True}))
+            (check, check_input), (change, change_input) = runs
+            self.assertEqual((check[:2], check_input), (["sudo", "-k"], current + "\n"))
+            self.assertEqual(change[:len(self.server.SYSTEMD_RUN)], list(self.server.SYSTEMD_RUN))
+            self.assertEqual(change[-1], "chpasswd")
+            self.assertTrue(change_input.endswith(f":{new}\n"))
+            status_body = json.dumps(self.request("/api/status", method="GET")[1])
+            with urllib.request.urlopen(self.base + "/api/support-bundle", timeout=5) as response:
+                bundle = response.read()
+        with zipfile.ZipFile(io.BytesIO(bundle)) as archive:
+            files = b"".join(archive.read(name) for name in archive.namelist())
+        for password in (current, new):
+            self.assertFalse(any(password in " ".join(command) for command, _ in runs))
+            self.assertFalse(any(password in line for line in logged))
+            self.assertNotIn(password, status_body)
+            self.assertNotIn(password.encode(), files)
+
     def test_a_link_with_only_a_self_assigned_address_is_not_connected(self) -> None:
         # The Smart 5's Ethernet reports a link with only 169.254.x.x, the address it gives itself when no network
         # answers; it isn't on a network.
@@ -308,8 +376,8 @@ class StatusServiceTests(unittest.TestCase):
         self.assertEqual(body["wifi"]["address"], "192.168.1.20")
 
     def test_wifi_networks_are_listed_as_root_without_a_password_in_any_answer(self) -> None:
-        # Listing runs the bundle's scan as root, through sudo with the printer's default password on its input; the
-        # password never reaches an answer, and what the scan prints is checked before it's passed on.
+        # Listing runs the bundle's scan as root through systemd-run, which needs no password, so it works after the
+        # operator changed the qidi password; what the scan prints is checked before it's passed on.
         self._wifi_root()
         wifi = self.server.Handler.wifi
         scanned = {"current": {"ssid": "Home:Upstairs", "frequency": 5180, "signal": -61, "security": "wpa",
@@ -340,9 +408,10 @@ class StatusServiceTests(unittest.TestCase):
             self.assertTrue(finished.wait(5))
             body = self.request("/api/wifi", method="GET")[1]
         command, kwargs = runs[0]
-        self.assertEqual(command[:5], ["sudo", "-k", "-S", "-p", ""])
-        self.assertEqual(command[5:], list(self.server.WIFI_SCAN))
-        self.assertEqual(kwargs["input"], "qiditech\n")
+        self.assertEqual(command[:len(self.server.SYSTEMD_RUN)], list(self.server.SYSTEMD_RUN))
+        self.assertEqual(command[-len(self.server.WIFI_SCAN):], list(self.server.WIFI_SCAN))
+        self.assertNotIn("sudo", command)
+        self.assertIsNone(kwargs.get("input"))
         self.assertEqual(body["scan"]["state"], "done")
         self.assertEqual(body["scan"]["current"], {"ssid": "Home:Upstairs", "frequency": 5180, "signal": -61,
                                                    "security": "wpa"})
@@ -352,15 +421,15 @@ class StatusServiceTests(unittest.TestCase):
         self.assertNotIn("qiditech", json.dumps(body))
         self.assertNotIn("bssid", json.dumps(body))
 
-        # sudo refusing the password is said as such.
+        # systemd-run refused, as where polkit no longer lets qidi start units, is said as such.
         finished.clear()
-        refused = subprocess.CompletedProcess([], 1, "", "Sorry, try again.\nsudo: 1 incorrect password attempt\n")
+        refused = subprocess.CompletedProcess([], 1, "", "Failed to start transient service unit: Access denied\n")
         with mock.patch.object(self.server.subprocess, "run", return_value=refused):
             self.request("/api/wifi-scan", headers=self.GOOD)
             self.assertTrue(finished.wait(5))
         scan = self.request("/api/wifi", method="GET")[1]["scan"]
         self.assertEqual(scan["state"], "failed")
-        self.assertIn("default password", scan["error"])
+        self.assertIn("systemd-run", scan["error"])
         self.assertEqual(scan["networks"], body["scan"]["networks"])  # the last list stays
 
     def test_wifi_is_never_scanned_during_a_print_or_without_an_adapter(self) -> None:
