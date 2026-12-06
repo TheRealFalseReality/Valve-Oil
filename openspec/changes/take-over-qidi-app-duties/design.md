@@ -45,7 +45,7 @@ QIDI's `extensions` component serves `/api/qidiclient/*` from the only agent con
 Through the same connection and one status subscription, the agent service:
 
 - records `print_state.*` exactly as the app does: the same 19 keys and string forms, written when the file position has moved more than 1024 bytes, only the fields that changed, with the app's per-print reset, so QIDI's `power_off_print` and the resume prompts behave as with the stock app;
-- after `Lost communication with MCU`, `Heater extruder not heating at expected rate`, or `Move queue overflow` during a print past layer 1, restarts Klipper's firmware, waits for it as the app does, and resumes with `power_off_print`;
+- after `Lost communication with MCU`, `Heater extruder not heating at expected rate`, or `Move queue overflow` during a print past layer 1, restarts Klipper's firmware, waits for it as the app does, and resumes with `power_off_print`. Unlike the app, when Klipper comes back stopped with `Failed automated reset of MCU`, it restarts Klipper's firmware once more, as that error asks. On the Plus 5, a Box whose USB link dropped for 2 s without losing power stopped the print at its next color change with `Lost communication with MCU 'mcu_box1'`, and the first restart only reset the Box, so the app's single restart would leave Klipper stopped;
 - saves `box_count` after it connects, when Klipper becomes ready, and when a Box connects or disconnects, from the USB Boxes connected, as the app does;
 - keeps the app's error list from Klipper's state and warnings with QIDI's codes and texts (`QIDI_Client/resource/qidi_client_error`), answers `get_all_error_list`, and sends each addition and removal as `ui_assistant_message_update` to Moonraker's clients. The app's cloud MQTT and P2P entries are left out, since with LAN-only mode on the app reported neither, and so are its AI detection entries, since nothing reports to them with QIDI's AI service off.
 
@@ -113,6 +113,6 @@ Uninstall restores QIDI's app bytes, removes Valve Oil's services, the block, th
 
 ## Open Questions
 
-- Who calls `/api/qidiclient/*` and `get_all_error_list` on the LAN in practice; both are answered either way.
+- Who calls `/api/qidiclient/*` and `get_all_error_list` on the LAN in practice; both are answered either way. Nothing called either on the Plus 5 from 2026-11-29 to 2026-12-06, by `moonraker.log`.
 - When the app zeroes `box_count` for a Box that needs firmware.
 - Whether the stock app's record also keeps the layer of the cut through a resumed print. After QIDI's power-loss resume on the Plus 5 `01.01.02.02`, `print_stats.info.current_layer` stayed empty for the rest of the print, so `print_state.current_layer` kept the cut's layer while `file_position` moved on, and the touchscreen showed layer 0.

@@ -30,6 +30,11 @@ While a print runs, Valve Oil SHALL record the print state QIDI's Moonraker resu
 - **WHEN** Klipper stops with `Lost communication with MCU` during a print past its first layer
 - **THEN** Klipper's firmware is restarted and the print resumes as with the stock app
 
+#### Scenario: A board kept Klipper's configuration through the restart
+- **WHEN** Klipper comes back from that restart stopped with `Failed automated reset of MCU`, as after a Box's USB link dropped without the Box losing power
+- **THEN** Klipper's firmware is restarted once more, and the print resumes once Klipper is ready
+- **AND** Klipper stopped by any other error after the restart is left stopped, without the print resumed
+
 ### Requirement: The printer stays off QIDI's servers
 On every install, whichever touchscreen app is installed, Valve Oil SHALL keep every program on the printer from reaching QIDI's servers and the third-party services QIDI's software uses, from before QIDI's app and Moonraker start, and SHALL NOT block the printer's network, other internet hosts, or the services of add-ons the operator installs. Valve Oil SHALL keep QIDI's LAN-only mode on.
 

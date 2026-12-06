@@ -570,6 +570,8 @@ RESUME_POLL_SECONDS = 1.0
 RESUME_STOP_SECONDS = 60.0
 # Klipper states in which no print can be running.
 STOPPED = ("error", "shutdown")
+# Klipper's error when it had to reset a board that still held its configuration; it asks for FIRMWARE_RESTART again.
+FAILED_RESET = "Failed automated reset of MCU"
 RESUME_START_SECONDS = 300.0
 
 
@@ -584,7 +586,10 @@ class ErrorResume:
     its first layer, it waits for Klipper to have stopped (Moonraker's klippy_state shutdown or error; the app waits
     for its own "error" state), sends FIRMWARE_RESTART, waits 2 s and then for Klipper to be ready, waits
     RESUME_SETTLE_SECONDS more and for ready again, and resumes with printer.print.power_off_print, as the app does.
-    A wait that runs past its limit gives the resume up, so Klipper left stopped or never ready again is left as it is.
+    Unlike the app, when Klipper comes back stopped with "Failed automated reset of MCU", as it does when a board
+    whose USB link dropped without losing power still holds Klipper's configuration, it sends FIRMWARE_RESTART once
+    more, as that error asks. A wait that runs past its limit gives the resume up, so Klipper left stopped or never
+    ready again is left as it is.
     """
 
     def __init__(self, context, *, sleep=asyncio.sleep):
@@ -641,20 +646,48 @@ class ErrorResume:
         if state not in STOPPED:
             raise PrintRunning(f"Klipper is {state or 'unreachable'}")
 
+    async def _failed_reset(self):
+        """Whether Klipper stopped at its start after resetting a board that still held its configuration."""
+        try:
+            info = await self.context.call("printer.info")
+        except Exception:
+            return False
+        return FAILED_RESET in str((info or {}).get("state_message") or "")
+
+    async def _ready_after_restart(self, retry):
+        """"ready" once Klipper is ready, "retry" when retry is allowed and Klipper asks for another FIRMWARE_RESTART,
+        or None after RESUME_START_SECONDS."""
+        waited = 0.0
+        while True:
+            state = await self._klippy_state()
+            if state == "ready":
+                return "ready"
+            if retry and state == "error" and await self._failed_reset():
+                return "retry"
+            if waited >= RESUME_START_SECONDS:
+                return None
+            await self.sleep(RESUME_POLL_SECONDS)
+            waited += RESUME_POLL_SECONDS
+
     async def resume(self):
         if not await self._wait_for(STOPPED, RESUME_STOP_SECONDS):
             LOG.info("Klipper didn't stop; not resuming")
             return
-        try:
-            await self.ensure_no_print()
-        except PrintRunning as exc:
-            LOG.info("not resuming: %s", exc)
-            return
-        await self.context.gcode("FIRMWARE_RESTART")
-        await self.sleep(2.0)
-        if not await self._wait_for(("ready",), RESUME_START_SECONDS):
-            LOG.info("Klipper wasn't ready again after FIRMWARE_RESTART; not resuming")
-            return
+        for retry in (True, False):
+            try:
+                await self.ensure_no_print()
+            except PrintRunning as exc:
+                LOG.info("not resuming: %s", exc)
+                return
+            await self.context.gcode("FIRMWARE_RESTART")
+            await self.sleep(2.0)
+            outcome = await self._ready_after_restart(retry)
+            if outcome == "ready":
+                break
+            if outcome is None:
+                LOG.info("Klipper wasn't ready again after FIRMWARE_RESTART; not resuming")
+                return
+            LOG.info("Klipper reset a board as it started and asks for FIRMWARE_RESTART again; sending it once more")
         await self.sleep(RESUME_SETTLE_SECONDS)
         if not await self._wait_for(("ready",), RESUME_START_SECONDS):
             LOG.info("Klipper wasn't ready again after FIRMWARE_RESTART; not resuming")

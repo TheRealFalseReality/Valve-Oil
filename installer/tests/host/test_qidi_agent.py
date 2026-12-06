@@ -223,20 +223,27 @@ class PrintStateTests(unittest.TestCase):
 
 
 class KlipperErrorResumeTests(unittest.TestCase):
-    def scenario(self, *, layer, message):
+    def scenario(self, *, layer, message, first_restart="ready"):
         async def go():
             moonraker = FakeMoonraker()
             await moonraker.start()
             context = AGENT.Context("QD_PLUS5", version="1", printer_data="/nonexistent")
-            # Klipper stays shut down from the error until FIRMWARE_RESTART, then starts up and is ready.
+            # Klipper stays shut down from the error until FIRMWARE_RESTART, then starts up and ends as first_restart
+            # has it: ready, stopped by a board that kept its configuration, or stopped by another error. A second
+            # FIRMWARE_RESTART brings it up ready.
             stopped, starting = [], iter(["startup"])
+            messages = {"failed reset": "Failed automated reset of MCU 'mcu_box1'", "error": "ADC out of range"}
             moonraker._answer_original = moonraker._answer
 
             def answer(message):
+                restarts = moonraker.gcode().count("FIRMWARE_RESTART")
                 if message["method"] == "server.info":
-                    if "FIRMWARE_RESTART" in moonraker.gcode():
-                        return {"klippy_state": next(starting, "ready")}
-                    return {"klippy_state": "shutdown" if stopped else "ready"}
+                    if not restarts:
+                        return {"klippy_state": "shutdown" if stopped else "ready"}
+                    state = next(starting, "ready" if restarts > 1 or first_restart == "ready" else "error")
+                    return {"klippy_state": state}
+                if message["method"] == "printer.info":
+                    return {"state": "error", "state_message": messages.get(first_restart, "")}
                 return moonraker._answer_original(message)
             moonraker._answer = answer
 
@@ -261,6 +268,17 @@ class KlipperErrorResumeTests(unittest.TestCase):
         calls, gcode = self.scenario(layer=12, message="Lost communication with MCU 'mcu'")
         self.assertEqual(calls, ["printer.gcode.script", "printer.print.power_off_print"])
         self.assertEqual(gcode, ["FIRMWARE_RESTART"])
+
+    def test_a_board_that_kept_its_configuration_gets_one_more_firmware_restart_and_the_print_resumes(self):
+        calls, gcode = self.scenario(layer=12, message="Lost communication with MCU 'mcu_box1'",
+                                     first_restart="failed reset")
+        self.assertEqual(gcode, ["FIRMWARE_RESTART", "FIRMWARE_RESTART"])
+        self.assertEqual(calls[-1], "printer.print.power_off_print")
+
+    def test_klipper_stopped_by_another_error_after_the_restart_is_left_alone(self):
+        calls, gcode = self.scenario(layer=12, message="Lost communication with MCU 'mcu'", first_restart="error")
+        self.assertEqual(gcode, ["FIRMWARE_RESTART"])
+        self.assertNotIn("printer.print.power_off_print", calls)
 
     def test_first_layer_and_other_errors_are_not_resumed(self):
         self.assertEqual(self.scenario(layer=1, message="Lost communication with MCU 'mcu'")[0], [])

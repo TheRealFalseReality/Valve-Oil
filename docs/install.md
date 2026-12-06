@@ -148,7 +148,7 @@ QIDI's touchscreen app does much more than draw the screen, and two programs doi
 Valve Oil now:
 
 - **Records each print's progress** for resuming after a power cut, as the app did, so the touchscreen's resume offer and QIDI's resume work as before.
-- **Resumes a print after a lost connection to a board,** a heater that didn't heat at the expected rate, or a full move queue, past the print's first layer, by restarting Klipper's firmware and resuming as the app did.
+- **Resumes a print after a lost connection to a board,** a heater that didn't heat at the expected rate, or a full move queue, past the print's first layer, by restarting Klipper's firmware and resuming as the app did. When the restart ends with `Failed automated reset of MCU`, as when a Box's USB link dropped without the Box losing power, Valve Oil restarts Klipper's firmware once more, which the app didn't.
 - **Mounts USB drives** at `USB` in the file list, with the app's settings, and unmounts them when they're removed. QIDI's other USB mounter, which mounted a drive again each time the system saw it, is switched off.
 - **Keeps `MCU_ID.cfg` naming the mainboard,** and removes `SAVE_CONFIG`'s `printer-*.cfg` backups, at startup and when the mainboard connects, as the app did.
 - **Saves the number of USB Boxes** for QIDI's Box macros.
