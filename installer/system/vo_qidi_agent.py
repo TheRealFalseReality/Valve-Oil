@@ -568,7 +568,13 @@ RESUME_SETTLE_SECONDS = 40.0
 RESUME_POLL_SECONDS = 1.0
 # How long each wait may take before the resume is given up: Klipper stopping, and starting again.
 RESUME_STOP_SECONDS = 60.0
+# Klipper states in which no print can be running.
+STOPPED = ("error", "shutdown")
 RESUME_START_SECONDS = 300.0
+
+
+class PrintRunning(Exception):
+    pass
 
 
 class ErrorResume:
@@ -627,9 +633,22 @@ class ErrorResume:
             waited += RESUME_POLL_SECONDS
         return True
 
+    async def ensure_no_print(self):
+        """Raise PrintRunning unless no print can be running: Klipper has stopped, as it does on the errors this
+        resumes from. FIRMWARE_RESTART would end a print that is running. vo_box_monitor checks the same before it
+        restarts Klipper."""
+        state = await self._klippy_state()
+        if state not in STOPPED:
+            raise PrintRunning(f"Klipper is {state or 'unreachable'}")
+
     async def resume(self):
-        if not await self._wait_for(("shutdown", "error"), RESUME_STOP_SECONDS):
+        if not await self._wait_for(STOPPED, RESUME_STOP_SECONDS):
             LOG.info("Klipper didn't stop; not resuming")
+            return
+        try:
+            await self.ensure_no_print()
+        except PrintRunning as exc:
+            LOG.info("not resuming: %s", exc)
             return
         await self.context.gcode("FIRMWARE_RESTART")
         await self.sleep(2.0)

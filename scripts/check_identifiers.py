@@ -33,7 +33,7 @@ VO_NAME = re.compile(r"^_?vo_", re.IGNORECASE)
 MACRO = re.compile(r"^\[gcode_macro ([^\]\s]+)\]", re.MULTILINE)
 REGISTERED = re.compile(r"register_command\(\s*[\"']([A-Za-z0-9_.]+)[\"']")
 SAVED = re.compile(r"\bSAVE_VARIABLE VARIABLE=([A-Za-z_]\w*)\b")
-UNIT = re.compile(r"(?<![\w.{}-])([a-z][\w@-]*(?:\.\d+)?)\.(?:service|timer)\b")
+UNIT = re.compile(r"(?<![\w.{}%-])([a-z][\w@-]*(?:\.\d+)?)\.(?:service|timer)\b")
 STRING = re.compile(r"\"[^\"\n]*\"|'[^'\n]*'")
 # Slicer packs already in operators' profiles call these, so they keep their names.
 SLICER_MACROS = {

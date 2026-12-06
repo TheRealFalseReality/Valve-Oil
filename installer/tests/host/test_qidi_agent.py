@@ -228,12 +228,15 @@ class KlipperErrorResumeTests(unittest.TestCase):
             moonraker = FakeMoonraker()
             await moonraker.start()
             context = AGENT.Context("QD_PLUS5", version="1", printer_data="/nonexistent")
-            states = iter(["ready", "shutdown", "startup", "ready", "ready"])
+            # Klipper stays shut down from the error until FIRMWARE_RESTART, then starts up and is ready.
+            stopped, starting = [], iter(["startup"])
             moonraker._answer_original = moonraker._answer
 
             def answer(message):
                 if message["method"] == "server.info":
-                    return {"klippy_state": next(states, "ready")}
+                    if "FIRMWARE_RESTART" in moonraker.gcode():
+                        return {"klippy_state": next(starting, "ready")}
+                    return {"klippy_state": "shutdown" if stopped else "ready"}
                 return moonraker._answer_original(message)
             moonraker._answer = answer
 
@@ -244,6 +247,7 @@ class KlipperErrorResumeTests(unittest.TestCase):
             await asyncio.wait_for(moonraker.connected.wait(), 2)
             await settle()
             context._status_update(printing(layer=layer))
+            stopped.append(True)
             context._status_update({"webhooks": {"state": "shutdown", "state_message": message}})
             if resume.running is not None:
                 await asyncio.wait_for(resume.running, 2)
