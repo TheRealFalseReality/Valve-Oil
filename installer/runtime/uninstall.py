@@ -4,9 +4,11 @@ import dataclasses
 import shutil
 import subprocess
 import urllib.request
+from pathlib import Path
 
 from .addons_cli import maybe_remove_addons
-from . import boot_logo, box_config, filament_database, klipper_cfg, klipper_tree, messages, patches
+from . import boot_logo, box_config, filament_database, klipper_cfg, klipper_tree, messages, patches, touchscreen
+from . import vo_screen_service
 from .legacy_manual_install import install_started_path
 from .auto_update import (
     SYSTEM_ROOT_ENV,
@@ -22,7 +24,7 @@ from . import firmware_update, thr_firmware
 from .board_firmware import ADMISSION_FILE
 from .board_restore import restore_board_firmware
 from .box_firmware import HOLD_FILE
-from .sudo import SudoError, authenticate_sudo
+from .sudo import SudoError, authenticate_sudo, run_sudo
 from .valve_oil_status import remove_status
 from .backup import (
     build_uninstall_backup_label,
@@ -435,6 +437,9 @@ def _execute_uninstall(
     patch_results = []
     uninstall_counters = _uninstall_counters_template(state)
     uninstall_counters["managed_tree_drift"][0] = 1
+    # Removing the VO screen stops it; QIDI's app takes the touchscreen at the end, if an app was on it.
+    screen_root = touchscreen.system_root(environ)
+    screen_was_running = touchscreen.running(run, screen_root)
     try:
         touched_files = {state_path, include_line_path, saved_variable_verify_marker_path(paths)}
         touched_files.update(paths.printer_data_root / entry.file for entry in state.patch_ledger)
@@ -521,6 +526,8 @@ def _execute_uninstall(
         # QIDI's touchscreen app is back and writes box.cfg again; the Box monitor and its rule are gone with the host
         # changes, and its records go with them.
         box_config.remove_files(paths)
+        # The VO screen's unit went with the host changes; its copy and the operator's choice go too.
+        _remove_vo_screen(paths=paths, reporter=reporter, input_stream=input_stream, environ=environ, run=run)
         # Valve Oil's Klipper is gone with the host changes: the operator's choice, the launcher's record, and Klipper's
         # acknowledgement go with it.
         klipper_tree.remove_state_files(paths.printer_data_root)
@@ -567,6 +574,8 @@ def _execute_uninstall(
     )
     _remove_update_check(paths=paths, reporter=reporter, input_stream=input_stream, environ=environ, run=run)
     _remove_firmware_delivery_state(paths=paths, reporter=reporter, input_stream=input_stream, environ=environ, run=run)
+    _give_touchscreen_to_qidi(paths=paths, reporter=reporter, input_stream=input_stream, environ=environ, run=run,
+                              root=screen_root, was_running=screen_was_running)
     if paths.restart_marker_path.exists():
         maybe_restart_pending_service_if_idle(
             paths=paths,
@@ -638,6 +647,37 @@ def _remove_update_check(*, paths: RuntimePaths, reporter, input_stream, environ
             return
     remove_auto_update_units(environ=environ, run=run, password=password)
 
+
+
+def _remove_vo_screen(*, paths: RuntimePaths, reporter, input_stream, environ, run) -> None:
+    try:
+        touchscreen.remove_choice(paths.printer_data_root)
+    except OSError:
+        pass  # with the VO screen gone, QIDI's app starts whatever the choice says
+    root = touchscreen.system_root(environ)
+    if not (root / vo_screen_service.APP_DIR.lstrip("/")).exists():
+        return
+    try:
+        password = None if root != Path("/") else authenticate_sudo(run=run, environ=environ, reporter=reporter,
+                                                                    input_stream=input_stream)
+        vo_screen_service.remove_app(root=root, sudo=None if password is None else (
+            lambda command: run_sudo(command, run=run, password=password, timeout=120)))
+    except (SudoError, vo_screen_service.VoScreenAppError, OSError) as exc:
+        reason = getattr(exc, "message", None) or str(exc)
+        reporter.line(messages.VO_SCREEN_COPY_NOT_REMOVED.format(path=vo_screen_service.APP_DIR, reason=reason))
+
+
+def _give_touchscreen_to_qidi(*, paths: RuntimePaths, reporter, input_stream, environ, run, root, was_running) -> None:
+    """Once everything else is undone: QIDI's app starts, if a touchscreen app ran when the uninstall began and none
+    runs now. With the VO screen gone, QIDI's app is the one the touchscreen helper starts."""
+    if not was_running or touchscreen.running(run, root):
+        return
+    try:
+        password = authenticate_sudo(run=run, environ=environ, reporter=reporter, input_stream=input_stream)
+        touchscreen.start(paths, sudo=lambda command: run_sudo(command, run=run, password=password, timeout=120),
+                          root=root)
+    except (SudoError, touchscreen.TouchscreenError) as exc:
+        reporter.line(messages.QIDI_APP_NOT_STARTED.format(reason=getattr(exc, "message", None) or exc))
 
 
 def _remove_firmware_delivery_state(*, paths: RuntimePaths, reporter, input_stream, environ, run) -> None:

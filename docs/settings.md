@@ -83,6 +83,14 @@ Fluidd's Settings page has a **Valve Oil** section, and Valve Oil UI an [Updates
 
 See [Installing, updating, and uninstalling](install.md) for the dry run and the OS optimizations.
 
+## Touchscreen
+
+Valve Oil UI's **Settings → Touchscreen** and the VO screen switch the touchscreen between the [VO screen](vo-screen.md) and QIDI's app. Over SSH, an install chooses:
+
+| Command | What it does |
+|---|---|
+| [`~/valve-oil/install.sh --use-vo-screen`, `--keep-stock-screen`](vo-screen.md#which-app-is-on-the-touchscreen) | Installs with the VO screen or QIDI's app on the touchscreen, without asking. Updates keep the app chosen. |
+
 ## QIDI's cloud
 
 **LAN only mode** on Valve Oil UI's **Updates** screen is QIDI's own setting, the same one as the touchscreen's LAN Only switch. On, the printer disconnects from QIDI's cloud and stops QIDI's remote access, so the Qidi Joy app and signing in to a QIDI account don't work; Fluidd, Valve Oil UI, and your slicers keep working on your network. Off, the printer connects to QIDI's cloud again. A change made on the touchscreen shows in Valve Oil UI the next time the page is opened.

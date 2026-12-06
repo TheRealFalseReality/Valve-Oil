@@ -1,7 +1,8 @@
 """python3 -m installer.system.vo_screen: the VO screen on the printer's touchscreen.
 
-It exits non-zero when the panel can't be drawn on or isn't one it draws for, so its service's restart limit and
-fallback hand the touchscreen to QIDI's app.
+It exits with UNSUPPORTED_PANEL for a panel it doesn't draw for, which its service doesn't retry, and non-zero when the
+touchscreen can't be opened, which its service retries up to its start limit. Either way the fallback then hands the
+touchscreen to QIDI's app.
 """
 from __future__ import annotations
 
@@ -9,7 +10,7 @@ import logging
 import os
 import sys
 
-from .app import App, Display, run
+from .app import UNSUPPORTED_PANEL, App, Display, UnsupportedPanel, run
 from .screens import tabs
 from .session import Session
 
@@ -20,6 +21,9 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     try:
         display = Display.open()
+    except UnsupportedPanel as exc:
+        LOG.error("The VO screen can't draw on this touchscreen: %s", exc)
+        return UNSUPPORTED_PANEL
     except OSError as exc:
         LOG.error("The VO screen can't use the touchscreen: %s", exc)
         return 1

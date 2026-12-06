@@ -10,7 +10,7 @@ from dataclasses import replace
 from . import earlier_names
 from .addons_cli import maybe_update_installed_addons
 from . import (boot_logo, boot_path, errors, klipper_cfg, klipper_tree, messages, patches, printer_disruption, progress,
-               safety, update_window)
+               safety, update_window, vo_screen_service)
 from .auto_update import (
     LOCK_HELD_ENV,
     adopt_legacy_enrollment,
@@ -802,6 +802,8 @@ def _execute_install(
     )
     # The update check runs the bundle in the printer user's home; it is this one from now on.
     settle_installed_bundle(paths, environ)
+    # The VO screen runs from a copy of the bundle settled now (vo_screen_service.py).
+    vo_screen_service.settle_app(paths, environ=environ, reporter=reporter, run=run)
     apply_auto_update_answer(paths=paths, reporter=reporter, answer=auto_updates, environ=environ)
     progress.step(progress.RESTART_KLIPPER, reporter)
     if klipper_halted:

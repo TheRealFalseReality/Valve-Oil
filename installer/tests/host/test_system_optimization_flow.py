@@ -17,6 +17,7 @@ from pathlib import Path
 from subprocess import CompletedProcess
 from unittest import mock
 
+from installer.runtime import touchscreen
 from installer.runtime import boot_path, install_flow, messages, system_optimizations
 from installer.runtime import fluidd_box_filaments as fluidd_patch
 from installer.runtime import moonraker_allowed_services, moonraker_spoolman, moonraker_used_extruders
@@ -235,7 +236,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                 addons_service.UNIT,
                 status_service.UNIT,
                 auto_update.TIMER_NAME,
-                "vo-touchscreen.service",
+                "qidi-client.service",
                 box_monitor.UNIT,
                 "crowsnest.service",
                 cpu_tuning.TUNING_UNIT,
@@ -407,7 +408,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             fluidd.write_bytes(fluidd_previous)
             prior_preimage = state.system_ledger["restore_preimages"][cache_id]
             fluidd_preimage = state.system_ledger["restore_preimages"][FLUIDD_BOX_OPERATION]
-            cache_policy = copy.deepcopy({**state.system_ledger, "policy": {"system_optimizations": "disabled", "ai_detection": "unset", "touchscreen": "stock"}})
+            cache_policy = copy.deepcopy({**state.system_ledger, "policy": {"system_optimizations": "disabled", "ai_detection": "unset"}})
             cache_policy["outcomes"][FLUIDD_BOX_OPERATION]["postflight"]["sha256"] = __import__("hashlib").sha256(fluidd_previous).hexdigest()
             # An earlier package version patched only the firmware-version notices; updates finish the patch whatever the
             # OS optimization answer, and keep QIDI's executable for restoration.
@@ -424,7 +425,15 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             self.assertEqual(qidiclient.read_bytes(), qidiclient_patched)
             self.assertEqual(reconciled["restore_preimages"][qidiclient_firmware_popup.OPERATION], qidiclient_preimage)
             # A later failure in a run that switches the touchscreen app between its forms rolls it back to the form it
-            # had, and the next run switches it; QIDI's executable stays the one copy kept for uninstall.
+            # had, and the next run switches it; QIDI's executable stays the one copy kept for uninstall. QIDI's app is
+            # the one on the screen here, and the VO screen isn't running, so the patch restarts QIDI's app.
+            system_printer_data = system_root / "home/qidi/printer_data"  # where the start checks read the choice
+            system_printer_data.mkdir(parents=True, exist_ok=True)
+            for printer_data in (paths.printer_data_root, system_printer_data):
+                touchscreen.write_choice(printer_data, "qidi", "install")
+            host_run(["systemctl", "stop", touchscreen.VO_SCREEN])
+            host_run(["systemctl", "start", touchscreen.QIDI_APP])
+
             def qidiclient_backups():
                 return sorted((paths.printer_data_root / system_optimizations.SYSTEM_BACKUP_DIR).rglob("qidiclient"))
 
@@ -454,6 +463,10 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                 )
                 self.assertEqual(qidiclient.read_bytes(), after)
                 self.assertEqual(qidiclient_backups(), [Path(qidiclient_preimage["backup_path"])])
+            for printer_data in (paths.printer_data_root, system_printer_data):
+                touchscreen.remove_choice(printer_data)
+            host_run(["systemctl", "stop", touchscreen.QIDI_APP])
+            host_run(["systemctl", "start", touchscreen.VO_SCREEN])
             # Runs that change none of them don't recommend another reboot.
             self.assertFalse(paths.reboot_recommended_path.exists())
             self.assertEqual(fluidd.read_bytes(), fluidd_current)

@@ -27,7 +27,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from installer.runtime import (board_firmware, box_config, firmware_update, install_screen, klipper_tree, qidi_package,
-                               safety, update_screen, valve_oil_status)
+                               safety, touchscreen, update_screen, valve_oil_status)
 from installer.runtime.host_reboot import recommend_reboot
 from installer.runtime.system_optimizations import CARRIED_LEDGER_FILE
 from installer.runtime.board_firmware import NEEDS_IMAGE, BoardAdmission, BoardStatus, admission_path
@@ -38,7 +38,7 @@ from installer.runtime.manifest import load_manifest
 from installer.runtime.models import ImagePin
 from installer.runtime.reporter import create_reporter
 from installer.runtime.thr_firmware import ThrFirmwareError
-from installer.tests.helpers import REPO_ROOT, temp_path
+from installer.tests.helpers import REPO_ROOT, fake_vo_screen, temp_path
 
 MANIFEST = load_manifest(REPO_ROOT / "installer/package.yaml")
 # The package's closed-loop driver image, and its pin.
@@ -325,7 +325,8 @@ class Printer:
         self.manifest = replace(MANIFEST, printers=tuple(self.printer if p.id == "max4" else p for p in MANIFEST.printers))
         self.firmware, self.mainboard, self.mirror = firmware, mainboard, mirror
         self.thr = "stock"
-        self.services = dict.fromkeys((*firmware_update.QIDI_SERVICES, firmware_update.TIMER_NAME), "active")
+        self.services = dict.fromkeys((*firmware_update.QIDI_SERVICES[1:], "qidi-client.service", firmware_update.TIMER_NAME),
+                                      "active")
         self.print_state, self.heater, self.free = "standby", 0, 64 * 2 ** 30
         self.reclaimable: dict[str, int] = {}  # what journalctl and apt-get free, by command
         self.dpkg_version = firmware
@@ -677,6 +678,26 @@ class FirmwareUpdateTests(unittest.TestCase):
         self.assertEqual(status.run.state, valve_oil_status.SUCCEEDED)
         self.assertFalse([item for item in status.pending if item.kind == valve_oil_status.FIRMWARE])
         self.assertEqual(firmware_update.load_result(printer.paths)["state"], firmware_update.SUCCEEDED)
+
+    def test_the_vo_screen_stops_for_the_update_and_comes_back_after_it(self):
+        # With the VO screen chosen, it is the app the update stops before drawing its screen, and the one it starts
+        # when it ends; QIDI's app, which the new firmware's package may start or restart, isn't started.
+        printer = Printer(firmware="01.01.06.03", mainboard="02.01.01.11")
+        root = temp_path("firmware-update-vo-screen")
+        fake_vo_screen(root, choice=touchscreen.VALVE_OIL)
+        touchscreen.write_choice(printer.paths.printer_data_root, touchscreen.VALVE_OIL, "install")
+        printer.services.update({touchscreen.VO_SCREEN: "active", touchscreen.QIDI_APP: "inactive"})
+        with patch.object(touchscreen, "system_root", return_value=root):
+            result = printer.start(input_stream=io.StringIO(""))
+        self.assertEqual(result.state, firmware_update.SUCCEEDED, printer.output.getvalue())
+        moves = [event[:2] for event in printer.events if event[0] in ("start", "stop", "screen")
+                 and (event[0] == "screen" or event[1] in touchscreen.UNITS)]
+        self.assertEqual(moves[0], ("stop", touchscreen.VO_SCREEN))
+        self.assertEqual(moves[1][0], "screen")
+        self.assertEqual(moves[-1], ("start", touchscreen.VO_SCREEN))
+        self.assertNotIn(("start", touchscreen.QIDI_APP), moves)
+        self.assertEqual((printer.services[touchscreen.VO_SCREEN], printer.services[touchscreen.QIDI_APP]),
+                         ("active", "inactive"))
 
     def test_update_from_a_mainboard_the_new_klipper_cannot_use_flashes_it_before_klipper_starts(self):
         printer = Printer(firmware="01.01.06.03", mainboard="02.01.01.11")

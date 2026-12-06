@@ -84,6 +84,10 @@
       "label": "Network",
       "sub": "Wi-Fi and Ethernet"
     },
+    "touchscreen": {
+      "label": "Touchscreen",
+      "sub": "The Valve Oil screen or QIDI's"
+    },
     "klipper": {
       "label": "Klipper",
       "sub": "QIDI's or Valve Oil's Klipper"
@@ -454,6 +458,66 @@
         "id_hint": "Enter the 16-character ID of the network to join, from my.zerotier.com."
       }
     }
+  },
+  "touchscreen": {
+    "title": "Touchscreen",
+    "loading": "Asking the printer which app is on the touchscreen…",
+    "unavailable": "Valve Oil's status service isn't answering, so which app is on the touchscreen isn't known.",
+    "not_reported": "This printer's Valve Oil doesn't have the Valve Oil screen. Update Valve Oil to choose the touchscreen app here.",
+    "name": {
+      "valve_oil": "Valve Oil screen",
+      "qidi": "QIDI screen"
+    },
+    "sub": {
+      "valve_oil": "Valve Oil's own touchscreen app. The default.",
+      "qidi": "The touchscreen app QIDI ships with the printer."
+    },
+    "state": {
+      "valve_oil": "The touchscreen shows the Valve Oil screen.",
+      "qidi": "The touchscreen shows the QIDI screen.",
+      "none": "No app is running on the touchscreen.",
+      "switching": "Switching the touchscreen…",
+      "fallback": "The Valve Oil screen is chosen, but the QIDI screen is on the touchscreen."
+    },
+    "fallback": {
+      "failed": "The Valve Oil screen kept stopping, so the QIDI screen took over until the printer restarts. Its last message:",
+      "unsupported_panel": "The Valve Oil screen doesn't support this printer's touchscreen, so the QIDI screen took over until the printer restarts. Its last message:"
+    },
+    "try_again": "Try the Valve Oil screen again",
+    "chosen": "Chosen",
+    "running": "Running",
+    "not_installed": "Not installed on this printer. Run the Valve Oil installer to install it.",
+    "blocked": {
+      "none": "Can't switch right now.",
+      "other": "Can't switch now: {{message}}.",
+      "code": {
+        "printing": "A print is running, paused, or starting. Switch once it finishes.",
+        "printer_state_unknown": "The printer didn't say whether a print is running. Try again in a moment.",
+        "run_in_progress": "A Valve Oil update or uninstall is running. Switch once it finishes.",
+        "installer_busy": "Valve Oil's installer is running. Switch once it finishes.",
+        "check_running": "Valve Oil is checking for updates. Switch once it finishes.",
+        "firmware_update_pending": "A QIDI firmware update hasn't finished. Finish it from Valve Oil's updates first.",
+        "vo_screen_unavailable": "The Valve Oil screen isn't installed on this printer.",
+        "installer_missing": "Valve Oil's installer is missing from the printer."
+      }
+    },
+    "switch_failed": "The touchscreen wasn't switched: {{error}}",
+    "confirm": {
+      "button": "Switch",
+      "valve_oil": {
+        "title": "Use the Valve Oil screen?",
+        "body": "The touchscreen goes blank for a few seconds while the QIDI screen stops and the Valve Oil screen starts. You can switch back here or on the Valve Oil screen."
+      },
+      "qidi": {
+        "title": "Use the QIDI screen?",
+        "body": "The touchscreen goes blank for a few seconds while the Valve Oil screen stops and the QIDI screen starts. You can switch back here."
+      },
+      "retry": {
+        "title": "Try the Valve Oil screen again?",
+        "body": "The QIDI screen stops and the Valve Oil screen starts again. If it stops again, the QIDI screen comes back."
+      }
+    },
+    "footer": "Switching isn't possible during a print. The choice stays through restarts and updates. To install Valve Oil from a USB drive, switch to the QIDI screen first."
   },
   "klipper": {
     "title": "Klipper",

@@ -471,11 +471,49 @@ def fake_klipper_tree(system_root: Path, manifest, firmware: str, *, unit: bool 
     return pinned, patch
 
 
+def fake_vo_screen(root: Path, *, choice: str | None = None) -> Path:
+    """The VO screen as an install leaves it under the system root `root`: its units, the start check, the drop-in on
+    QIDI's app, and a copy with its marker; with `choice`, the operator's choice. Returns printer_data under `root`."""
+    from installer.runtime import touchscreen as screen, vo_screen_service as service
+
+    for path, text in ((service.UNIT_FILE, service.UNIT_CONTENT), (service.FALLBACK_UNIT_FILE, service.FALLBACK_UNIT_CONTENT),
+                       (service.CHECK_FILE, service.check_source()), (service.QIDI_DROPIN_FILE, service.QIDI_DROPIN_CONTENT),
+                       (service.APP_MARKER, "digest\n")):
+        target = root / path.lstrip("/")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+    printer_data = root / "home/qidi/printer_data"
+    printer_data.mkdir(parents=True, exist_ok=True)
+    if choice is not None:
+        screen.write_choice(printer_data, choice, "install")
+    return printer_data
+
+
+def touchscreen_may_start(root: Path, unit: str) -> bool:
+    """Whether systemd starts a touchscreen app under `root`: the VO screen needs its unit file, its copy (its
+    ConditionPathExists=), and its start check; QIDI's app runs the start check of Valve Oil's drop-in while the drop-in
+    and the check are there (installer/runtime/vo_screen_service.py), and starts otherwise."""
+    from installer.runtime import touchscreen as screen, vo_screen_service as service
+
+    check = screen.check_program()
+    if unit == screen.VO_SCREEN:
+        return ((root / service.UNIT_FILE.lstrip("/")).is_file() and (root / service.APP_MARKER.lstrip("/")).is_file()
+                and check.allowed(unit, str(root)))
+    if (root / service.QIDI_DROPIN_FILE.lstrip("/")).is_file() and (root / service.CHECK_FILE.lstrip("/")).is_file():
+        return check.allowed(unit, str(root))
+    return True
+
+
 def fake_host_run(root: Path):
-    """Bounded command fixture for systemd and root-mount interactions."""
+    """Bounded command fixture for systemd and root-mount interactions. The touchscreen apps start only as their start
+    checks allow (touchscreen_may_start)."""
+    from installer.runtime import touchscreen as screen
+
     def service_state(service: str) -> dict:
         path = root / "systemd" / f"{service}.json"
         if not path.exists():
+            if service == screen.VO_SCREEN:
+                return {"exists": True, "service": service, "enabled": "disabled", "active": "inactive"}
             return {"exists": True, "service": service, "enabled": "enabled", "active": "active"}
         return json.loads(path.read_text(encoding="utf-8"))
 
@@ -526,8 +564,15 @@ def fake_host_run(root: Path):
             return result(command)
         if command[:2] in (["systemctl", "start"], ["systemctl", "stop"]):
             service = command[-1]
+            if service == screen.VO_SCREEN and not (root / "etc/systemd/system" / service).exists():
+                return result(command, returncode=5)
             state = service_state(service)
-            state["active"] = "active" if command[1] == "start" else "inactive"
+            # Starting a unit that runs does nothing; one that doesn't runs its start checks first.
+            if command[1] == "stop" or (state["active"] != "active" and service in screen.UNITS
+                                        and not touchscreen_may_start(root, service)):
+                state["active"] = "inactive"
+            else:
+                state["active"] = "active"
             write_service_state(service, state)
             return result(command)
         if command[:2] in (["systemctl", "restart"], ["systemctl", "try-restart"]):
@@ -536,6 +581,11 @@ def fake_host_run(root: Path):
             service = command[-1]
             if service.startswith("vo-") and not (root / "etc/systemd/system" / service).exists():
                 return result(command, returncode=5)
+            if service in screen.UNITS:
+                state = service_state(service)
+                if command[1] == "restart" or state["active"] == "active":
+                    state["active"] = "active" if touchscreen_may_start(root, service) else "inactive"
+                    write_service_state(service, state)
             return result(command)
         if command[:2] == ["systemctl", "daemon-reload"] or command[:2] == ["systemctl", "reset-failed"]:
             return result(command)

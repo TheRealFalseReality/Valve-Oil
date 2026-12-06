@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .auto_update import LOCK_HELD_ENV
-from .board_guard import critical_window, detached
+from .board_guard import SERVICES, critical_window, detached, service_states
 from .board_images import BOARD_MANIFESTS, runs_target_firmware
 from . import printer_disruption
 from .errors import InstallerError
@@ -30,9 +30,7 @@ from .sudo import authenticate_sudo, run_sudo
 from .thr_firmware import ThrFirmwareError, wait_for_thr_printer_ready
 
 SUBJECT = "Box firmware"
-# The board tools refuse to open a port while any of these runs, the update check's timer under its name before
-# 26.11.22.3 too (scripts/flash_box_firmware.py); a timer that isn't installed is skipped.
-SERVICES = ("klipper.service", "qidi-client.service", "vo-auto-update.timer", "tltg-optimized-auto-update.timer")
+# The board tools refuse to open a port while any of board_guard.SERVICES runs (scripts/flash_box_firmware.py).
 BACKUP_DIRECTORY = ".vo_box_firmware_backups"
 # Every printer carries the same Box image, so one manifest pins it for all of them (board_images).
 MANIFEST = BOARD_MANIFESTS["box"][0]
@@ -471,15 +469,7 @@ def run_box_firmware(
             wait_for_thr_printer_ready(paths, urlopen=urlopen, sleep=sleep, clock=clock, reporter=reporter, subject=SUBJECT)
     except ThrFirmwareError as exc:
         raise BoxFirmwareError(str(exc)) from exc
-    states = {}
-    for service in () if services_stopped else SERVICES:
-        result = run(["systemctl", "show", service, "--property=LoadState,ActiveState"], capture_output=True, text=True, timeout=5)
-        values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
-        if service.endswith(".timer") and values.get("LoadState") == "not-found":
-            continue
-        if result.returncode or values.get("LoadState") != "loaded" or values.get("ActiveState") not in {"active", "inactive"}:
-            raise BoxFirmwareError("Cannot establish serial service ownership: " + service)
-        states[service] = values["ActiveState"]
+    states = {} if services_stopped else service_states(run, BoxFirmwareError)
     if action == "rescue" and marker.is_file():
         try:
             states = json.loads(marker.read_text()).get("services") or states

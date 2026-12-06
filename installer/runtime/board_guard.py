@@ -19,6 +19,15 @@ import subprocess
 import threading
 from contextlib import contextmanager
 
+from .touchscreen import RUNNING_STATES, UNITS as TOUCHSCREEN_UNITS, VO_SCREEN
+
+# Stopped while a board is read or flashed, so nothing holds its port and nobody uses the printer: Klipper, the
+# touchscreen app (whichever of the two runs; only it starts again), and the update check's timer, under its name
+# before 26.11.22.3 too. scripts/flash_box_firmware.py and scripts/flash_thr_firmware.py list the same.
+SERVICES = ("klipper.service", *TOUCHSCREEN_UNITS, "vo-auto-update.timer", "tltg-optimized-auto-update.timer")
+# May be absent: the timers, and the VO screen before an install or after an uninstall.
+OPTIONAL_SERVICES = frozenset({VO_SCREEN, "vo-auto-update.timer", "tltg-optimized-auto-update.timer"})
+
 REFUSED = ("Board firmware work is in progress, so Ctrl-C is ignored until Klipper and the touchscreen run again. "
            "Keep the printer powered on.")
 _SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGPIPE)
@@ -86,3 +95,23 @@ def detached(run):
         return run(command, **kwargs)
 
     return call
+
+
+def service_states(run, error) -> dict:
+    """Each present service of SERVICES with its state, "active" or "inactive"; raises error(message) when one can't
+    be read or is between states. A touchscreen app that failed counts as stopped, and one systemd is starting as
+    running."""
+    states = {}
+    for service in SERVICES:
+        result = run(["systemctl", "show", service, "--property=LoadState,ActiveState"], capture_output=True, text=True,
+                     timeout=5)
+        values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+        if service in OPTIONAL_SERVICES and values.get("LoadState") == "not-found":
+            continue
+        active = values.get("ActiveState")
+        if service in TOUCHSCREEN_UNITS:
+            active = "active" if active in RUNNING_STATES else "inactive" if active in ("inactive", "failed") else active
+        if result.returncode or values.get("LoadState") != "loaded" or active not in {"active", "inactive"}:
+            raise error("Cannot establish serial service ownership: " + service)
+        states[service] = active
+    return states

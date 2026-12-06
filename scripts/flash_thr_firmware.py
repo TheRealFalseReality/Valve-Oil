@@ -34,8 +34,12 @@ DEVICE = "/dev/ttyS4"
 UNSUPPORTED_BOOTLOADER = 3
 FELL_BACK = 4
 END_UNCONFIRMED = 5
-# The update check's timer, under its name before 26.11.22.3 too; either may be absent.
-SERVICES = ("klipper.service", "qidi-client.service", "vo-auto-update.timer", "tltg-optimized-auto-update.timer")
+# installer/runtime/board_guard.py SERVICES: Klipper, both touchscreen apps, and the update check's timer, under its
+# name before 26.11.22.3 too. The VO screen and either timer may be absent, and a touchscreen app that failed is stopped.
+SERVICES = ("klipper.service", "vo-screen.service", "qidi-client.service", "vo-auto-update.timer",
+            "tltg-optimized-auto-update.timer")
+OPTIONAL_SERVICES = frozenset({"vo-screen.service", "vo-auto-update.timer", "tltg-optimized-auto-update.timer"})
+STOPPED_STATES = {"vo-screen.service": ("inactive", "failed"), "qidi-client.service": ("inactive", "failed")}
 
 
 def digest(data: bytes) -> str:
@@ -82,14 +86,14 @@ def require_ownership(idle_confirmed: bool, *, at_boot: bool = False) -> None:
             ["systemctl", "show", service, "--property=ActiveState", "--value"],
             capture_output=True, text=True, timeout=5,
         )
-        if result.returncode and service.endswith(".timer"):
+        if result.returncode and service in OPTIONAL_SERVICES:
             load = subprocess.run(
                 ["systemctl", "show", service, "--property=LoadState", "--value"],
                 capture_output=True, text=True, timeout=5,
             )
             if load.stdout.strip() == "not-found":
                 continue
-        if result.returncode or result.stdout.strip() != "inactive":
+        if result.returncode or result.stdout.strip() not in STOPPED_STATES.get(service, ("inactive",)):
             raise ValueError(f"Stop {service} before UART access")
 
 

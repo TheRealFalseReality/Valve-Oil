@@ -55,8 +55,9 @@ from . import wifi_wait
 from . import zram_swap
 from . import printer_disruption
 from . import boot_screen
+from . import touchscreen
+from . import vo_screen_service
 from . import box_config
-from . import touchscreen_service
 from .auto_update import current_auto_update_checksum
 from .errors import InstallerError
 from .firmware import detect_firmware, detect_supported_firmware_best_effort
@@ -153,8 +154,8 @@ SERVICE_NAMES = {
     status_service.UNIT: "the Valve Oil status service",
     box_config.UNIT: "the Valve Oil Box monitor",
     auto_update.TIMER_NAME: "the update check",
-    QIDICLIENT_SERVICE: "the touchscreen",
-    touchscreen_service.UNIT: "the Valve Oil touchscreen",
+    QIDICLIENT_SERVICE: "QIDI's touchscreen app",
+    touchscreen.VO_SCREEN: "the VO screen",
     cpu_governor.SERVICE: "the CPU governor",
     "crowsnest.service": "the camera",
     cpu_tuning.TUNING_UNIT: "QIDI's CPU tuning",
@@ -179,8 +180,9 @@ STEP_LABELS = {
 SERVICE_STEP_NAMES = {"algo_app.service": "QIDI AI detection"}
 # Swap comes up before the services that use memory. nginx goes next so it never serves a removed Fluidd build while
 # Moonraker comes back. The touchscreen app goes last so it reconnects to the restarted Moonraker; the Box monitor starts
-# after it is patched, and waits for the install to end anyway.
-RESTART_ORDER = (zram_swap.UNIT, "nginx.service", MOONRAKER_SERVICE, KLIPPER_SERVICE, remote_screen.UNIT, addons_service.UNIT, status_service.UNIT, auto_update.TIMER_NAME, QIDICLIENT_SERVICE, touchscreen_service.UNIT, box_config.UNIT)
+# after it is patched, and waits for the install to end anyway. Both touchscreen apps restart through
+# touchscreen.restart, which acts on the one the operator chose.
+RESTART_ORDER = (zram_swap.UNIT, "nginx.service", MOONRAKER_SERVICE, KLIPPER_SERVICE, remote_screen.UNIT, addons_service.UNIT, status_service.UNIT, auto_update.TIMER_NAME, *touchscreen.UNITS, box_config.UNIT)
 MOONRAKER_READY_TIMEOUT_SECONDS = 120
 
 
@@ -537,28 +539,58 @@ GUARDED_FILE_PATCHES = {
         skip_unrecognized=True,
         create_if_missing=True,
     ),
-    # Drop-in before unit: restore handles the unit first (disabling & removing it), then removes the drop-in so
-    # qidi-client.service can start cleanly again.
-    touchscreen_service.DROPIN_OPERATION: _GuardedFilePatch(
-        label="QIDI touchscreen disable drop-in",
-        file=lambda spec: touchscreen_service.QIDI_DROPIN_FILE,
-        patch=touchscreen_service.patch_qidi_dropin,
+    # The VO screen's start check goes before the units that run it, and the drop-in that gives it to QIDI's app goes
+    # after the VO screen's unit, so restoration removes the drop-in first and QIDI's app can start once the VO screen
+    # is gone. The drop-in and the rule take effect without a restart: systemd reads the drop-in at the reload, and
+    # udev the rule by itself (vo_screen_service.light_backlight_rule applies it at once).
+    vo_screen_service.CHECK_OPERATION: _GuardedFilePatch(
+        label="touchscreen start check",
+        file=lambda spec: vo_screen_service.CHECK_FILE,
+        patch=vo_screen_service.patch_check,
+        restart_service=None,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+    ),
+    vo_screen_service.FALLBACK_UNIT_OPERATION: _GuardedFilePatch(
+        label="VO screen fallback unit",
+        file=lambda spec: vo_screen_service.FALLBACK_UNIT_FILE,
+        patch=vo_screen_service.patch_fallback_unit,
         restart_service=None,
         missing_message=None,
         skip_unrecognized=True,
         create_if_missing=True,
         reloads_units=True,
     ),
-    touchscreen_service.UNIT_OPERATION: _GuardedFilePatch(
-        label="Valve Oil touchscreen service unit",
-        file=lambda spec: touchscreen_service.UNIT_FILE,
-        patch=touchscreen_service.patch_unit,
-        restart_service=touchscreen_service.UNIT,
+    vo_screen_service.UNIT_OPERATION: _GuardedFilePatch(
+        label="VO screen unit",
+        file=lambda spec: vo_screen_service.UNIT_FILE,
+        patch=vo_screen_service.patch_unit,
+        restart_service=touchscreen.VO_SCREEN,
         missing_message=None,
         skip_unrecognized=True,
         create_if_missing=True,
-        service_unit=touchscreen_service.UNIT,
+        service_unit=touchscreen.VO_SCREEN,
         restart_optional=True,
+    ),
+    vo_screen_service.QIDI_DROPIN_OPERATION: _GuardedFilePatch(
+        label="touchscreen start check drop-in for QIDI's app",
+        file=lambda spec: vo_screen_service.QIDI_DROPIN_FILE,
+        patch=vo_screen_service.patch_qidi_dropin,
+        restart_service=None,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+        reloads_units=True,
+    ),
+    vo_screen_service.BACKLIGHT_RULE_OPERATION: _GuardedFilePatch(
+        label="touchscreen backlight udev rule",
+        file=lambda spec: vo_screen_service.BACKLIGHT_RULE_FILE,
+        patch=vo_screen_service.patch_backlight_rule,
+        restart_service=None,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
     ),
     # The monitor does nothing unless the touchscreen app has Valve Oil's Box detector patch. Started at install, it
     # waits for the install to end, then records the Boxes' numbers from box.cfg.
@@ -955,7 +987,8 @@ def maybe_emit_system_dry_run(
                         addons_service.UNIT: " and restart the add-ons service",
                         status_service.UNIT: " and restart the Valve Oil status service",
                         auto_update.TIMER_NAME: " and schedule the update check",
-                        QIDICLIENT_SERVICE: " and restart the touchscreen app",
+                        QIDICLIENT_SERVICE: " and restart QIDI's touchscreen app if it is the one running",
+                        touchscreen.VO_SCREEN: " and restart the VO screen if it is the one running",
                         zram_swap.UNIT: " and start zram swap",
                         cpu_governor.SERVICE: " and apply the CPU governor",
                         "crowsnest.service": " and restart the camera",
@@ -2050,8 +2083,8 @@ def resolve_policy(
         question=messages.AI_DETECTION_PROMPT,
         instruction=messages.AI_DETECTION_PROMPT_INSTRUCTION,
     ):
-        return {**policy, "system_optimizations": "enabled", "ai_detection": "disable"}
-    return {**policy, "system_optimizations": "enabled", "ai_detection": "keep_enabled"}
+        return {"system_optimizations": "enabled", "ai_detection": "disable"}
+    return {"system_optimizations": "enabled", "ai_detection": "keep_enabled"}
 
 
 def ai_detection_running(manifest: Manifest, *, paths: RuntimePaths, environ: dict[str, str],
@@ -2115,19 +2148,6 @@ def apply_system_optimizations(
     )
     # Units, files, and Klipper-side .pth files from releases before 26.11.22.3 go before their replacements start.
     retire_earlier_names(root=root, sudo_password=sudo_password, run=run, reporter=reporter, folders=False)
-    if policy.get("touchscreen") == "stock":
-        retired_ts = False
-        outcomes_map = ledger.get("outcomes") if isinstance(ledger.get("outcomes"), dict) else {}
-        for ts_op in (touchscreen_service.UNIT_OPERATION, touchscreen_service.DROPIN_OPERATION):
-            if ts_op in restore_preimages:
-                _restore_guarded_file(
-                    GUARDED_FILE_PATCHES[ts_op], restore_preimages.pop(ts_op),
-                    paths=paths, root=root, sudo_password=sudo_password, run=run, restarts=restarts,
-                )
-                outcomes_map.pop(ts_op, None)
-                retired_ts = True
-        if retired_ts:
-            restarts.request(QIDICLIENT_SERVICE, required=False)
     selected_ids = _selected_operation_ids(spec, policy)
     if "qidiclient_static_gifs" in selected_ids:
         _validate_qidiclient_archive(paths.installer_root / spec.qidiclient_static_gifs.archive, spec.qidiclient_static_gifs.sha256)
@@ -3948,9 +3968,17 @@ class _ServiceRestarts:
             run_sudo_or_raise(["systemctl", "daemon-reload"], messages.SYSTEM_OPTIMIZATIONS_FAILED, run=self._run, password=self._sudo_password or "")
         if MOONRAKER_SERVICE in pending:
             # QIDI's touchscreen app reports "Printer service failed to start" after about 50 s
-            # without Moonraker and keeps showing it until the app restarts.
-            pending.setdefault(QIDICLIENT_SERVICE, False)
+            # without Moonraker and keeps showing it until the app restarts; the VO screen reconnects the same way.
+            for unit in touchscreen.UNITS:
+                pending.setdefault(unit, False)
+        touchscreen_done = False
         for service in sorted(pending, key=_restart_rank):
+            if service in touchscreen.UNITS:
+                # Both apps restart as one step, on the app the operator chose.
+                if not touchscreen_done:
+                    touchscreen_done = True
+                    self._restart_touchscreen({unit: pending[unit] for unit in touchscreen.UNITS if unit in pending})
+                continue
             # A unit Valve Oil installs that isn't there, such as one a run stopped before writing whose script a
             # rollback restores, has nothing to restart.
             if not self._owned_unit_present(service):
@@ -3958,18 +3986,31 @@ class _ServiceRestarts:
             # A pending Klipper source activation restarts Klipper after this transaction.
             if service == KLIPPER_SERVICE and self._paths.restart_marker_path.exists():
                 continue
-            # The install holds the touchscreen app stopped and starts it when it ends (install_screen.py).
-            if service in (QIDICLIENT_SERVICE, touchscreen_service.UNIT) and touchscreen_held():
-                continue
-            # While Valve Oil's touchscreen is installed, qidi-client is disabled by its drop-in and must not start.
-            if service == QIDICLIENT_SERVICE and self._owned_unit_present(touchscreen_service.UNIT):
-                continue
             if self._reporter is not None:
                 self._reporter.line(f"  Restarting {SERVICE_NAMES.get(service, service)}...")
             _restart_service(service, paths=self._paths, sudo_password=self._sudo_password, run=self._run,
                              required=pending[service])
             if service == MOONRAKER_SERVICE and not self._moonraker_answers() and pending[service]:
                 raise SystemOptimizationError("Moonraker did not answer after its restart.")
+
+    def _restart_touchscreen(self, requested: dict[str, bool]) -> None:
+        # The install holds the touchscreen app stopped and starts the chosen one when it ends (install_screen.py).
+        if touchscreen_held():
+            return
+
+        def sudo(command):
+            return run_sudo(command, run=self._run, password=self._sudo_password or "", timeout=120)
+
+        try:
+            unit = touchscreen.restart(self._paths, run=self._run, sudo=sudo, root=self._root, units=tuple(requested))
+        except touchscreen.TouchscreenError as exc:
+            if any(requested.values()):
+                raise SystemOptimizationError(str(exc)) from exc
+            if self._reporter is not None:
+                self._reporter.line(f"  ({exc})")
+            return
+        if unit is not None and self._reporter is not None:
+            self._reporter.line(f"  Restarted {SERVICE_NAMES.get(unit, unit)}.")
 
     def _owned_unit_present(self, service: str) -> bool:
         for guarded in GUARDED_FILE_PATCHES.values():
@@ -4504,10 +4545,11 @@ def _selected_operation_ids(spec: SystemOptimizationsSpec, policy: dict[str, Any
         status_service.SERVER_OPERATION,
         boot_screen.PLAYER_OPERATION,
         boot_screen.UNIT_OPERATION,
-        *(() if policy.get("touchscreen") == "stock" else (
-            touchscreen_service.DROPIN_OPERATION,
-            touchscreen_service.UNIT_OPERATION,
-        )),
+        vo_screen_service.CHECK_OPERATION,
+        vo_screen_service.FALLBACK_UNIT_OPERATION,
+        vo_screen_service.UNIT_OPERATION,
+        vo_screen_service.QIDI_DROPIN_OPERATION,
+        vo_screen_service.BACKLIGHT_RULE_OPERATION,
         box_config.MONITOR_OPERATION,
         box_config.UNIT_OPERATION,
         box_config.RULE_OPERATION,
@@ -4596,7 +4638,8 @@ def _desired(operation_id: str, spec: SystemOptimizationsSpec) -> dict[str, Any]
         addons_service.UNIT_OPERATION, addons_service.SERVER_OPERATION,
         status_service.UNIT_OPERATION, status_service.SERVER_OPERATION,
         boot_screen.PLAYER_OPERATION, boot_screen.UNIT_OPERATION,
-        touchscreen_service.DROPIN_OPERATION, touchscreen_service.UNIT_OPERATION,
+        vo_screen_service.CHECK_OPERATION, vo_screen_service.FALLBACK_UNIT_OPERATION, vo_screen_service.UNIT_OPERATION,
+        vo_screen_service.QIDI_DROPIN_OPERATION, vo_screen_service.BACKLIGHT_RULE_OPERATION,
         box_config.MONITOR_OPERATION, box_config.UNIT_OPERATION, box_config.RULE_OPERATION,
         auto_update.SERVICE_OPERATION, auto_update.TIMER_OPERATION,
         klipper_tree.LAUNCHER_OPERATION, klipper_tree.DROPIN_OPERATION,
@@ -4693,21 +4736,14 @@ def _noninteractive_policy(
     prior_ledger: dict[str, Any] | None,
     cli_options: SystemOptimizationCliOptions,
 ) -> dict[str, str]:
-    """Enable the OS optimizations whatever an earlier install chose, keeping prior AI detection and touchscreen opt-out choices unless flags override them."""
-    prior_policy = prior_ledger.get("policy") if isinstance(prior_ledger, dict) else None
+    """Enable the OS optimizations whatever an earlier install chose, keeping its AI detection choice unless a flag overrides it."""
     if cli_options.disable_ai_detection:
-        ai = "disable"
-    elif cli_options.keep_ai_detection:
-        ai = "keep_enabled"
-    else:
-        disable = isinstance(prior_policy, dict) and prior_policy.get("ai_detection") == "disable"
-        ai = "disable" if disable else "keep_enabled"
-    policy = {"system_optimizations": "enabled", "ai_detection": ai}
-    if cli_options.keep_stock_screen:
-        policy["touchscreen"] = "stock"
-    elif not cli_options.use_touchscreen and isinstance(prior_policy, dict) and prior_policy.get("touchscreen") == "stock":
-        policy["touchscreen"] = "stock"
-    return policy
+        return {"system_optimizations": "enabled", "ai_detection": "disable"}
+    if cli_options.keep_ai_detection:
+        return {"system_optimizations": "enabled", "ai_detection": "keep_enabled"}
+    prior_policy = prior_ledger.get("policy") if isinstance(prior_ledger, dict) else None
+    disable = isinstance(prior_policy, dict) and prior_policy.get("ai_detection") == "disable"
+    return {"system_optimizations": "enabled", "ai_detection": "disable" if disable else "keep_enabled"}
 
 
 def system_ledger_needs_migration(ledger: dict[str, Any] | None) -> bool:
@@ -5006,15 +5042,9 @@ def validate_system_ledger(
     if schema_version is not None and schema_version != 2:
         raise StateValidationError("system_ledger schema version is invalid.")
     policy = ledger.get("policy")
-    if (
-        not isinstance(policy, dict)
-        or not {"system_optimizations", "ai_detection"} <= set(policy)
-        or set(policy) - {"system_optimizations", "ai_detection", "touchscreen"}
-    ):
+    if not isinstance(policy, dict) or set(policy) != {"system_optimizations", "ai_detection"}:
         raise StateValidationError("system_ledger policy is invalid.")
     if policy["system_optimizations"] not in {"enabled", "disabled"} or policy["ai_detection"] not in {"disable", "keep_enabled", "unset"}:
-        raise StateValidationError("system_ledger policy is invalid.")
-    if "touchscreen" in policy and policy["touchscreen"] not in {"valve_oil", "stock"}:
         raise StateValidationError("system_ledger policy is invalid.")
     preimages = ledger.get("restore_preimages", {})
     outcomes = ledger.get("outcomes", {})
@@ -5100,8 +5130,11 @@ def _host_operation_ids(spec: SystemOptimizationsSpec) -> frozenset[str]:
             status_service.SERVER_OPERATION,
             boot_screen.PLAYER_OPERATION,
             boot_screen.UNIT_OPERATION,
-            touchscreen_service.DROPIN_OPERATION,
-            touchscreen_service.UNIT_OPERATION,
+            vo_screen_service.CHECK_OPERATION,
+            vo_screen_service.FALLBACK_UNIT_OPERATION,
+            vo_screen_service.UNIT_OPERATION,
+            vo_screen_service.QIDI_DROPIN_OPERATION,
+            vo_screen_service.BACKLIGHT_RULE_OPERATION,
             box_config.MONITOR_OPERATION,
             box_config.UNIT_OPERATION,
             box_config.RULE_OPERATION,

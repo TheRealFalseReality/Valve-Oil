@@ -308,13 +308,13 @@ class Session:
         questions = [install_flow.QUESTIONS[install_flow.AUTO_UPDATES]]
         if overview.ai_detection_on:
             questions.append(install_flow.QUESTIONS[install_flow.AI_DETECTION])
-        questions.append(install_flow.QUESTIONS[install_flow.TOUCHSCREEN])
+        questions.append(install_flow.QUESTIONS[install_flow.VO_SCREEN])
         return tuple(questions)
 
     def _settings_text(self, overview) -> str:
         parts = ["Automatic updates " + ("on" if overview.auto_updates_on else "off"),
                  "AI detection " + ("on" if overview.ai_detection_on else "off"),
-                 "Valve Oil touchscreen" if overview.touchscreen_on else "Stock touchscreen"]
+                 "VO screen" if overview.vo_screen_on else "QIDI's touchscreen app"]
         if overview.box_count:
             parts.append("Box support " + ("on" if overview.box_support_on else "off"))
         return " · ".join(parts)
@@ -339,7 +339,7 @@ class Session:
                 continue
             answers = install_flow.Answers(auto_updates=values.get(install_flow.AUTO_UPDATES),
                                            disable_ai_detection=values.get(install_flow.AI_DETECTION),
-                                           use_touchscreen=values.get(install_flow.TOUCHSCREEN),
+                                           vo_screen=values.get(install_flow.VO_SCREEN),
                                            asked=tuple(values))
             minutes = self._minutes(overview)
             tapped = self._ask_screen("ready", ("back", "install"),

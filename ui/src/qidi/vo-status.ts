@@ -11,7 +11,8 @@
 // Kept free of Vue and the store: Valve Oil UI ports this file and its spec.
 //
 // Valve Oil UI: the status's klipper block (which Klipper runs, and switching between QIDI's and Valve Oil's), and
-// check.running and check_now (Check now), were added here first; the Fluidd fork doesn't have them.
+// check.running and check_now (Check now), and the screen block (which app owns the touchscreen, QIDI's or the VO screen,
+// and switching between them), were added here first; the Fluidd fork doesn't have them.
 //
 // Valve Oil UI: the few texts this file writes itself, rather than passing on the printer's, are looked up with t()
 // when they're used. The service's own text (messages, step labels) is English and is shown as it arrives.
@@ -34,7 +35,7 @@ export type VoJobState = 'running' | 'succeeded' | 'failed'
 /** Which run an update result came from: Update now, the automatic update, or the installer run by hand. */
 export type VoRunKind = 'update_now' | 'automatic' | 'install' | 'other'
 /** What the status service ran for a browser: Update now, or Uninstall. */
-export type VoJobKind = 'update_now' | 'uninstall'
+export type VoJobKind = 'update_now' | 'uninstall' | 'screen'
 
 /**
  * Where the update window's timezone came from: looked up from the printer's public address by the installer, this or
@@ -288,6 +289,38 @@ export interface VoStatus {
   support_issue_url: string | null;
   /** Which Klipper runs; null from a service without Valve Oil's Klipper. */
   klipper: VoKlipper | null;
+  /** Which app owns the touchscreen; null from a service without the VO screen. */
+  screen: VoScreen | null;
+}
+
+/** A touchscreen app: the VO screen, Valve Oil's own, or QIDI's. */
+export type VoScreenApp = 'valve_oil' | 'qidi'
+
+/** The VO screen kept failing this boot, or can't draw on this panel, so QIDI's app has the screen until the next boot. */
+export interface VoScreenFallback {
+  reason: 'failed' | 'unsupported_panel';
+  /** The VO screen's last line in its log. */
+  error: string | null;
+  at: string | null;
+}
+
+/** Which app owns the touchscreen, and switching between them (POST api/screen). */
+export interface VoScreen {
+  /** The operator's choice; the VO screen when none was made. */
+  selected: VoScreenApp;
+  /** The VO screen is installed on this printer. */
+  installed: boolean;
+  /** The app running now; null when neither runs. */
+  running: VoScreenApp | null;
+  /** Only while the VO screen is chosen. */
+  fallback: VoScreenFallback | null;
+  switch: {
+    /** The app a switch puts on the screen: the one not on it, or the VO screen again after it fell back. */
+    to: VoScreenApp;
+    allowed: boolean;
+    /** Every reason it wouldn't switch now (see VO_SCREEN_SWITCH_BLOCKERS). */
+    blocked_by: VoStatusBlocker[];
+  };
 }
 
 /** Why the waiting work hasn't been installed. */
@@ -508,6 +541,21 @@ export const voKlipperState = (klipper: VoKlipper): VoKlipperState => {
   return klipper.running === 'qidi' ? 'off' : 'leaving'
 }
 
+/**
+ * The reasons the printer gives for refusing a touchscreen switch that are shown in plain words; any other is shown as
+ * the printer says it, as recovery_required is, whose message says what to run.
+ */
+export const VO_SCREEN_SWITCH_BLOCKERS: readonly string[] = [
+  'printing',
+  'printer_state_unknown',
+  'run_in_progress',
+  'installer_busy',
+  'check_running',
+  'firmware_update_pending',
+  'vo_screen_unavailable',
+  'installer_missing'
+]
+
 /** The blocker a waiting item carries while automatic updates wait for the update window. */
 export const VO_OUTSIDE_WINDOW = 'outside_window'
 
@@ -711,6 +759,40 @@ const parseKlipper = (value: unknown): VoKlipper | null => {
   }
 }
 
+const SCREEN_APPS: readonly string[] = ['valve_oil', 'qidi']
+
+const screenApp = (value: unknown): VoScreenApp | null => SCREEN_APPS.includes(value as string) ? value as VoScreenApp : null
+
+const parseScreen = (value: unknown): VoScreen | null => {
+  const selected = isRecord(value) ? screenApp(value.selected) : null
+
+  if (!isRecord(value) || selected == null) {
+    return null
+  }
+
+  const change = record(value.switch)
+  const blockedBy = parseBlockers(change.blocked_by)
+  const fallback = isRecord(value.fallback) ? value.fallback : null
+
+  return {
+    selected,
+    installed: value.installed === true,
+    running: screenApp(value.running),
+    fallback: fallback
+      ? {
+          reason: fallback.reason === 'unsupported_panel' ? 'unsupported_panel' : 'failed',
+          error: optionalText(fallback.error),
+          at: optionalText(fallback.at)
+        }
+      : null,
+    switch: {
+      to: screenApp(change.to) ?? (selected === 'valve_oil' ? 'qidi' : 'valve_oil'),
+      allowed: change.allowed === true && blockedBy.length === 0,
+      blocked_by: blockedBy
+    }
+  }
+}
+
 /** Reads the Klipper block a POST api/klipper answers with. */
 export const parseVoKlipperAnswer = (value: unknown): VoKlipper | null => (
   isRecord(value)
@@ -810,7 +892,7 @@ const parseJob = (value: unknown): VoStatusJob | null => {
 
   return {
     id: text(value.id),
-    kind: value.kind === 'uninstall' ? 'uninstall' : 'update_now',
+    kind: value.kind === 'uninstall' || value.kind === 'screen' ? value.kind : 'update_now',
     state: value.state as VoJobState,
     started_at: optionalText(value.started_at),
     finished_at: optionalText(value.finished_at),
@@ -888,12 +970,15 @@ export const parseVoStatus = (value: unknown): VoStatus | null => {
     run,
     progress,
     job,
-    busy: value.busy === true || run?.state === 'running' || job?.state === 'running' || progress?.state === 'running',
+    // A touchscreen switch holds the installer's lock for a moment; it isn't an update.
+    busy: (value.busy === true && !(job?.kind === 'screen' && job.state === 'running')) || run?.state === 'running' ||
+      (job?.state === 'running' && job.kind !== 'screen') || progress?.state === 'running',
     printer_busy: value.printer_busy === true,
     update_now: parseUpdateNow(value.update_now),
     uninstall: parseUpdateNow(value.uninstall),
     support_issue_url: voIssueUrlValid(support.issue_url) ? support.issue_url : null,
-    klipper: parseKlipper(value.klipper)
+    klipper: parseKlipper(value.klipper),
+    screen: parseScreen(value.screen)
   }
 }
 
@@ -928,8 +1013,8 @@ const canContinueRun = (run: VoStatusRun): boolean => run.state === 'failed' && 
  */
 const updateView = (status: VoStatus): VoUpdateView | null => {
   const { run } = status
-  // An uninstall isn't an update; it has a screen of its own.
-  const job = status.job?.kind === 'uninstall' ? null : status.job
+  // An uninstall isn't an update; it has a screen of its own. A touchscreen switch is shown where it was asked for.
+  const job = status.job?.kind === 'uninstall' || status.job?.kind === 'screen' ? null : status.job
   const jobStarted = time(job?.started_at ?? null)
   const jobFinished = time(job?.finished_at ?? null)
   const runStarted = time(run?.started_at ?? null)

@@ -124,10 +124,8 @@ class UsbInstallTests(unittest.TestCase):
 
         session = self.session(["settings", "no", "no", "no", "install"], found=found)
         self.assertEqual(session.loop(), usb_install.DONE)
-        self.assertEqual(
-            (self.answers.auto_updates, self.answers.disable_ai_detection, self.answers.use_touchscreen),
-            (False, False, False),
-        )
+        self.assertEqual((self.answers.auto_updates, self.answers.disable_ai_detection, self.answers.vo_screen),
+                         (False, False, False))
 
         current = overview(installed_version=MANIFEST.package.version, new_install=False, questions=())
         session = self.session(["again"], found=current)

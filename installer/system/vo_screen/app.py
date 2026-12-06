@@ -79,6 +79,15 @@ class Frame:
     targets: List[Target] = field(default_factory=list)
 
 
+class UnsupportedPanel(OSError):
+    """A panel the VO screen doesn't draw for. Retrying can't help, so the VO screen exits with UNSUPPORTED_PANEL."""
+
+
+# The exit status for UnsupportedPanel; vo-screen.service (installer/runtime/vo_screen_service.py) doesn't restart on
+# it and hands the touchscreen to QIDI's app at once.
+UNSUPPORTED_PANEL = 78
+
+
 class App:
     """`session` is the printer (session.Session); `tabs` makes each rail item's first screen. `wake` asks the loop
     to redraw, from any thread."""
@@ -297,7 +306,7 @@ class Display:
         panel = touch_ui.Panel.open()
         if panel.geometry.upright != (WIDTH, HEIGHT):
             panel.close()
-            raise OSError(f"the VO screen draws for an 800x480 panel, not {panel.geometry.upright[0]}x"
+            raise UnsupportedPanel(f"the VO screen draws for an 800x480 panel, not {panel.geometry.upright[0]}x"
                           f"{panel.geometry.upright[1]}")
         path = touch_ui.find_touchscreen()
         if path is None:
