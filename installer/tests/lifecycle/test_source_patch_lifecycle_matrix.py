@@ -506,6 +506,43 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         text = (printer_root / "config/printer.cfg").read_text(encoding="utf-8")
         return klipper_cfg.resolve_unique_option(text, "virtual_sdcard", "on_error_gcode").value
 
+    def test_camera_slows_down_unwatched_and_uninstall_takes_only_valve_oils_flag_out(self):
+        # The camera's idle capture costs the USB driver 10 to 17% of a core; --slowdown is the one setting added to a
+        # QIDI config that doesn't have it, so uninstall removes the option rather than restoring a value.
+        firmwares = sorted({firmware for printer in self.manifest.printers for firmware in printer.firmware})
+        for firmware in firmwares:
+            with self.subTest(firmware=firmware):
+                plus5 = self.manifest.printer_for_firmware(firmware).id == "plus5"
+                printer_root, paths, _ = self._fixture(firmware, source_variant="sync-reset" if plus5 else "standard")
+                conf = printer_root / "config/crowsnest.conf"
+                stock = conf.read_bytes()
+                self._run_install(paths)
+                text = conf.read_text(encoding="utf-8")
+                self.assertEqual(klipper_cfg.resolve_unique_option(text, "cam 1", "custom_flags").value, "--slowdown")
+                self._run_install(paths)
+                self.assertEqual(conf.read_text(encoding="utf-8"), text)
+                run_uninstall(paths, self.manifest, self.compatibility, PlainReporter(io.StringIO()),
+                              input_stream=io.StringIO("Y\n"), urlopen=self._fixture_urlopen(printer_root))
+                self.assertEqual(conf.read_bytes(), stock)
+
+        # The operator's own flags stay, through install and uninstall, and so does a flag changed after install.
+        printer_root, paths, _ = self._fixture(firmwares[-1])
+        conf = printer_root / "config/crowsnest.conf"
+        conf.write_text(klipper_cfg.set_option_value(conf.read_text(encoding="utf-8"), "cam 1", "custom_flags",
+                                                     "--drop-same-frames=30", add_missing=True), encoding="utf-8")
+        self._run_install(paths)
+        self.assertEqual(klipper_cfg.resolve_unique_option(conf.read_text(encoding="utf-8"), "cam 1",
+                                                           "custom_flags").value, "--drop-same-frames=30")
+        printer_root, paths, _ = self._fixture(firmwares[-1])
+        conf = printer_root / "config/crowsnest.conf"
+        self._run_install(paths)
+        conf.write_text(klipper_cfg.set_option_value(conf.read_text(encoding="utf-8"), "cam 1", "custom_flags",
+                                                     "--slowdown --drop-same-frames=30"), encoding="utf-8")
+        run_uninstall(paths, self.manifest, self.compatibility, PlainReporter(io.StringIO()),
+                      input_stream=io.StringIO("Y\n"), urlopen=self._fixture_urlopen(printer_root))
+        self.assertEqual(klipper_cfg.resolve_unique_option(conf.read_text(encoding="utf-8"), "cam 1",
+                                                           "custom_flags").value, "--slowdown --drop-same-frames=30")
+
     def test_install_leaves_extra_modules_readable_by_klipper(self):
         # Klipper may run as another user than the installer.
         printer_root, paths, _ = self._fixture("01.01.07.01", source_variant="sync-reset")

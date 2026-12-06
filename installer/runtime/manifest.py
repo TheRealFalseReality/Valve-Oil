@@ -8,6 +8,7 @@ from typing import Any, Iterable
 import yaml
 
 from .backup import CONFIG_BACKUP_IGNORED_SYMLINKS
+from .klipper_cfg import OPTION_ABSENT
 from .models import (
     AddonSpec,
     AddonsSpec,
@@ -212,7 +213,7 @@ def parse_manifest(raw: Any) -> Manifest:
             variants=tuple(
                 PatchVariantSpec(
                     firmwares=_require_unique_str_list(variant, "firmwares", non_empty=True),
-                    expected=_require_str(variant, "expected"),
+                    expected=_patch_expected(variant, patch_id),
                     desired=_require_str(variant, "desired"),
                     maximum=_optional_maximum(variant, patch_id),
                 )
@@ -1073,6 +1074,19 @@ def _require_str(mapping: dict[str, Any], key: str) -> str:
     if not isinstance(value, str) or not value:
         raise ManifestValidationError(f"Expected non-empty string at {key}.")
     return value
+
+
+def _patch_expected(variant: dict[str, Any], patch_id: str) -> str:
+    """A set_options variant's expected value. `expected: null` is an option QIDI's config doesn't have; the patch
+    adds it, and putting the expected value back removes it."""
+    if "expected" in variant and variant["expected"] is None:
+        if "maximum" in variant:
+            raise ManifestValidationError(f"Patch {patch_id} can't have a maximum for an option it adds.")
+        return OPTION_ABSENT
+    expected = _require_str(variant, "expected")
+    if expected == OPTION_ABSENT:
+        raise ManifestValidationError(f"Patch {patch_id} expected value is reserved.")
+    return expected
 
 
 def _optional_maximum(item: dict[str, Any], patch_id: str) -> float | None:

@@ -66,6 +66,8 @@ HELPERS = (
     Payload("qidi_agent_errors", "vo_qidi_errors", "# vo:qidi-errors\n"),
     Payload("qidi_agent_files", "vo_qidi_files", "# vo:qidi-files\n"),
     Payload("qidi_agent_lan", "vo_qidi_lan", "# vo:qidi-lan\n"),
+    # Not one of the app's duties: the camera's full capture for timelapse frames (camera.py).
+    Payload("camera_keeper", "vo_camera_keeper", "# vo:camera-keeper\n"),
 )
 USB_MOUNT = Payload("usb_mount", "vo_usb_mount", "# vo:usb-mount\n")
 BLOCK = Payload("qidi_block", "vo_qidi_block", "# vo:qidi-block\n")

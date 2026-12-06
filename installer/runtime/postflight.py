@@ -15,7 +15,7 @@ from .models import (
     PreflightReport,
     RuntimePaths,
 )
-from .patches import SECTION_DELETED, USER_MODIFIED
+from .patches import SECTION_DELETED, USER_MODIFIED, expects_absent
 
 
 
@@ -87,9 +87,9 @@ def verify_install_postflight(
                     else:
                         raise
             else:
-                current = klipper_cfg.resolve_unique_option(
-                    text, result.section, result.option
-                ).value
+                current = klipper_cfg.option_value(
+                    text, result.section, result.option, absent_ok=expects_absent(result)
+                )
         except klipper_cfg.TargetResolutionError as exc:
             patch_target_issues.append(
                 PatchTargetIssue(
@@ -167,9 +167,9 @@ def verify_uninstall_postflight(
             if result.option == "__section__":
                 current = klipper_cfg.resolve_unique_section(text, result.section).text
             else:
-                current = klipper_cfg.resolve_unique_option(
-                    text, result.section, result.option
-                ).value
+                current = klipper_cfg.option_value(
+                    text, result.section, result.option, absent_ok=expects_absent(result)
+                )
         except klipper_cfg.TargetResolutionError as exc:
             patch_target_issues.append(
                 PatchTargetIssue(

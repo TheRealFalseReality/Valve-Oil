@@ -778,6 +778,17 @@ patches:
           expected: "PA-CF"
           desired: "PA6-CF"
 
+    # With no stream viewer, ustreamer captures about one frame a second instead of 10 to 15. Capture costs the USB
+    # camera driver's kernel worker 10 to 17% of a core at 720p and 1080p, nobody watching (camera.py).
+    - id: crowsnest_slowdown
+      file: "config/crowsnest.conf"
+      section: "cam 1"
+      option: "custom_flags"
+      variants:
+        - firmwares: ["01.01.06.03", "01.01.06.04", "01.01.06.05", "01.01.07.01", "01.01.07.02", "01.01.02.01", "01.01.02.02", "smart5-01.01.02.01"]
+          expected: null
+          desired: "--slowdown"
+
   delete_sections:
     - id: filament_switch_sensor
       file: "config/printer.cfg"
