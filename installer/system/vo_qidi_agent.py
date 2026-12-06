@@ -11,7 +11,8 @@ vo-qidi-agent.service. Valve Oil patches those duties out of the reviewed app bu
 - resuming a print after the Klipper errors the app resumes from;
 - saving box_count;
 - the error list, the print file list and statistics, the official filament list, and LAN discovery, through the
-  helpers.
+  helpers;
+- and, not one of the app's duties, keeping the camera capturing every frame for a timelapse (vo_camera_keeper).
 
 The app's QIDI cloud work, its P2P remote access, and its decryption of the cloud account for QIDI's MQTT component are
 patched out of the app and done by nothing: Valve Oil keeps the printer off QIDI's servers. So is the app's pause for a
@@ -31,7 +32,7 @@ import struct
 import sys
 import time
 
-HELPERS = ("vo_qidi_errors", "vo_qidi_files", "vo_qidi_lan")
+HELPERS = ("vo_qidi_errors", "vo_qidi_files", "vo_qidi_lan", "vo_camera_keeper")
 SOCKET = "/home/qidi/printer_data/comms/moonraker.sock"
 FIRMWARE_MANIFEST = "/home/qidi/update/firmware_manifest.json"
 PRINTER_DATA = "/home/qidi/printer_data"

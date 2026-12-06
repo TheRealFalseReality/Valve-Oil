@@ -6,7 +6,7 @@ import subprocess
 import urllib.request
 
 from .addons_cli import maybe_remove_addons
-from . import boot_logo, box_config, filament_database, klipper_cfg, klipper_tree, messages, patches
+from . import boot_logo, box_config, camera, filament_database, klipper_cfg, klipper_tree, messages, patches
 from .legacy_manual_install import install_started_path
 from .auto_update import (
     SYSTEM_ROOT_ENV,
@@ -527,6 +527,8 @@ def _execute_uninstall(
         # vo_box_rfid is gone: the filaments it moved out of QIDI's list for being above the nozzle's limit go back.
         for problem in filament_database.restore_removed(paths.printer_data_root):
             reporter.line(f"  QIDI's filaments above the nozzle limit could not all be put back: {problem}.")
+        # The camera's crowsnest.conf flag went with the config patches; QIDI's camera entry goes back with it.
+        camera.after_uninstall(paths, reporter=reporter, urlopen=urlopen)
 
         if state_path.exists():
             journal.note_write()
@@ -717,8 +719,10 @@ def _collect_uninstall_patch_results(
             current = _section_text_or_deleted(text, entry.section)
             results.append(patches.classify_uninstall_patch(current, entry))
         else:
-            resolved = klipper_cfg.resolve_unique_option(text, entry.section, entry.option)
-            results.append(patches.classify_uninstall_patch(resolved.value, entry))
+            current = klipper_cfg.option_value(
+                text, entry.section, entry.option, absent_ok=patches.expects_absent(entry)
+            )
+            results.append(patches.classify_uninstall_patch(current, entry))
     return tuple(results)
 
 
@@ -735,8 +739,10 @@ def _build_uninstall_file_changes(
             if result.classification == patches.UNINSTALL_REVERTED:
                 file_plan.replace_text(path, klipper_cfg.append_section(text, result.expected))
         else:
-            resolved = klipper_cfg.resolve_unique_option(text, entry.section, entry.option)
-            result = patches.classify_uninstall_patch(resolved.value, entry)
+            current = klipper_cfg.option_value(
+                text, entry.section, entry.option, absent_ok=patches.expects_absent(entry)
+            )
+            result = patches.classify_uninstall_patch(current, entry)
             if result.classification == patches.UNINSTALL_REVERTED:
                 file_plan.replace_text(
                     path,

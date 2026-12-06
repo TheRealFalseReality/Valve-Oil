@@ -30,6 +30,10 @@ When reporting a slip, a stall, or a homing timeout, include the `vo_klipper_hea
 
 QIDI runs Klipper, Moonraker, and the touchscreen app at the same priority, so a busy touchscreen or Moonraker could delay Klipper. Klipper now gets the CPU first, then Moonraker, then the touchscreen app. Each service also starts on the CPUs QIDI meant for it and stays there, instead of QIDI's script moving them back every 35 seconds.
 
+## The camera using CPU with nobody watching
+
+QIDI's camera service captures every frame the camera sends, 10 to 15 a second, whether or not anyone is watching. Capturing alone took 10 to 17% of a CPU core on the Max 4 and Smart 5, more than Moonraker uses. Valve Oil has the camera capture about one frame a second while nobody streams it, which brings that down to about 2%. A stream in Fluidd, Valve Oil UI, or a phone app gets every frame again within a tenth of a second, and so does a print with a timelapse, so its frames show the printer as it is. Snapshots taken outside a timelapse print, such as Obico's, can be up to a second old.
+
 ## Moonraker freezing and MQTT errors from QIDI's cloud
 
 <a id="moonraker-freezing-while-it-connects-to-qidis-cloud"></a><a id="not-authorized-from-qidis-cloud-after-the-printer-starts"></a><a id="mqtt-errors-after-turning-lan-only-mode-on"></a>QIDI's Moonraker kept its own connection open to QIDI's cloud, and it went wrong in several ways. While it waited for QIDI's server to answer, Moonraker stopped for up to 60 seconds at a time, so Fluidd and the touchscreen got no answers, and at power-on the touchscreen could show **Printer service failed to start** (`QDC_400_005_015_001`) while Klipper was running normally. At power-on it connected before the touchscreen app had started and was refused, so Fluidd showed **Moonraker has failed plugins** with `mqtt` and `MQTT Connection Failed: Not authorized`. With a slicer connected first, it couldn't read the printer's QIDI account at all. On a printer with no QIDI account it kept retrying after LAN only mode was turned on, and the touchscreen kept an MQTT error until Moonraker restarted.

@@ -9,8 +9,8 @@ from dataclasses import replace
 
 from . import earlier_names
 from .addons_cli import maybe_update_installed_addons
-from . import (boot_logo, boot_path, errors, klipper_cfg, klipper_tree, messages, patches, printer_disruption, progress,
-               safety, update_window)
+from . import (boot_logo, boot_path, camera, errors, klipper_cfg, klipper_tree, messages, patches, printer_disruption,
+               progress, safety, update_window)
 from .auto_update import (
     LOCK_HELD_ENV,
     adopt_legacy_enrollment,
@@ -803,6 +803,7 @@ def _execute_install(
     # The update check runs the bundle in the printer user's home; it is this one from now on.
     settle_installed_bundle(paths, environ)
     apply_auto_update_answer(paths=paths, reporter=reporter, answer=auto_updates, environ=environ)
+    camera.after_install(paths, reporter=reporter, urlopen=urlopen)
     progress.step(progress.RESTART_KLIPPER, reporter)
     if klipper_halted:
         pass  # restarted on the installed files before anything else changed
@@ -898,10 +899,12 @@ def _collect_install_patch_results(
     for patch in _active_install_patches(manifest, detected_firmware):
         path = paths.printer_data_root / patch.file
         text = klipper_cfg.read_text(path)
-        resolved = klipper_cfg.resolve_unique_option(text, patch.section, patch.option)
+        current = klipper_cfg.option_value(
+            text, patch.section, patch.option, absent_ok=patches.expects_absent(patch)
+        )
         results.append(
             patches.classify_install_patch(
-                resolved.value, patch, detected_firmware, prior_state
+                current, patch, detected_firmware, prior_state
             )
         )
     for patch in _active_install_section_patches(manifest, detected_firmware):
@@ -937,7 +940,8 @@ def _build_install_file_changes(*, paths: RuntimePaths, manifest: Manifest, patc
             file_plan.replace_text(
                 path,
                 klipper_cfg.set_option_value(
-                    text, result.section, result.option, result.desired
+                    text, result.section, result.option, result.desired,
+                    add_missing=patches.expects_absent(result),
                 ),
             )
     for ensure_line in manifest.install.ensure_lines:

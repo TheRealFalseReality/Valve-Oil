@@ -114,6 +114,9 @@ allowed_patch_targets:
 - file: config/klipper-macros-qd/fans.cfg
   section: gcode_macro M107
   option: __section__
+- file: config/crowsnest.conf
+  section: cam 1
+  option: custom_flags
 source_patches:
 - id: qidi_homing
   destination: klippy/extras/homing.py
