@@ -9,7 +9,7 @@ For anyone who wants to know exactly what's touched on the printer. The rules be
 - **Everything is backed up first.** See [Restore a backup](troubleshooting.md#restore-a-backup).
 - **The printer must be idle** for any change that restarts Klipper or Moonraker.
 - **The installer runs as `qidi`,** the user that owns `~/printer_data`, even when started with `sudo`, and uses `sudo` only for the steps that need it. If an earlier run as root left any of Valve Oil's own files owned by root, it gives them back to `qidi`. QIDI's own files keep their owners.
-- **Each service restarts once.** Changes are made first, then each changed service restarts once at the end. After Moonraker restarts, the installer restarts the touchscreen app, `qidi-client`, so it reconnects.
+- **Each service restarts once.** Changes are made first, then each changed service restarts once at the end. After Moonraker restarts, the installer restarts the touchscreen app you chose, QIDI's `qidi-client` or the [VO screen](vo-screen.md), so it reconnects.
 
 ## Prints during an installer run
 
@@ -94,6 +94,11 @@ The services listen only on the printer itself, and Moonraker checks every reque
 | `/usr/local/lib/vo-zram-swap/` and `/etc/systemd/system/vo-zram-swap.service` | The [zram swap](install.md#zram-swap). Only with the OS optimizations, and only on QIDI's kernel build. |
 | Boot partition, `~/printer_data/vo_system_backups/boot-partition-<id>.img`, and `~/printer_data/.vo_boot_logo.json` | Valve Oil's [boot logo](install.md#the-touchscreen-at-boot) in place of QIDI's. Only the logo images change. The original partition is saved first, with a record of it, and uninstall writes QIDI's logo back. |
 | `/etc/systemd/system/vo-boot-animation.service` | The [boot animation](install.md#the-touchscreen-at-boot), until the touchscreen app starts. |
+| `vo-screen` service: `/etc/systemd/system/vo-screen.service` and `/usr/local/lib/vo-screen/` | The [VO screen](vo-screen.md), Valve Oil's touchscreen app, run as `qidi` from a copy of its files that only root can change. Each install replaces the copy and restarts the VO screen if it's on the touchscreen. |
+| `/etc/systemd/system/vo-screen-fallback.service` | Gives the touchscreen to QIDI's app when the VO screen [keeps stopping](vo-screen.md#if-the-vo-screen-keeps-stopping), and writes why to `/run/vo-screen-fallback.json`, which a restart clears. |
+| `/usr/local/lib/vo_screen_check.py` and `/etc/systemd/system/qidi-client.service.d/vo-screen.conf` | The check the VO screen and QIDI's app each run before they start, so only the app you chose starts. Without the check, QIDI's app starts. |
+| `~/printer_data/.vo_screen.json` | Which touchscreen app you chose, set at install and by [the switch](vo-screen.md#switching). Without it, the VO screen. |
+| `/etc/udev/rules.d/99-vo-screen-backlight.rules` | Lets the VO screen set the touchscreen's brightness. |
 | `vo-box-monitor` service and `/etc/udev/rules.d/99-vo-box-monitor.rules` | The [Box monitor](qidi-box.md#connecting-disconnecting-and-moving-boxes), which writes `box.cfg` for the USB Boxes connected and restarts Klipper for them while the printer is idle. Its records are `~/printer_data/.vo_box_numbers.json`, `.vo_box_monitor.json`, and `.vo_box_cfg.previous`. |
 | `/sbin`, `/bin`, `/lib`, and `/sbin.valve-oil-<date>` (or `/bin.`, `/lib.`) | Only where a folder has replaced one of these links. The install moves the folder aside and puts the link back. Uninstall doesn't undo it. See [The files the printer starts from](install.md#the-files-the-printer-starts-from). |
 | `dosfstools` package | Installed from the touchscreen app's own copy when `mkfs.fat` is missing, so **Format External Storage** doesn't break `/sbin`. Uninstall leaves it installed. |

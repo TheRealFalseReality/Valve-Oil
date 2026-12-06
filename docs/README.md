@@ -11,6 +11,7 @@
 - [Fluidd](fluidd.md): installing this project's Fluidd build, the Printer screen service, restarting the touchscreen app. For using Fluidd itself, see [thelegendtubaguy/fluidd](https://github.com/thelegendtubaguy/fluidd).
 - [Add-ons](addons.md): installing OctoEverywhere, Obico, Tailscale, ZeroTier, and other optional programs from Fluidd
 - [Valve Oil UI](valve-oil-ui.md): this project's own web interface at `/valve-oil/`, alongside Fluidd, with everything Fluidd does on these printers and the Updates screen
+- [The VO screen](vo-screen.md): Valve Oil's touchscreen app in place of QIDI's, switching between the two, and what happens when it can't run
 - [Valve Oil's Klipper](klipper.md): upstream Klipper v0.14 with QIDI's changes, beside QIDI's Klipper and run in its place, with a switch back
 - [Tools](tools.md): load-cell check, probe and bed screw helpers, external spool runout sensor, input shaper calibration, bed soak test
 - [Settings and commands](settings.md): everything you can change, in one table

@@ -683,9 +683,9 @@ def run_latest_installer(
         if previous_bundle is not None and _installed_state_bytes(paths) == installed_state:
             _restore_bundle(previous_bundle, paths.bundle_root, failed=stage / "failed")
             # Imported from the restored bundle, this release's own: the VO screen goes back to its copy of it.
-            from .vo_screen_service import settle_app
+            from . import vo_screen_service
 
-            settle_app(paths, environ=environ, run=run)
+            vo_screen_service.settle_app(paths, environ=environ, run=run)
         raise
     finally:
         shutil.rmtree(stage, ignore_errors=True)
