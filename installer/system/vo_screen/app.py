@@ -4,9 +4,9 @@ Each redraw composes the whole frame from one snapshot of the printer's state, t
 differ from the frame on the panel (touch_ui.changed_rectangles), with no lock held. Redraws that the printer's status
 asks for come at most twice a second; a tap redraws at once.
 
-Without a touch for the minutes the operator chose, the screen sleeps: the backlight dims and a still clock is drawn,
-moved each minute so it doesn't mark the panel, and nothing else is drawn until then. A touch wakes it and does nothing
-else. A paused print or a stopped Klipper keeps it awake, as both wait for the operator.
+Between prints, without a touch for the minutes the operator chose, the screen sleeps: the backlight dims and a still
+clock is drawn, moved each minute so it doesn't mark the panel, and nothing else is drawn until then. A touch wakes it
+and does nothing else. A print, running, starting, or paused, and a stopped Klipper keep it awake.
 """
 from __future__ import annotations
 
@@ -25,7 +25,6 @@ from . import display_settings
 from .controls import Controls, Refused
 from .display_settings import SLEEP_BRIGHTNESS, Backlight, DisplaySettings
 from .fmt import clock
-from .gcode import js_round
 from .job import Job, read_job
 from .session import State
 from .ui import AMBER_TINT, HEIGHT, LEFT, RAIL, RIGHT, WIDTH, Action, Painter, Target
@@ -191,10 +190,10 @@ class App:
     # ---- sleep ----
 
     def update_sleep(self, state: State) -> bool:
-        """Sleep once the chosen minutes pass without a touch, and wake while the printer waits for the operator;
-        whether that changed."""
+        """Sleep once the chosen minutes pass without a touch between prints, and wake for a print or a stopped
+        Klipper; whether that changed."""
         was = self.asleep
-        if needs_operator(state):
+        if keeps_awake(state):
             self.asleep, self.last_touch = False, self.monotonic()
         elif not self.asleep:
             until = self.sleep_in()
@@ -242,7 +241,7 @@ class App:
         canvas = Canvas(WIDTH, HEIGHT, BG, load_assets())
         p = Painter(canvas)
         if self.asleep:
-            _sleeping(p, state, self.now())
+            _sleeping(p, self.now())
             return Frame(canvas, [])
         ctx = self.context(state)
         screen = self.screen
@@ -361,21 +360,18 @@ def _temps(p: Painter, ctx: Context, right: float) -> float:
 KLIPPER_STOPPED = frozenset({"shutdown", "error"})
 
 
-def needs_operator(state: State) -> bool:
-    """A paused print or a stopped Klipper, which keep the screen awake."""
+def keeps_awake(state: State) -> bool:
+    """A print, running, starting, or paused, or a stopped Klipper: the screen sleeps only while the printer is idle."""
     stopped = state.connected and state.klippy in KLIPPER_STOPPED
-    return stopped or read_job(state.status).state == "paused"
+    return stopped or read_job(state.status).active
 
 
-def _sleeping(p: Painter, state: State, now: float) -> None:
-    """The clock, with a running print's progress, at a place that changes each minute."""
+def _sleeping(p: Painter, now: float) -> None:
+    """The clock, at a place that changes each minute."""
     minute = int(now // 60)
-    x, y = 120 + minute * 67 % 420, 90 + minute * 41 % 220
+    x, y = 120 + minute * 67 % 420, 90 + minute * 41 % 280
     p.c.sprite("mark", x, y + 22)
     p.line(x + 36, y, 84, clock(now), "vo_big", INK_3, BG)
-    job = read_job(state.status)
-    if job.state == "printing":
-        p.line(x + 38, y + 84, 24, f"Printing · {js_round(job.progress * 100)}%", "chip", INK_3, BG)
 
 
 # ---- the panel ----------------------------------------------------------------------------------------------------

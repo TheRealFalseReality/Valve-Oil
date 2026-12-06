@@ -14,8 +14,9 @@ from pathlib import Path
 from typing import Any, List
 
 from installer.system.vo_screen import display_settings, updates
-from installer.system.vo_screen.app import App, Confirm, needs_operator
+from installer.system.vo_screen.app import App, Confirm, keeps_awake
 from installer.system.vo_screen.display_settings import Backlight, DisplaySettings
+from installer.system.vo_screen.job import read_job
 from installer.system.vo_screen.screens import tabs
 from installer.system.vo_screen.screens.klipper import KlipperStopped
 from installer.system.vo_screen.screens.network import bars, band, networks
@@ -295,16 +296,18 @@ class SleepTest(unittest.TestCase):
         self.assertEqual(backlight.level, 70)
         self.assertFalse(app.touched())
 
-    def test_a_paused_print_or_a_stopped_klipper_keeps_it_awake(self):
+    def test_it_sleeps_only_while_the_printer_is_idle(self):
         clock = Clock()
         app = make_app(monotonic=clock)
         clock.now = 10_000.0
-        for current in (state(job="paused"), dataclasses.replace(state(), klippy="error")):
-            with self.subTest(current=current.klippy):
-                self.assertTrue(needs_operator(current))
+        for current in (state(job="printing"), state(job="paused"), dataclasses.replace(state(), klippy="error")):
+            with self.subTest(job=read_job(current.status).state, klippy=current.klippy):
+                self.assertTrue(keeps_awake(current))
                 app.update_sleep(current)
                 self.assertFalse(app.asleep)
-        self.assertFalse(needs_operator(state(job="printing")))
+        for current in (state(), state(job="complete"), state(job="cancelled")):
+            with self.subTest(job=read_job(current.status).state):
+                self.assertFalse(keeps_awake(current))
 
     def test_never_means_never(self):
         clock = Clock()

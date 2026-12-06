@@ -286,7 +286,7 @@ def scenarios() -> Dict[str, Callable[[], App]]:
             "voltage, or similar system problems on the host computer.\nOnce the underlying issue is corrected, use "
             "the \"FIRMWARE_RESTART\" command to reset the firmware, reload the config, and restart the host "
             "software.\nPrinter is shutdown"))),
-        "18-sleep": lambda: _app(_state(**PRINTING), lambda app: setattr(app, "asleep", True)),
+        "18-sleep": lambda: _app(_state(), lambda app: setattr(app, "asleep", True)),
         "17b-klipper-updating": lambda: _app(dataclasses.replace(_state(), klippy="startup"), system=UPDATING),
     }
 

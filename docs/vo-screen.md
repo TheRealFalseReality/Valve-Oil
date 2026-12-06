@@ -26,11 +26,11 @@ Switching isn't possible while a print is running, paused, or starting, while Va
 
 ## Settings on the VO screen
 
-The VO screen's **Settings → Updates** has **Check now**, **Update now**, and **Uninstall**, which refuse for the same reasons as on Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen. Automatic updates, the update window, and the support bundle are only in Valve Oil UI. **Settings → Network** lists the Wi-Fi networks the printer can see, but it can't join one yet, so switch to QIDI's app to join a network. Settings stays open while Klipper is stopped.
+The VO screen's **Settings → Updates** has **Check now**, **Update now**, and **Uninstall**, which refuse for the same reasons as on Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen. Automatic updates, the update window, and the support bundle are only in Valve Oil UI. Settings stays open while Klipper is stopped.
 
 ## Sleep
 
-After the minutes chosen in **Settings → Screen** without a touch (5 by default), the touchscreen dims and shows only the clock, with the print's progress during a print. The clock moves a little each minute so it doesn't mark the screen. A touch wakes it and does nothing else, so the touch that wakes it can't press a button. A paused print and a stopped Klipper keep the screen awake.
+Between prints, after the minutes chosen in **Settings → Screen** without a touch (5 by default), the touchscreen dims and shows only the clock. The clock moves a little each minute so it doesn't mark the screen. A touch wakes it and does nothing else, so the touch that wakes it can't press a button. The screen doesn't sleep while a print is running, starting, or paused, or while Klipper is stopped.
 
 ## When Klipper stops
 

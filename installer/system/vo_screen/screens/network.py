@@ -22,7 +22,6 @@ SCAN_BLOCKED = {
     "printing": "A print is running or paused. Wi-Fi isn't scanned until it finishes.",
     "printer_state_unknown": "Klipper hasn't said whether a print is running. Scanning is available once it does.",
 }
-JOIN_NOTE = "Joining a network isn't on the Valve Oil screen yet. To join one, switch to the QIDI screen."
 
 
 def _record(value: Any) -> Mapping[str, Any]:
@@ -78,7 +77,7 @@ class Network(Screen):
         if body.get("adapter"):
             self._networks(p, scan, bottom + 12)
         scanning = self.asking or scan.get("state") == "scanning"
-        note, color = JOIN_NOTE, INK_2
+        note, color = "", INK_2
         if self.error:
             note, color = self.error, PINK
         elif scan.get("state") == "failed":
